@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight, ArrowUpRight, Check, Eye, EyeOff, GraduationCap,
-  LockKeyhole, RefreshCw, ShieldCheck, Sparkles,
+  LockKeyhole, RefreshCw, ShieldCheck, Sparkles, Download,
 } from 'lucide-react';
 import AttendanceStep from '../components/AttendanceStep';
 
@@ -73,6 +73,7 @@ const weights = [
 
 export default function Home() {
   const [stage, setStage] = useState<Stage>('checking');
+  const [showAppDownload, setShowAppDownload] = useState(false);
   const [studentId, setStudentId] = useState('');
   const [rememberDevice, setRememberDevice] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -86,6 +87,8 @@ export default function Home() {
 
   useEffect(() => {
     let active = true;
+    const ua = navigator.userAgent;
+    setShowAppDownload(!/AttendlyAndroid|;\s*wv\)|\bwv\b/i.test(ua) && !('__attendlyMobileDrawer' in window));
     const saved = rememberedId();
     if (saved) { setStudentId(saved); setRememberDevice(true); }
     void api<SessionResult>('/api/erp/session').then(session => {
@@ -291,6 +294,7 @@ export default function Home() {
               </button>
             </form>}
 
+            {showAppDownload && <a href="https://github.com/void-tech-shiv/ERP/releases" target="_blank" rel="noopener noreferrer" className="at-btn at-btn-wide" style={{display:'flex',alignItems:'center',justifyContent:'center',gap:8,marginTop:16,textDecoration:'none',border:'1px solid var(--line, #dedbea)',borderRadius:12,minHeight:44}}><Download size={18} aria-hidden="true"/> Download Android App</a>}
             <div className="at-login-security"><ShieldCheck size={17}/><span>Session protected. Attendly never stores ERP passwords; your browser may save them with your permission.</span></div>
           </div>
         </section>
