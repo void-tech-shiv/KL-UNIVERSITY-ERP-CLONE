@@ -283,7 +283,7 @@ export default function AttendanceStep({
           <Settings2 size={19}/><span>Settings</span>
           {view==='settings'&&<span className="at-nav-active-dot"/>}
         </button>
-        {showAppDownload&&<a className="at-nav-item" data-attendly-download="true" href="https://github.com/void-tech-shiv/ERP/releases" target="_blank" rel="noopener noreferrer" style={{textDecoration:'none'}}><Download size={19}/><span>Download Android App</span></a>}
+        {showAppDownload&&<a className="at-nav-item" data-attendly-download="true" href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk" target="_blank" rel="noopener noreferrer" style={{textDecoration:'none'}}><Download size={19}/><span>Download Android App</span></a>}
       </nav>
     </aside>
 
