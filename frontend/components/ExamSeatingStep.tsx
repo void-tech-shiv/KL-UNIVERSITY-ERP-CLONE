@@ -34,7 +34,7 @@ function localToday(){
     String(now.getDate()).padStart(2,'0')].join('-');
 }
 
-export default function ExamSeatingStep(){
+export default function ExamSeatingStep({courseNames}:{courseNames?:ReadonlyMap<string,string>}={}){
   const [records,setRecords]=useState<ExamSeat[]|null>(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
@@ -119,13 +119,13 @@ export default function ExamSeatingStep(){
 
         {shown.length>0&&<div className="at-seating-table-wrap">
           <table className="at-seating-table">
-            <thead><tr><th>Exam date</th><th>Course code</th><th>Exam type</th><th>Slot</th><th>Allotted room</th></tr></thead>
+            <thead><tr><th>Exam date</th><th>Course</th><th>Exam type</th><th>Slot</th><th>Allotted room</th></tr></thead>
             <tbody>{shown.map(seat=><tr key={seat.refId}>
               <td><div className="at-seating-date"><CalendarDays size={16}/>
                 <strong>{prettyDate(seat.examDate)}</strong></div>
                 <small>{seat.examDate>=today?'Upcoming / today':'Past date'}</small>
               </td>
-              <td><span className="at-seating-course"><BookOpen size={15}/>{seat.courseCode}</span></td>
+              <td><span className="at-seating-course"><BookOpen size={15}/>{courseNames?.get(seat.courseCode.trim().toUpperCase())||seat.courseCode}</span>{courseNames?.get(seat.courseCode.trim().toUpperCase())&&courseNames.get(seat.courseCode.trim().toUpperCase())?.toUpperCase()!==seat.courseCode.toUpperCase()&&<small>{seat.courseCode}</small>}</td>
               <td>{seat.examType}</td>
               <td><span className="at-seating-slot"><Clock3 size={14}/>{seat.examSlot.toUpperCase()}</span></td>
               <td><span className="at-seating-room"><MapPin size={16}/>{seat.roomNo}</span></td>
