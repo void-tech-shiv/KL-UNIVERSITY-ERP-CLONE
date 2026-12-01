@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen, CalendarDays, ChartNoAxesCombined, ChevronRight,
   CircleHelp, Clock3, GraduationCap, LayoutDashboard, LogOut, RefreshCw, Settings2, ShieldCheck,
-  Target,
+  Target, Download,
 } from 'lucide-react';
 import { fmt, totals, PARTS, type Course } from '../lib/calculator';
 import { readERP, writeERP } from '../lib/erp_cache';
@@ -103,6 +103,8 @@ export default function AttendanceStep({
   loggingOut:boolean;
   logoutError?:string;
 }) {
+  const [showAppDownload,setShowAppDownload]=useState(false);
+  useEffect(()=>{setShowAppDownload(!/AttendlyAndroid|\bwv\b/i.test(navigator.userAgent)&&!('__attendlyMobileDrawer' in window));},[]);
   const [view,setView]=useState<'overview'|'attendance'|'cgpa'|'seating'|'timetable'|'settings'>('overview');
   const [terms,setTerms]=useState<Terms|null>(null);
   const [year,setYear]=useState('');
@@ -281,6 +283,7 @@ export default function AttendanceStep({
           <Settings2 size={19}/><span>Settings</span>
           {view==='settings'&&<span className="at-nav-active-dot"/>}
         </button>
+        {showAppDownload&&<a className="at-nav-item" data-attendly-download="true" href="https://github.com/void-tech-shiv/ERP/releases" target="_blank" rel="noopener noreferrer" style={{textDecoration:'none'}}><Download size={19}/><span>Download Android App</span></a>}
       </nav>
     </aside>
 
