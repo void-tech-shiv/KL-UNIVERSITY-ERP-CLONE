@@ -1,5 +1,7 @@
 'use client';
 
+import { buildCourseNames } from '../lib/course_catalog';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight, BookOpen, CalendarDays, Clock3, Eye, EyeOff,
@@ -115,9 +117,7 @@ export default function OverviewStep({
       attended,conducted,
     };
   },[shownAttendance]);
-  const courseNames=useMemo(()=>new Map<string,string>(
-    (shownAttendance?.courses||[]).map(course=>[course.code,course.name] as const)
-  ),[shownAttendance]);
+  const courseNames=useMemo(()=>buildCourseNames(shownAttendance?.courses||[]),[shownAttendance]);
 
   const localDay=now?todayKey(now):null;
   const liveTimetable=timetable?.key===currentKey?timetable.value:
@@ -316,8 +316,8 @@ export default function OverviewStep({
                 <small>{reference||'Time unverified'}</small>
               </div>
               <div className="at-home-class-details">
-                <strong>{item.courseCode?(courseNames.get(item.courseCode)||item.courseCode):item.raw}</strong>
-                {item.courseCode&&courseNames.has(item.courseCode)&&<small>{item.courseCode}</small>}
+                <strong>{item.courseCode?(courseNames.get(item.courseCode.trim().toUpperCase())||item.courseCode):item.raw}</strong>
+                {item.courseCode&&courseNames.has(item.courseCode.trim().toUpperCase())&&<small>{item.courseCode}</small>}
                 <span>{item.component?LTPS_LABELS[item.component].name:'ERP class'}
                   {item.section?' · '+item.section:''}</span>
               </div>
