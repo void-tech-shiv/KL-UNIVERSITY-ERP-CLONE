@@ -49,8 +49,8 @@ async function get<T>(path:string,signal?:AbortSignal):Promise<T> {
 }
 
 export default function TimetableStep({
-  currentYear='',currentSemester='',
-}:{currentYear?:string;currentSemester?:string}){
+  currentYear='',currentSemester='',courseNames,
+}:{currentYear?:string;currentSemester?:string;courseNames?:ReadonlyMap<string,string>}){
   const [terms,setTerms]=useState<Terms|null>(null);
   const [year,setYear]=useState('');
   const [semester,setSemester]=useState('');
@@ -212,6 +212,7 @@ export default function TimetableStep({
             <div className="at-time-day-lessons">
               {sessions.map((session)=>{
                 const kind=session.component||'unknown';
+                const subjectName=session.courseCode?courseNames?.get(session.courseCode.trim().toUpperCase()):undefined;
                 const referenceTime=sessionReferenceTime(session,timetable.periodsInferred);
                 return <article className={'at-time-lesson at-time-lesson--'+kind}
                   key={day+'-'+session.startPeriod+'-'+session.endPeriod+'-'+(session.courseCode||session.raw)}>
@@ -222,11 +223,12 @@ export default function TimetableStep({
                   </div>
                   <div className="at-time-lesson-right">
                     <div className="at-time-lesson-title">
-                      <strong>{session.courseCode||session.raw}</strong>
+                      <strong>{subjectName||session.courseCode||session.raw}</strong>
                       {session.component&&<span className={'at-time-type at-time-type--'+session.component}
                         title={LTPS_LABELS[session.component].name}>{session.component}</span>}
                       {session.section&&<span className="at-time-lesson-section">{session.section}</span>}
                     </div>
+                    {subjectName&&session.courseCode&&subjectName.toUpperCase()!==session.courseCode.toUpperCase()&&<small>{session.courseCode}</small>}
                     <div className="at-time-lesson-room">
                       <MapPin size={13}/>{session.room||'Room not listed'}
                     </div>
