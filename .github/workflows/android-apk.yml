@@ -1,4 +1,4 @@
-name: Attendly Android debug APK
+name: KLAttendly Android APK
 
 on:
   workflow_dispatch:
@@ -53,11 +53,14 @@ jobs:
       - name: Verify APK signature
         run: '"${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk'
 
+      - name: Name APK for distribution
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/KLAttendly.apk
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Attendly-Android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: KLAttendly
+          path: android/app/build/outputs/apk/debug/KLAttendly.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -70,8 +73,8 @@ jobs:
           set -euo pipefail
           TAG="attendly-debug-${GITHUB_RUN_NUMBER}"
           gh release create "${TAG}" \
-            "android/app/build/outputs/apk/debug/app-debug.apk#Attendly-debug.apk" \
-            --title "Attendly Android debug build ${GITHUB_RUN_NUMBER}" \
-            --notes "Unofficial Android v0.6.0 debug build with adaptive launcher icon, original hosted Attendly features and navy/mint sidebar. Not a Google Play release." \
+            "android/app/build/outputs/apk/debug/KLAttendly.apk" \
+            --title "KLAttendly Android build ${GITHUB_RUN_NUMBER}" \
+            --notes "Unofficial Android v0.6.1 debug build with adaptive launcher icon, original hosted Attendly features and navy/mint sidebar. Not a Google Play release." \
             --prerelease \
             --target "${GITHUB_SHA}"
