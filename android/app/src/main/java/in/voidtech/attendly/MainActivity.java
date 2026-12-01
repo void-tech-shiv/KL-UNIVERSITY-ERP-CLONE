@@ -25,20 +25,18 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
-    // The same protected staging URL is used until a reviewed public release exists.
+    // Public Attendly deployment.
     private static final String START_URL =
-            "https://attendly-cloudflare-preview.void-tech-shiv.workers.dev/";
+            "https://klcampus.codedev.co.in/";
     private WebView browser;
 
     private static boolean inAppHost(String host) {
         if (host == null) return false;
         host = host.toLowerCase(java.util.Locale.ROOT);
-        return host.equals("attendly-cloudflare-preview.void-tech-shiv.workers.dev")
-                || host.equals("cloudflareaccess.com")
-                || host.endsWith(".cloudflareaccess.com");
+        return host.equals("klcampus.codedev.co.in");
     }
 
-    private static final String APP_HOST = "attendly-cloudflare-preview.void-tech-shiv.workers.dev";
+    private static final String APP_HOST = "klcampus.codedev.co.in";
 
     private String readAsset(String file) throws IOException {
         try (InputStream stream = getAssets().open(file);
@@ -52,7 +50,7 @@ public class MainActivity extends Activity {
 
     private void installMobileSkin(WebView view, String url) {
         Uri current = Uri.parse(url);
-        // Never inject UI JavaScript into the Cloudflare Access identity page.
+        // Only inject UI assets into the trusted Attendly origin.
         if (!"https".equalsIgnoreCase(current.getScheme()) ||
             !APP_HOST.equalsIgnoreCase(current.getHost())) return;
         try {
@@ -100,7 +98,7 @@ public class MainActivity extends Activity {
         options.setSupportMultipleWindows(false);
         if (Build.VERSION.SDK_INT >= 26) options.setSafeBrowsingEnabled(true);
         CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(browser, true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
 
         browser.setWebChromeClient(new WebChromeClient());
         browser.setWebViewClient(new WebViewClient() {
