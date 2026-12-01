@@ -294,7 +294,7 @@ export default function Home() {
               </button>
             </form>}
 
-            {showAppDownload && <a href="https://github.com/void-tech-shiv/ERP/releases" target="_blank" rel="noopener noreferrer" className="at-btn at-btn-wide" style={{display:'flex',alignItems:'center',justifyContent:'center',gap:8,marginTop:16,textDecoration:'none',border:'1px solid var(--line, #dedbea)',borderRadius:12,minHeight:44}}><Download size={18} aria-hidden="true"/> Download Android App</a>}
+            {showAppDownload && <a href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk" target="_blank" rel="noopener noreferrer" className="at-btn at-btn-wide" style={{display:'flex',alignItems:'center',justifyContent:'center',gap:8,marginTop:16,textDecoration:'none',border:'1px solid var(--line, #dedbea)',borderRadius:12,minHeight:44}}><Download size={18} aria-hidden="true"/> Download Android App</a>}
             <div className="at-login-security"><ShieldCheck size={17}/><span>Session protected. Attendly never stores ERP passwords; your browser may save them with your permission.</span></div>
           </div>
         </section>
