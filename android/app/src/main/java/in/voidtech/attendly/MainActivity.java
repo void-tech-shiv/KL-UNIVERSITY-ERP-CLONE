@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
         if (savedInstanceState == null) {
             browser.loadUrl(START_URL);
         } else {
-            browser.restoreState(savedInstanceState);
+            if (browser.restoreState(savedInstanceState) == null) browser.loadUrl(START_URL);
         }
     }
 
@@ -154,6 +154,12 @@ public class MainActivity extends Activity {
                 if (browser != null && browser.canGoBack()) browser.goBack();
                 else MainActivity.super.onBackPressed();
             });
+    }
+
+    @Override
+    protected void onPause() {
+        CookieManager.getInstance().flush();
+        super.onPause();
     }
 
     @Override

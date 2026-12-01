@@ -48,6 +48,9 @@ jobs:
       - name: Assemble debug APK
         run: gradle -p android --no-daemon :app:assembleDebug
 
+      - name: Verify APK signature
+        run: '"${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk'
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -67,6 +70,6 @@ jobs:
           gh release create "${TAG}" \
             "android/app/build/outputs/apk/debug/app-debug.apk#Attendly-debug.apk" \
             --title "Attendly Android debug build ${GITHUB_RUN_NUMBER}" \
-            --notes "Unofficial Android debug build for testing. Original Attendly ERP app with a mobile-only navy/mint sidebar theme, using the public klcampus.codedev.co.in deployment. Not a Google Play release." \
+            --notes "Unofficial Android v0.5.0 debug build with adaptive launcher icon, original hosted Attendly features and navy/mint sidebar. Not a Google Play release." \
             --prerelease \
             --target "${GITHUB_SHA}"
