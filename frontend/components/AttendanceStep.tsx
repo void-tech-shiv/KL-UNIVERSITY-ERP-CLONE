@@ -166,6 +166,10 @@ export default function AttendanceStep({
   // Never present an old cached semester as the currently selected semester.
   const selectedDisplay=display&&display.academicYear===year&&display.semester===semester
     ?display:null;
+  // Exact course codes from the authenticated ERP response; never infer names.
+  const courseNames=useMemo(()=>new Map<string,string>(
+    (selectedDisplay?.courses||[]).filter(c=>typeof c.code==='string'&&typeof c.name==='string'&&c.name.trim()).map(c=>[c.code.trim().toUpperCase(),c.name.trim()] as const)
+  ),[selectedDisplay]);
   const summary=useMemo(()=>{
     const rows=(selectedDisplay?.courses||[]).map(totals);
     const attended=rows.reduce((sum,row)=>sum+row.a,0);
@@ -318,7 +322,8 @@ export default function AttendanceStep({
           onCgpaVisibilityChange={showCgpa=>savePreferences({...activePreferences,showCgpa})}
           attendance={display} attendanceBusy={busy} attendanceError={error}
           onRefreshAttendance={syncAttendance} onNavigate={setView}
-        /> : view==='cgpa' ? <CGPAStep key={studentId}/> : view==='seating' ? <ExamSeatingStep/> : view==='timetable' ? <TimetableStep
+        /> : view==='cgpa' ? <CGPAStep key={studentId}/> : view==='seating' ? <ExamSeatingStep courseNames={courseNames}/> : view==='timetable' ? <TimetableStep
+          courseNames={courseNames}
           currentYear={activePreferences.currentYear}
           currentSemester={activePreferences.currentSemester}
         /> : <>
