@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
                 "window.__attendlyMobileStyle=true;var style=document.createElement('style');" +
                 "style.textContent=" + JSONObject.quote(css) + ";document.head.appendChild(style);})();", null);
             view.evaluateJavascript(script, null);
+            view.evaluateJavascript(readAsset("attendly-remember.js"), null);
         } catch (IOException ignored) {
             // Missing visual assets must not interfere with ERP login or sessions.
         }
@@ -74,6 +75,7 @@ public class MainActivity extends Activity {
 
         FrameLayout root = new FrameLayout(this);
         browser = new WebView(this);
+        browser.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
         root.addView(browser, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
@@ -121,6 +123,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 installMobileSkin(view, url);
+                CookieManager.getInstance().flush();
             }
 
             @Override
