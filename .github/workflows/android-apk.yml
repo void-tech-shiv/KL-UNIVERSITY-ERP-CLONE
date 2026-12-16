@@ -3,7 +3,7 @@ name: KLAttendly Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'android/liquid-glass']
     paths:
       - 'android/**'
       - '.github/workflows/android-apk.yml'
@@ -42,13 +42,16 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Validate mobile drawer JavaScript
+      - name: Validate mobile navigation JavaScript
         run: |
           node --check android/app/src/main/assets/attendly-drawer.js
           node --check android/app/src/main/assets/attendly-remember.js
+          node --test android/tests/navigation.test.mjs
 
       - name: Assemble debug APK
-        run: gradle -p android --no-daemon :app:assembleDebug
+        env:
+          PREVIEW: ${{ github.ref != 'refs/heads/main' }}
+        run: gradle -p android --no-daemon -PglassPreview="$PREVIEW" :app:assembleDebug
 
       - name: Verify APK signature
         run: '"${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk'
@@ -75,6 +78,6 @@ jobs:
           gh release create "${TAG}" \
             "android/app/build/outputs/apk/debug/KLAttendly.apk" \
             --title "KLAttendly Android build ${GITHUB_RUN_NUMBER}" \
-            --notes "Unofficial Android v0.6.1 debug build with adaptive launcher icon, original hosted Attendly features and navy/mint sidebar. Not a Google Play release." \
+            --notes "Unofficial Android v0.7.0 debug build with liquid-glass navigation and all six hosted Attendly views. Not a Google Play release." \
             --prerelease \
             --target "${GITHUB_SHA}"

@@ -2,16 +2,20 @@ plugins {
     id 'com.android.application'
 }
 
+// An opt-in preview uses a separate package and never replaces an installed copy.
+def glassPreview = providers.gradleProperty("glassPreview").getOrElse("false") == "true"
+
 android {
     namespace 'in.voidtech.attendly'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'in.voidtech.attendly'
+        applicationId = glassPreview ? 'in.voidtech.attendly.preview' : 'in.voidtech.attendly'
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName '0.6.1'
+        versionCode 8
+        versionName = glassPreview ? '0.7.0-preview' : '0.7.0'
+        manifestPlaceholders = [launcherLabel: glassPreview ? "KLAttendly Preview" : "KLAttendly"]
     }
 
     compileOptions {

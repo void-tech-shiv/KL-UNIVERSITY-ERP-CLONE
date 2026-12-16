@@ -1,9 +1,26 @@
-# Attendly Android 0.6.0
+# KLAttendly Android 0.7.0
 
-Android WebView for the existing public Attendly website at https://klcampus.codedev.co.in/. Uses the live hosted application rather than a duplicate calculator or fake data. The original slide-out sidebar includes Overview, Attendance, CGPA, Exam Seating, Timetable and Settings. The sidebar is shown after ERP authentication and supports tap-outside and Android back dismissal.
+This app is a WebView for the hosted Attendly student workspace at https://klcampus.codedev.co.in/. The APK applies its own layout to the existing page. Nothing needs to be deployed on the website for the new navigation.
 
-Includes navy/mint adaptive launcher icon, persistent first-party cookies where allowed by the server session lifetime, and local storage for web settings. No ERP passwords are embedded or saved by the native app. Password-manager support depends on device and deployed web version. CAPTCHA remains manual. External links open outside the app, TLS errors are blocked.
+## Using the app
 
-GitHub Actions assembles the debug APK and publishes it as a public prerelease. This is not a Play Store signed release. Device and real ERP login testing remain required.
+The bottom dock appears after sign-in. Overview, Attendance, CGPA, Exam Seating, Timetable and Settings keep their original actions. The active item expands to show its name. Android Back returns to Overview before using normal WebView history. An unrecognised navigation layout keeps the site's own menu.
 
-Remember-login support: Android Autofill is enabled, and the trusted-origin compatibility script adds standard username/current-password fields and opt-in local storage for student ID only on older hosted forms. Active ERP sessions are restored using the website cookie until expiry. Android password manager availability depends on the device; the app does not read or persist passwords through its compatibility script. A fresh manual CAPTCHA is required after expiry. Sign out or Forget saved student ID clears the compatibility script’s stored ID. The newer hosted form handles this itself.
+Appearance applies immediately across the app. The only new preference stored locally is the System, Light or Dark setting. Use Save settings for the existing nickname, semester and CGPA preferences. The attendance ring uses the percentage the site calculated. Course results and exam room assignments use the existing ERP fields. There is no simulated weekly attendance history or new storage of academic data.
+
+CAPTCHA remains manual. ERP session lifetime and the Android password manager are unchanged. The existing opt-in remember-device feature stores the student ID, never a password. No additional permissions are required.
+
+## Build and test
+
+Use JDK 17, Android SDK 35 and Gradle 8.11.1. From the repo root:
+
+```sh
+node --check android/app/src/main/assets/attendly-drawer.js
+node --check android/app/src/main/assets/attendly-remember.js
+node --test android/tests/navigation.test.mjs
+gradle -p android --no-daemon -PglassPreview=true :app:assembleDebug
+```
+
+The preview installs as **KLAttendly Preview** (in.voidtech.attendly.preview) alongside the existing app. It has separate settings and a separate login. The main build omits the preview flag and keeps the original application ID. Debug builds use the build environment's debug key. Do not assume different runs have a matching signing key.
+
+The Android workflow verifies the APK signature and uploads an artifact. Only main publishes a prerelease. Check manual sign-in and sign-out, rotation, Android Back, keyboard insets, TalkBack, font scaling, the six tabs and actual ERP values on a device before deploying.
