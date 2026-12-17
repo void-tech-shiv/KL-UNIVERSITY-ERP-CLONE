@@ -1,23 +1,31 @@
 'use client';
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   Download,
   Eye,
   EyeOff,
+  Layers,
   Receipt,
   RefreshCw,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import {
+  fetchFeeStructure,
   fetchPaymentDetails,
   fetchPaymentLiveStatus,
   fetchPaymentReceipt,
   PaymentsApiError,
 } from '../lib/client/payments_api';
+import { parseStudentOwnedFeeStructureReport } from '../lib/fee_structure_helpers';
+import type {
+  FeeStructureFilterState,
+  FeeStructureMainTab,
+  FeeStructureReport,
+} from '../lib/fee_structure_types';
 import { computePaymentStats, filterAndSortPayments, maskSensitiveIdentifier } from '../lib/payments_helpers';
 import type {
   PaymentDetailsResponse,
@@ -28,6 +36,7 @@ import type {
 } from '../lib/payments_types';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { FeeStructureView } from '../components/payments/FeeStructureView';
 import { PaymentFilters } from '../components/payments/PaymentFilters';
 import { PaymentStatusBadge } from '../components/payments/PaymentStatusBadge';
 import { PaymentSummary } from '../components/payments/PaymentSummary';
@@ -42,6 +51,11 @@ const DEFAULT_FILTERS: PaymentFilterState = {
   dateFrom: '',
   dateTo: '',
   sortBy: 'newest',
+};
+
+const DEFAULT_STRUCTURE_FILTERS: FeeStructureFilterState = {
+  academicYear: 'all',
+  semester: 'all',
 };
 
 type ActiveModalState =
@@ -60,6 +74,7 @@ type ActiveModalState =
   | null;
 
 export default memo(function FeePaymentsScreen({
+  studentId = '',
   preferredYear = '',
   data,
   loading,
@@ -67,6 +82,7 @@ export default memo(function FeePaymentsScreen({
   errorCode,
   onRefresh,
 }: {
+  studentId?: string;
   preferredYear?: string;
   data: PaymentsResponse | null;
   loading: boolean;
@@ -74,12 +90,105 @@ export default memo(function FeePaymentsScreen({
   errorCode?: string;
   onRefresh: () => void;
 }) {
+  const [activeTab, setActiveTab] = useState<FeeStructureMainTab>('history');
   const [filters, setFilters] = useState<PaymentFilterState>(DEFAULT_FILTERS);
   const [amountsHidden, setAmountsHidden] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [actionBanner, setActionBanner] = useState('');
   const [modal, setModal] = useState<ActiveModalState>(null);
   const actionAbortRef = useRef<AbortController | null>(null);
+
+  const [feeReport, setFeeReport] = useState<FeeStructureReport | null>(null);
+  const [feeLoading, setFeeLoading] = useState(false);
+  const [feeError, setFeeError] = useState('');
+  const [feeErrorCode, setFeeErrorCode] = useState('');
+  const [feeImportError, setFeeImportError] = useState('');
+  const [feeFilters, setFeeFilters] = useState<FeeStructureFilterState>(DEFAULT_STRUCTURE_FILTERS);
+  const [feeNonce, setFeeNonce] = useState(0);
+  const feeInputRef = useRef<HTMLInputElement | null>(null);
+  const feeOwnerRef = useRef(studentId);
+  const feeAttemptKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    feeOwnerRef.current = studentId;
+    setFeeReport(null);
+    setFeeLoading(false);
+    setFeeError('');
+    setFeeErrorCode('');
+    setFeeImportError('');
+    setFeeFilters(DEFAULT_STRUCTURE_FILTERS);
+    setFeeNonce(0);
+    feeAttemptKeyRef.current = '';
+  }, [studentId]);
+
+  useEffect(() => {
+    if (activeTab !== 'structure') return;
+    if (feeReport && feeReport.source === 'imported-report' && feeNonce === 0) return;
+
+    const attemptKey = `${studentId}:${feeNonce}`;
+    if (feeAttemptKeyRef.current === attemptKey) return;
+
+    const controller = new AbortController();
+    feeAttemptKeyRef.current = attemptKey;
+    setFeeLoading(true);
+    setFeeError('');
+    setFeeErrorCode('');
+    const force = feeNonce > 0;
+    let settled = false;
+
+    void fetchFeeStructure(controller.signal, force)
+      .then((res) => {
+        settled = true;
+        if (controller.signal.aborted || feeOwnerRef.current !== studentId) return;
+        setFeeReport(res);
+        setFeeImportError('');
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || feeOwnerRef.current !== studentId) return;
+        settled = true;
+        setFeeError(
+          err instanceof Error ? err.message : 'Unable to load fee structure from ERP.',
+        );
+        setFeeErrorCode(err instanceof PaymentsApiError ? err.code || String(err.status) : '');
+      })
+      .finally(() => {
+        if (!settled && controller.signal.aborted && feeAttemptKeyRef.current === attemptKey) {
+          // User switched away while in-flight; allow resuming cleanly on next visit without infinite retry loops on error.
+          feeAttemptKeyRef.current = '';
+        }
+        if (!controller.signal.aborted) setFeeLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [activeTab, studentId, feeNonce, feeReport]);
+
+  const handleTriggerFeeImport = useCallback(() => {
+    feeInputRef.current?.click();
+  }, []);
+
+  const handleFeeImportFile = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      setFeeImportError('');
+      try {
+        const text = await file.text();
+        const parsed = parseStudentOwnedFeeStructureReport(text, studentId);
+        setFeeReport(parsed);
+        setFeeError('');
+        setFeeErrorCode('');
+        setFeeFilters(DEFAULT_STRUCTURE_FILTERS);
+      } catch (err) {
+        setFeeImportError(
+          err instanceof Error ? err.message : 'Could not read the selected fee structure file.',
+        );
+      }
+    },
+    [studentId],
+  );
 
   useEffect(() => {
     return () => {
@@ -269,6 +378,13 @@ export default memo(function FeePaymentsScreen({
 
   return (
     <div className="at-pay-page">
+      <input
+        ref={feeInputRef}
+        type="file"
+        accept=".html,.htm,.json,text/html,application/json"
+        hidden
+        onChange={(e) => void handleFeeImportFile(e)}
+      />
       <div className="at-page-intro">
         <div>
           <div className="at-section-label">
@@ -276,7 +392,9 @@ export default memo(function FeePaymentsScreen({
           </div>
           <h1>My Fee Payments</h1>
           <p>
-            Track your university fee transactions, payment status and receipts in one place.
+            {activeTab === 'history'
+              ? 'Track your university fee transactions, payment status and receipts in one place.'
+              : 'Review semester, hostel, transport, fine fee structures and verified pending dues.'}
           </p>
         </div>
         <div className="at-pay-header-actions">
@@ -291,13 +409,62 @@ export default memo(function FeePaymentsScreen({
           <button
             type="button"
             className="at-btn at-btn-primary at-btn-sm"
-            disabled={loading}
-            onClick={onRefresh}>
-            <RefreshCw size={15} className={loading ? 'at-spin-icon' : ''} />
-            {loading ? 'Refreshing…' : 'Refresh Payments'}
+            disabled={activeTab === 'history' ? loading : feeLoading}
+            onClick={
+              activeTab === 'history' ? onRefresh : () => setFeeNonce((n) => n + 1)
+            }>
+            <RefreshCw
+              size={15}
+              className={(activeTab === 'history' ? loading : feeLoading) ? 'at-spin-icon' : ''}
+            />
+            {activeTab === 'history'
+              ? loading
+                ? 'Refreshing…'
+                : 'Refresh Payments'
+              : feeLoading
+                ? 'Refreshing…'
+                : 'Refresh Structure'}
           </button>
         </div>
       </div>
+
+      <div className="at-pay-tabs" role="tablist" aria-label="Fee Payments sections" data-no-swipe="true">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'history'}
+          className={'at-pay-tab ' + (activeTab === 'history' ? 'is-active' : '')}
+          onClick={() => setActiveTab('history')}>
+          <Receipt size={15} aria-hidden="true" />
+          Payment History
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'structure'}
+          className={'at-pay-tab ' + (activeTab === 'structure' ? 'is-active' : '')}
+          onClick={() => setActiveTab('structure')}>
+          <Layers size={15} aria-hidden="true" />
+          Fee Structure
+        </button>
+      </div>
+
+      {activeTab === 'structure' ? (
+        <FeeStructureView
+          report={feeReport}
+          loading={feeLoading}
+          error={feeError}
+          errorCode={feeErrorCode}
+          amountsHidden={amountsHidden}
+          importError={feeImportError}
+          filters={feeFilters}
+          onFilterChange={(patch) => setFeeFilters((prev) => ({ ...prev, ...patch }))}
+          onResetFilters={() => setFeeFilters(DEFAULT_STRUCTURE_FILTERS)}
+          onRefresh={() => setFeeNonce((n) => n + 1)}
+          onImportReport={handleTriggerFeeImport}
+        />
+      ) : (
+        <>
 
       {actionBanner && (
         <div className="at-message at-message-error" role="alert">
@@ -408,6 +575,8 @@ export default memo(function FeePaymentsScreen({
             />
           </>
         )
+      )}
+        </>
       )}
 
       {modal && (

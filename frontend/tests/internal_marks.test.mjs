@@ -1,0 +1,592 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import {
+  computeCourseMarksMetrics,
+  computeInternalMarksSummary,
+  deriveReportState,
+  filterInternalMarksCourses,
+  formatWeightageLabel,
+  mergeComponentWithDetail,
+  normalizeMarksSemester,
+  parseComponentEntryText,
+  parseOptionalMarkNumber,
+} from '../lib/internal_marks_helpers_core.mjs';
+import {
+  INTERNAL_MARKS_PATH,
+  openInternalMarksDetailToken,
+  parseAssessmentDetailHtml,
+  parseInternalMarksHtml,
+  parseInternalMarksTermsHtml,
+  safeInternalMarksDetailPathFromUrl,
+  sealInternalMarksDetailToken,
+} from '../lib/server/erp_internal_marks.ts';
+
+const STUDENT_ID = '2400030001';
+
+test('mark parsing strictly preserves 0 while distinguishing unpublished/missing tokens', () => {
+  assert.equal(parseOptionalMarkNumber('0'), 0);
+  assert.equal(parseOptionalMarkNumber('0.0'), 0);
+  assert.equal(parseOptionalMarkNumber('18.5'), 18.5);
+  assert.equal(parseOptionalMarkNumber('-'), null);
+  assert.equal(parseOptionalMarkNumber('—'), null);
+  assert.equal(parseOptionalMarkNumber('Not Published'), null);
+  assert.equal(parseOptionalMarkNumber(''), null);
+
+  assert.equal(normalizeMarksSemester('odd sem'), 'Odd Sem');
+  assert.equal(normalizeMarksSemester('Even Semester'), 'Even Sem');
+  assert.equal(normalizeMarksSemester('term 3'), 'Term3');
+
+  const zeroComp = parseComponentEntryText('Home Assignment and Textbook (CO1): 0 / 10', 0, 'c1');
+  assert.equal(zeroComp?.obtainedMarks, 0);
+  assert.equal(zeroComp?.maximumMarks, 10);
+  assert.equal(zeroComp?.publicationStatus, 'published');
+  assert.equal(zeroComp?.courseOutcome, 'CO1');
+
+  const parentOnlyComp = parseComponentEntryText('MOOCs Evaluation (Certificate + Test)', 1, 'c1');
+  assert.equal(parentOnlyComp?.obtainedMarks, null);
+  assert.equal(parentOnlyComp?.maximumMarks, null);
+  assert.equal(parentOnlyComp?.publicationStatus, 'unavailable');
+
+  const explicitUnpubComp = parseComponentEntryText('MOOCs Evaluation (Certificate + Test) (Not Published)', 2, 'c1');
+  assert.equal(explicitUnpubComp?.obtainedMarks, null);
+  assert.equal(explicitUnpubComp?.publicationStatus, 'unpublished');
+});
+
+test('dynamic ERP Course Internals HTML parses 5-course unpublished reference layout and Term3/Odd/Even options', () => {
+  const html = `
+    <html><body>
+      <form method="get" action="/index.php">
+        <input type="hidden" name="r" value="studentinfo/studentendexamresult/getstudentinternalmarks" />
+        <select name="InternalMarksSearch[academic_year]">
+          <option value="2026">2026-2027</option>
+          <option value="2025">2025-2026</option>
+        </select>
+        <select name="InternalMarksSearch[semester]">
+          <option value="1">Odd Sem</option>
+          <option value="2">Even Sem</option>
+          <option value="3">Term3</option>
+        </select>
+      </form>
+      <div class="grid-view">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Academic Year</th>
+              <th>Semester</th>
+              <th>Course Code</th>
+              <th>Course Name</th>
+              <th>Evaluation Components</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td><td>2026-2027</td><td>Odd Sem</td><td>24CS3101</td><td>Operating Systems</td>
+              <td><ul><li>Mid-Term Examination (Descriptive)</li><li>Practical Continuous Evaluation</li></ul></td>
+            </tr>
+            <tr>
+              <td>2</td><td>2026-2027</td><td>Odd Sem</td><td>24CS3102</td><td>Database Systems</td>
+              <td><ul><li>In-Term Practical Examination</li><li>Project Continuous Evaluation</li></ul></td>
+            </tr>
+            <tr>
+              <td>3</td><td>2026-2027</td><td>Odd Sem</td><td>24CS3103</td><td>Software Engineering</td>
+              <td><ul><li>MOOCs Evaluation (Certificate + Test)</li><li>Home Assignment and Textbook</li></ul></td>
+            </tr>
+            <tr>
+              <td>4</td><td>2026-2027</td><td>Odd Sem</td><td>24CS3104</td><td>Competitive Coding</td>
+              <td><ul><li>In-Term Skill-based Examination</li></ul></td>
+            </tr>
+            <tr>
+              <td>5</td><td>2026-2027</td><td>Odd Sem</td><td>24CS3105</td><td>Computer Networks</td>
+              <td><ul><li>Mid-Term Examination (Descriptive)</li></ul></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </body></html>
+  `;
+
+  const terms = parseInternalMarksTermsHtml(html);
+  assert.deepEqual(
+    terms.years.map((y) => y.label),
+    ['2026-2027', '2025-2026'],
+  );
+  assert.deepEqual(
+    terms.semesters.map((s) => s.label),
+    ['Odd Sem', 'Even Sem', 'Term3'],
+  );
+
+  const report = parseInternalMarksHtml(html, STUDENT_ID, {
+    academicYear: '2026-2027',
+    semester: 'Odd Sem',
+  });
+  assert.equal(report.courses.length, 5);
+  assert.equal(report.reportState, 'available');
+  assert.equal(report.summary.totalSubjects, 5);
+  assert.equal(report.summary.totalComponents, 8);
+  assert.equal(report.summary.publishedAssessments, 0);
+  assert.equal(report.summary.unpublishedAssessments, 0);
+  assert.equal(report.summary.unavailableAssessments, 8);
+  assert.equal(report.summary.overallPercentage, null);
+});
+
+test('multi-row scored Course Internals computes totals without inventing missing max marks and blocks cross-account leakage', () => {
+  const scoredHtml = `
+    <html><body>
+      <table>
+        <thead>
+          <tr>
+            <th>University ID</th>
+            <th>Academic Year</th>
+            <th>Semester</th>
+            <th>Course Code</th>
+            <th>Course Name</th>
+            <th>Component Name</th>
+            <th>CO</th>
+            <th>Obtained Marks</th>
+            <th>Maximum Marks</th>
+            <th>Weightage</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>${STUDENT_ID}</td><td>2025-2026</td><td>Even Sem</td><td>24CS2101</td><td>Algorithms</td>
+            <td>Mid-Term Examination (Descriptive)</td><td>CO1</td><td>0</td><td>25</td><td>25</td><td>Published</td>
+          </tr>
+          <tr>
+            <td>${STUDENT_ID}</td><td>2025-2026</td><td>Even Sem</td><td>24CS2101</td><td>Algorithms</td>
+            <td>Home Assignment and Textbook</td><td>CO2</td><td>10</td><td>10</td><td>10</td><td>Published</td>
+          </tr>
+          <tr>
+            <td>${STUDENT_ID}</td><td>2025-2026</td><td>Even Sem</td><td>24CS2102</td><td>Discrete Math</td>
+            <td>Quiz 1</td><td>CO1</td><td>14</td><td>-</td><td>15</td><td>Published</td>
+          </tr>
+          <tr>
+            <td>${STUDENT_ID}</td><td>2025-2026</td><td>Even Sem</td><td>24CS2102</td><td>Discrete Math</td>
+            <td>In-Term Practical Examination</td><td>CO2</td><td>Not Published</td><td>20</td><td>20</td><td>Not Published</td>
+          </tr>
+        </tbody>
+      </table>
+    </body></html>
+  `;
+
+  const parsed = parseInternalMarksHtml(scoredHtml, STUDENT_ID);
+  assert.equal(parsed.courses.length, 2);
+  assert.equal(parsed.reportState, 'available');
+
+  // 24CS2101 has 0/25 + 10/10 => 10/35 => 28.57%
+  const algo = parsed.courses[0];
+  const algoMetrics = computeCourseMarksMetrics(algo);
+  assert.equal(algoMetrics.obtainedTotal, 10);
+  assert.equal(algoMetrics.maximumTotal, 35);
+  assert.equal(algoMetrics.percentage, 28.57);
+  assert.equal(algo.evaluationComponents[0].obtainedMarks, 0);
+
+  // 24CS2102 has a scored component (14) missing maximum marks -> overall & course % do not invent denominator!
+  const dmMetrics = computeCourseMarksMetrics(parsed.courses[1]);
+  assert.equal(dmMetrics.percentage, null);
+  assert.equal(dmMetrics.hasMissingMaxMarks, true);
+  assert.equal(parsed.summary.hasMissingMaxMarks, true);
+  assert.equal(parsed.summary.overallPercentage, null);
+
+  // Cross-account rejection
+  assert.throws(
+    () => parseInternalMarksHtml(scoredHtml, '2400099999'),
+    /another student account/i,
+  );
+});
+
+test('explicit empty ERP GridView state, filtering, summary stats, and zero persistent storage uphold privacy', () => {
+  const emptyHtml = `
+    <html><body>
+      <div class="grid-view">
+        <table>
+          <thead><tr><th>#</th><th>Academic Year</th><th>Semester</th><th>Course Code</th><th>Course Name</th><th>Evaluation Components</th></tr></thead>
+          <tbody><tr><td colspan="6">No results found.</td></tr></tbody>
+        </table>
+      </div>
+    </body></html>
+  `;
+  const empty = parseInternalMarksHtml(emptyHtml, STUDENT_ID, { academicYear: '2025-2026', semester: 'Term3' });
+  assert.equal(empty.reportState, 'empty');
+  assert.equal(empty.courses.length, 0);
+
+  // Missing table without explicit empty message throws fail-closed instead of pretending empty
+  assert.throws(
+    () => parseInternalMarksHtml('<html><body><div>Course Internals</div></body></html>', STUDENT_ID),
+    /could not be located/i,
+  );
+
+  const sampleCourses = [
+    {
+      id: 'c1',
+      courseCode: '24CS101',
+      courseName: 'Algorithms',
+      academicYear: '2026-2027',
+      semester: 'Odd Sem',
+      evaluationComponents: [
+        { id: 'e1', componentName: 'Mid-Term Examination (Descriptive)', obtainedMarks: 20, maximumMarks: 25, publicationStatus: 'published' },
+        { id: 'e2', componentName: 'In-Term Practical Examination', obtainedMarks: null, maximumMarks: 25, publicationStatus: 'unpublished' },
+      ],
+    },
+    {
+      id: 'c2',
+      courseCode: '24CS102',
+      courseName: 'Networks',
+      academicYear: '2025-2026',
+      semester: 'Even Sem',
+      evaluationComponents: [
+        { id: 'e3', componentName: 'Mid-Term Examination (Descriptive)', obtainedMarks: 15, maximumMarks: 25, publicationStatus: 'published' },
+      ],
+    },
+  ];
+  const fullSummary = computeInternalMarksSummary(sampleCourses);
+  assert.equal(fullSummary.obtainedTotal, 35);
+  assert.equal(fullSummary.maximumTotal, 50);
+  assert.equal(fullSummary.overallPercentage, 70);
+
+  const filteredBySearch = filterInternalMarksCourses(sampleCourses, {
+    search: 'Networks',
+    academicYear: 'all',
+    semester: 'all',
+    componentName: 'all',
+    publicationFilter: 'all',
+  });
+  assert.equal(filteredBySearch.length, 1);
+  assert.equal(filteredBySearch[0].courseCode, '24CS102');
+
+  const filteredByPub = filterInternalMarksCourses(sampleCourses, {
+    search: '',
+    academicYear: 'all',
+    semester: 'all',
+    componentName: 'all',
+    publicationFilter: 'unpublished',
+  });
+  assert.equal(filteredByPub.length, 1);
+  assert.equal(filteredByPub[0].evaluationComponents.length, 1);
+
+  assert.equal(deriveReportState([{ id: 'x', courseCode: 'C', courseName: 'N', academicYear: '', semester: '', evaluationComponents: [] }]), 'no_components');
+
+  // Verify privacy, server slim parser, verified route, and zero client storage
+  const serverSrc = readFileSync(new URL('../lib/server/erp_internal_marks.ts', import.meta.url), 'utf8');
+  const routeSrc = readFileSync(new URL('../app/api/erp/internal-marks/route.ts', import.meta.url), 'utf8');
+  const clientApiSrc = readFileSync(new URL('../lib/client/internal_marks_api.ts', import.meta.url), 'utf8');
+  const screenSrc = readFileSync(new URL('../screens/InternalMarksScreen.tsx', import.meta.url), 'utf8');
+  const workspaceSrc = readFileSync(new URL('../screens/AttendanceWorkspace.tsx', import.meta.url), 'utf8');
+
+  assert.match(serverSrc, /from 'cheerio\/slim'/);
+  assert.match(serverSrc, new RegExp(INTERNAL_MARKS_PATH.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(routeSrc, /'Cache-Control': 'private, no-store'/);
+  assert.match(routeSrc, /FORBIDDEN_ID_PARAMS/);
+  assert.doesNotMatch(clientApiSrc, /localStorage|sessionStorage|indexedDB/);
+  assert.doesNotMatch(screenSrc, /localStorage|sessionStorage|indexedDB/);
+  assert.match(workspaceSrc, /dynamic\(\(\) => import\('\.\/InternalMarksScreen'\)/);
+});
+
+test('V1.2 parses verified vertical & matrix question-wise popup details, weightage, remarks, and zero marks', () => {
+  const verticalPopupHtml = `
+    <html><body>
+      <div class="modal-body">
+        <table class="detail-view">
+          <tr><th>Coursecode</th><td>24CS3101</td></tr>
+          <tr><th>Coursedesc</th><td>Operating Systems</td></tr>
+          <tr><th>Component</th><td>Mid-Term Examination (Descriptive)</td></tr>
+          <tr><th>Weight</th><td>25%</td></tr>
+          <tr><th>Remarks</th><td>Good conceptual clarity; Q3 not attempted</td></tr>
+        </table>
+        <table>
+          <thead>
+            <tr>
+              <th>Question</th>
+              <th>CO</th>
+              <th>Max Marks</th>
+              <th>Marks</th>
+              <th>Evaluator Note</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Q1(a)</td><td>CO1</td><td>10</td><td>9.5</td><td>Full steps</td></tr>
+            <tr><td>Q2</td><td>CO2</td><td>10</td><td>8</td><td>Clear diagram</td></tr>
+            <tr><td>Q3</td><td>CO2</td><td>10</td><td>0</td><td>Blank</td></tr>
+          </tbody>
+          <tfoot>
+            <tr><td>Total Marks</td><td></td><td>30</td><td>17.5</td><td></td></tr>
+          </tfoot>
+        </table>
+      </div>
+    </body></html>
+  `;
+
+  const detail = parseAssessmentDetailHtml(verticalPopupHtml, STUDENT_ID);
+  assert.equal(detail.detailState, 'available');
+  assert.equal(detail.courseCode, '24CS3101');
+  assert.equal(detail.courseName, 'Operating Systems');
+  assert.equal(detail.componentName, 'Mid-Term Examination (Descriptive)');
+  assert.equal(detail.obtainedMarks, 17.5);
+  assert.equal(detail.maximumMarks, 30);
+  assert.equal(detail.weightage, 25);
+  assert.equal(detail.weightageRaw, '25%');
+  assert.equal(detail.remarks, 'Good conceptual clarity; Q3 not attempted');
+  assert.equal(detail.questions.length, 3);
+  assert.equal(detail.questions[2].obtainedMarks, 0);
+  assert.equal(detail.questions[2].publicationStatus, 'published');
+  assert.deepEqual(detail.questions[0].extraFields, [{ label: 'Evaluator Note', value: 'Full steps' }]);
+
+  const matrixPopupHtml = `
+    <html><body>
+      <table>
+        <thead>
+          <tr>
+            <th>University ID</th>
+            <th>Coursecode</th>
+            <th>Coursedesc</th>
+            <th>Q1 (10)</th>
+            <th>Q2 (10)</th>
+            <th>Q3 [Max: 5]</th>
+            <th>Total Marks</th>
+            <th>Max Marks</th>
+            <th>Weight</th>
+            <th>Remarks</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>${STUDENT_ID}</td>
+            <td>24CS3102</td>
+            <td>Database Systems</td>
+            <td>8.5</td>
+            <td>9</td>
+            <td>4.5</td>
+            <td>22</td>
+            <td>25</td>
+            <td>20</td>
+            <td>Present</td>
+          </tr>
+        </tbody>
+      </table>
+    </body></html>
+  `;
+
+  const matrixDetail = parseAssessmentDetailHtml(matrixPopupHtml, STUDENT_ID, {
+    componentName: 'Mid-Term Examination (Descriptive)',
+  });
+  assert.equal(matrixDetail.detailState, 'available');
+  assert.equal(matrixDetail.courseCode, '24CS3102');
+  assert.equal(matrixDetail.courseName, 'Database Systems');
+  assert.equal(matrixDetail.obtainedMarks, 22);
+  assert.equal(matrixDetail.maximumMarks, 25);
+  assert.equal(matrixDetail.weightage, 20);
+  assert.equal(formatWeightageLabel(matrixDetail.weightage, matrixDetail.weightageRaw), '20');
+  assert.equal(matrixDetail.remarks, 'Present');
+  assert.equal(matrixDetail.questions.length, 3);
+  assert.equal(matrixDetail.questions[2].questionLabel, 'Q3');
+  assert.equal(matrixDetail.questions[2].maximumMarks, 5);
+  assert.equal(matrixDetail.questions[2].obtainedMarks, 4.5);
+
+  assert.throws(
+    () => parseAssessmentDetailHtml(matrixPopupHtml, '2400088888'),
+    /another student account/i,
+  );
+});
+
+test('V1.2 distinguishes unpublished marks vs unavailable detail structures and merges on-demand tokens securely', () => {
+  const unpubPopupHtml = `
+    <html><body>
+      <table>
+        <tr><th>Coursecode</th><td>24CS3103</td></tr>
+        <tr><th>Coursedesc</th><td>Software Engineering</td></tr>
+        <tr><th>Max Marks</th><td>25</td></tr>
+        <tr><th>Weight</th><td>25</td></tr>
+      </table>
+      <table>
+        <thead><tr><th>Question</th><th>Max Marks</th><th>Marks</th></tr></thead>
+        <tbody>
+          <tr><td>Q1</td><td>12.5</td><td>Not Published</td></tr>
+          <tr><td>Q2</td><td>12.5</td><td>-</td></tr>
+        </tbody>
+      </table>
+    </body></html>
+  `;
+  const unpubDetail = parseAssessmentDetailHtml(unpubPopupHtml, STUDENT_ID, {
+    componentName: 'Mid-Term Examination (Descriptive)',
+  });
+  assert.equal(unpubDetail.detailState, 'not_published');
+  assert.equal(unpubDetail.obtainedMarks, null);
+  assert.equal(unpubDetail.maximumMarks, 25);
+  assert.equal(unpubDetail.questions.length, 2);
+
+  // Unrecognized popup HTML without structure fails closed (unavailable), never mistaken for unpublished or 0
+  assert.throws(
+    () => parseAssessmentDetailHtml('<html><body><p>Unexpected fragment</p></body></html>', STUDENT_ID),
+    /popup structure was not found/i,
+  );
+
+  // Sealed detail token discovery from verified parent links and strict boundary checks
+  const testSecret = 'a'.repeat(64);
+  process.env.ERP_SESSION_SECRET = testSecret;
+  try {
+    assert.equal(safeInternalMarksDetailPathFromUrl('https://evil.example/index.php?r=studentinfo/x'), null);
+    assert.equal(safeInternalMarksDetailPathFromUrl('/index.php?r=studentinfo/studentendexamresult/getstudentinternalmarks'), null);
+    const validPath = '/index.php?r=studentinfo%2Fstudentendexamresult%2Fviewcomponent&id=42';
+    assert.equal(safeInternalMarksDetailPathFromUrl(validPath), validPath);
+
+    const token = sealInternalMarksDetailToken({
+      studentId: STUDENT_ID,
+      courseCode: '24CS3101',
+      courseName: 'Operating Systems',
+      componentName: 'Mid-Term Examination (Descriptive)',
+      path: validPath,
+    }, testSecret);
+    assert.ok(token);
+    const opened = openInternalMarksDetailToken(token, STUDENT_ID, testSecret);
+    assert.equal(opened?.path, validPath);
+    assert.equal(openInternalMarksDetailToken(token, '2400099999', testSecret), null);
+
+    const parentWithLinkHtml = `
+      <html><body>
+        <table>
+          <thead><tr><th>#</th><th>Course Code</th><th>Course Name</th><th>Evaluation Components</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>24CS3101</td>
+              <td>Operating Systems</td>
+              <td>
+                <ul>
+                  <li>
+                    <a href="/index.php?r=studentinfo%2Fstudentendexamresult%2Fviewcomponent&id=42">Mid-Term Examination (Descriptive)</a>
+                  </li>
+                  <li>Practical Continuous Evaluation</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </body></html>
+    `;
+    const parentReport = parseInternalMarksHtml(parentWithLinkHtml, STUDENT_ID, {
+      academicYear: '2026-2027',
+      semester: 'Odd Sem',
+    });
+    const midTermComp = parentReport.courses[0].evaluationComponents[0];
+    const pracComp = parentReport.courses[0].evaluationComponents[1];
+    assert.equal(midTermComp.hasDetailLink, true);
+    assert.ok(midTermComp.detailToken);
+    assert.equal(midTermComp.detailStatus, 'not_loaded');
+    assert.equal(pracComp.hasDetailLink, false);
+
+    // Merging on-demand detail updates numerical totals, clears stale unpublished status, & updates course metrics dynamically
+    const mergedComp = mergeComponentWithDetail(
+      { ...midTermComp, rawStatus: 'Not Published' },
+      {
+        source: 'erp',
+        upstreamVerified: true,
+        detailState: 'available',
+        courseCode: '24CS3101',
+        courseName: 'Operating Systems',
+        componentName: 'Mid-Term Examination (Descriptive)',
+        obtainedMarks: 21,
+        maximumMarks: 25,
+        weightage: 25,
+        weightageRaw: '25%',
+        remarks: 'Verified',
+        questions: [],
+      },
+    );
+    assert.equal(mergedComp.obtainedMarks, 21);
+    assert.equal(mergedComp.maximumMarks, 25);
+    assert.equal(mergedComp.weightageRaw, '25%');
+    assert.equal(mergedComp.remarks, 'Verified');
+    assert.equal(mergedComp.publicationStatus, 'published');
+    assert.equal(mergedComp.rawStatus, 'Published');
+    assert.equal(mergedComp.detailStatus, 'loaded');
+  } finally {
+    delete process.env.ERP_SESSION_SECRET;
+  }
+
+  const detailRouteSrc = readFileSync(new URL('../app/api/erp/internal-marks/detail/route.ts', import.meta.url), 'utf8');
+  assert.match(detailRouteSrc, /'Cache-Control': 'private, no-store'/);
+  assert.match(detailRouteSrc, /FORBIDDEN_PARAMS/);
+  assert.match(detailRouteSrc, /openInternalMarksDetailToken/);
+
+  // V1.3 UI check: CourseMarksCard shows Component Name and obtained/max marks (or Marks unavailable) only
+  const cardSrc = readFileSync(new URL('../components/marks/CourseMarksCard.tsx', import.meta.url), 'utf8');
+  const screenSrc = readFileSync(new URL('../screens/InternalMarksScreen.tsx', import.meta.url), 'utf8');
+  assert.match(cardSrc, /Marks unavailable/);
+  assert.doesNotMatch(cardSrc, /QuestionBreakdownTable|courseOutcome|at-marks-co-badge|at-marks-weight-badge|at-marks-remarks-box|at-marks-detail-drawer/);
+  assert.doesNotMatch(screenSrc, /numerical internal marks have not yet been published/);
+  assert.match(screenSrc, /Evaluation components are available\. Live numerical marks integration is currently under development\./);
+  assert.match(screenSrc, /at-beta-badge/);
+  const navSrc = readFileSync(new URL('../lib/client/mobile_navigation.ts', import.meta.url), 'utf8');
+  const workspaceSrc2 = readFileSync(new URL('../screens/AttendanceWorkspace.tsx', import.meta.url), 'utf8');
+  assert.match(navSrc, /badge:\s*'BETA'/);
+  assert.match(workspaceSrc2, /at-beta-badge/);
+});
+
+test('sanitized assessment-detail reports map Total Marks -> obtainedMarks and Max Marks -> maximumMarks accurately', () => {
+  // 1. Summary-only assessment detail popup without Coursecode column inside the marks table + td/td KV block
+  const summaryOnlyPopupHtml = `
+    <html><body>
+      <table>
+        <tr><td>Coursecode</td><td>24CS3101</td></tr>
+        <tr><td>Coursedesc</td><td>Operating Systems</td></tr>
+      </table>
+      <table>
+        <thead>
+          <tr><th>Assessment</th><th>Max Marks</th><th>Total Marks</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Mid-Term Examination (Descriptive)</td><td>45</td><td>32</td></tr>
+        </tbody>
+      </table>
+    </body></html>
+  `;
+  const parsedDetail = parseAssessmentDetailHtml(summaryOnlyPopupHtml, STUDENT_ID);
+  assert.equal(parsedDetail.detailState, 'available');
+  assert.equal(parsedDetail.courseCode, '24CS3101');
+  assert.equal(parsedDetail.componentName, 'Mid-Term Examination (Descriptive)');
+  assert.equal(parsedDetail.obtainedMarks, 32);
+  assert.equal(parsedDetail.maximumMarks, 45);
+
+  // 2. Parent/exported tabular HTML using "Total Marks" and "Max Marks" headers
+  const parentTotalMaxHtml = `
+    <html><body>
+      <table>
+        <thead>
+          <tr><th>Course Code</th><th>Course Name</th><th>Component Name</th><th>Total Marks</th><th>Max Marks</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>24CS3101</td><td>Operating Systems</td><td>Mid-Term Examination (Descriptive)</td><td>32</td><td>45</td></tr>
+        </tbody>
+      </table>
+    </body></html>
+  `;
+  const parsedParent = parseInternalMarksHtml(parentTotalMaxHtml, STUDENT_ID);
+  assert.equal(parsedParent.courses[0].evaluationComponents[0].obtainedMarks, 32);
+  assert.equal(parsedParent.courses[0].evaluationComponents[0].maximumMarks, 45);
+  assert.equal(parsedParent.courses[0].evaluationComponents[0].publicationStatus, 'published');
+
+  // 3. Parent HTML listing only component names without static detail href yields unavailable without inventing marks
+  const parentNamesOnlyHtml = `
+    <html><body>
+      <table>
+        <thead><tr><th>Course Code</th><th>Course Name</th><th>Evaluation Components</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>24CS3101</td><td>Operating Systems</td>
+            <td><ul><li>Mid-Term Examination (Descriptive)</li></ul></td>
+          </tr>
+        </tbody>
+      </table>
+    </body></html>
+  `;
+  const parsedNamesOnly = parseInternalMarksHtml(parentNamesOnlyHtml, STUDENT_ID);
+  const comp = parsedNamesOnly.courses[0].evaluationComponents[0];
+  assert.equal(comp.obtainedMarks, null);
+  assert.equal(comp.maximumMarks, null);
+  assert.equal(comp.hasDetailLink, false);
+  assert.equal(comp.detailToken, null);
+  assert.equal(comp.publicationStatus, 'unavailable');
+});

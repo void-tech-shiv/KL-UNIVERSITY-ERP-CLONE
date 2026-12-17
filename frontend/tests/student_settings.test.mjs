@@ -70,7 +70,7 @@ test('Settings is wired into sidebar and Overview via shared props',()=>{
   const overview=readFileSync(new URL('../screens/OverviewScreen.tsx',import.meta.url),'utf8');
   const timetable=readFileSync(new URL('../screens/TimetableScreen.tsx',import.meta.url),'utf8');
   assert.match(shell,/visitedViews\.has\('settings'\)[\s\S]*<SettingsScreen/);
-  assert.match(shell,/WORKSPACE_NAV_ITEMS\.map/);
+  assert.match(shell,/WORKSPACE_NAV_GROUPS\.map/);
   assert.match(shell,/preferences=\{activePreferences\}/);
   assert.match(shell,/onSave=\{savePreferences\}/);
   assert.match(shell,/nickname=\{activePreferences\.nickname\}/);

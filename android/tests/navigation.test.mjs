@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
 const script = readFileSync(new URL('../app/src/main/assets/attendly-drawer.js', import.meta.url), 'utf8');
-const names = ['Overview', 'Attendance', 'CGPA', 'Exam Seating', 'Timetable', 'Profile', 'Fee Payments', 'Settings'];
+const names = ['Overview', 'Timetable', 'Attendance', 'Internal Marks', 'CGPA', 'Exam Seating', 'Fee Payments', 'Profile', 'Settings'];
 
 function fixture(origin = 'https://klcampus.codedev.co.in') {
   const state = { signedIn: false, index: 0, scrolls: 0, modal: false };
@@ -72,8 +72,8 @@ test('no dock at sign-in, six accessible actions after mount, exactly one expand
     assert.equal(app.dataset.klDock, names[i]);
     assert.deepEqual(buttons.filter(b => b.hasAttribute('data-kl-selected')), [button]);
   }
-  assert.equal(state.scrolls, 7);
-  assert.deepEqual(buttons.map(b => b.icons.length), [1,1,0,0,0,0,0,0]);
+  assert.equal(state.scrolls, 8);
+  assert.deepEqual(buttons.map(b => b.icons.length), [1,0,1,0,0,0,0,0,0]);
   state.signedIn = false;
   state.update();
   assert.equal(window.__attendlyCloseDrawer(), false);
@@ -164,4 +164,11 @@ test('MainActivity integrates AndroidX OnBackPressedDispatcher, keyboard check, 
   assert.match(manifest, /android:enableOnBackInvokedCallback="true"/);
   assert.match(manifest, /android:hardwareAccelerated="true"/);
   assert.match(manifest, /android:configChanges=/);
+});
+
+test('APK navigation ignores sibling BETA badge span and themes Internal Marks BETA notice', () => {
+  assert.match(script, /span:not\(\.at-nav-active-dot\):not\(\.at-beta-badge\)/);
+  const themeCss = readFileSync(new URL('../app/src/main/assets/attendly-theme.css', import.meta.url), 'utf8');
+  assert.match(themeCss, /\.at-beta-badge/);
+  assert.match(themeCss, /\.at-marks-beta-notice/);
 });

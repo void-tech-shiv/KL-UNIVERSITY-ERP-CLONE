@@ -5,6 +5,8 @@ import { load } from 'cheerio';
 import {
   usesCoursesDocumentGet,
   usesDisciplineDocumentGet,
+  usesInternalMarksDocumentGet,
+  usesInternalMarksSubRouteGet,
   usesPaymentsDocumentGet,
   usesPaymentsSubRouteGet,
   usesPjaxLogin,
@@ -81,6 +83,8 @@ export async function upstream(path: string, state: ERPState | {upstream: Record
   const profileDocumentGet=usesProfileDocumentGet(method,target);
   const disciplineDocumentGet=usesDisciplineDocumentGet(method,target);
   const paymentsDocumentGet=usesPaymentsDocumentGet(method,target);
+  const internalMarksDocumentGet=usesInternalMarksDocumentGet(method,target);
+  const internalMarksSubRouteGet=usesInternalMarksSubRouteGet(method,target);
   const paymentsSubRouteGet=usesPaymentsSubRouteGet(method,target);
   const officialLoginPost=usesPjaxLogin(method,target);
   const response = await fetch(target, {
@@ -112,15 +116,19 @@ export async function upstream(path: string, state: ERPState | {upstream: Record
             ?ROOT+'/index.php?r=studentinfo%2Fstudentprofileinfo%2Fviewprofileindi'
             :paymentsSubRouteGet
               ?ROOT+'/index.php?r=feepayments%2Fstudentfeeorderdetailsinfo%2Fmy_fee_orders'
-              :profileDocumentGet||paymentsDocumentGet
-                ?ROOT+'/index.php'
-                :ROOT+'/',
+              :internalMarksSubRouteGet
+                ?ROOT+'/index.php?r=studentinfo%2Fstudentendexamresult%2Fgetstudentinternalmarks'
+                :profileDocumentGet||paymentsDocumentGet||internalMarksDocumentGet
+                  ?ROOT+'/index.php'
+                  :ROOT+'/',
         ...(timetableDocumentGet?{
           'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        }:coursesDocumentGet||profileDocumentGet||disciplineDocumentGet||paymentsDocumentGet?{
+        }:coursesDocumentGet||profileDocumentGet||disciplineDocumentGet||paymentsDocumentGet||internalMarksDocumentGet?{
           'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         }:paymentsSubRouteGet?{
           'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,image/webp,*/*;q=0.8',
+        }:internalMarksSubRouteGet?{
+          'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         }:{})
       }),
     }, body,

@@ -76,7 +76,7 @@ test('CGPA and Attendance remain and seat data is not cached',()=>{
   const nav=readFileSync(new URL('../lib/client/mobile_navigation.ts',import.meta.url),'utf8');
   assert.match(ui,/api\/erp\/seating/);
   assert.match(nav,/Exam Seating/);
-  assert.match(main,/WORKSPACE_NAV_ITEMS\.map/);
+  assert.match(main,/WORKSPACE_NAV_GROUPS\.map/);
   assert.match(main,/visitedViews\.has\('seating'\)[\s\S]*<ExamSeatingScreen key=\{studentId\} courseNames=\{courseNames\}\/>/);
   assert.match(main,/visitedViews\.has\('cgpa'\)[\s\S]*<CGPAScreen key=\{studentId\}\/>/);
   assert.match(main,/api\/erp\/attendance/);

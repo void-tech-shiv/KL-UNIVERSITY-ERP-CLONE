@@ -9,8 +9,8 @@ const shell=readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.met
 const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
 
 test('Overview is the default post-login tab and existing sections still work',()=>{
-  assert.match(shell,/useState<'overview'\|'attendance'\|'cgpa'\|'seating'\|'timetable'\|'profile'\|'payments'\|'settings'>\('overview'\)/);
-  assert.match(shell,/WORKSPACE_NAV_ITEMS\.map/);
+  assert.match(shell,/useState<WorkspaceTab>\('overview'\)/);
+  assert.match(shell,/WORKSPACE_NAV_GROUPS\.map/);
   assert.match(shell,/visitedViews\.has\('overview'\)[\s\S]*<OverviewScreen/);
   assert.match(shell,/visitedViews\.has\('cgpa'\)[\s\S]*<CGPAScreen key=\{studentId\}\/>/);
   assert.match(shell,/visitedViews\.has\('seating'\)[\s\S]*<ExamSeatingScreen key=\{studentId\} courseNames=\{courseNames\}\/>/);

@@ -6,7 +6,7 @@
   window.__attendlyMobileDrawer = true;
 
   const root = document.documentElement;
-  const tabs = ['Overview', 'Attendance', 'CGPA', 'Exam Seating', 'Timetable', 'Profile', 'Fee Payments', 'Settings'];
+  const tabs = ['Overview', 'Timetable', 'Attendance', 'Internal Marks', 'CGPA', 'Exam Seating', 'Fee Payments', 'Profile', 'Settings'];
   const appearanceKey = 'klattendly.appearance.v1';
   const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
   const byName = name => '.at-side-nav button[data-kl-tab="' + name + '"]';
@@ -73,7 +73,7 @@
     const active = buttons.find(button => button.getAttribute('aria-current') === 'page')
       || buttons.find(button => button.classList.contains('active'));
     const names = buttons.map(button => {
-      const label = button.querySelector('span:not(.at-nav-active-dot)');
+      const label = button.querySelector('span:not(.at-nav-active-dot):not(.at-beta-badge)');
       return label ? label.textContent.trim() : '';
     });
     // Leave the hosted navigation intact if the upstream layout has changed.
