@@ -1,42 +1,139 @@
-(function(){
-  if(window.__attendlyMobileDrawer)return;
-  window.__attendlyMobileDrawer=true;
-  var button=document.createElement('button');
-  button.id='at-mobile-menu-trigger';
-  button.type='button';button.setAttribute('aria-label','Open Attendly navigation');
-  button.setAttribute('aria-expanded','false');
-  button.textContent='☰';
-  var overlay=document.createElement('button');
-  overlay.id='at-mobile-drawer-backdrop';overlay.type='button';
-  overlay.setAttribute('aria-label','Close navigation');
-  document.body.appendChild(overlay);document.body.appendChild(button);
-  function close(){
-    document.body.classList.remove('at-mobile-open');
-    button.setAttribute('aria-expanded','false');
+// APK-only presentation. Keep the original React controls and their handlers.
+(function () {
+  'use strict';
+  if (location.origin !== 'https://klcampus.codedev.co.in' || window.__attendlyMobileDrawer) return;
+  // The hosted app also reads this flag to suppress its APK download link.
+  window.__attendlyMobileDrawer = true;
+
+  const root = document.documentElement;
+  const tabs = ['Overview', 'Attendance', 'CGPA', 'Exam Seating', 'Timetable', 'Settings'];
+  const appearanceKey = 'klattendly.appearance.v1';
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  const byName = name => '.at-side-nav button[data-kl-tab="' + name + '"]';
+  let theme = 'system';
+  let lastActive = null;
+
+  try {
+    const saved = localStorage.getItem(appearanceKey);
+    if (['light', 'dark', 'system'].includes(saved)) theme = saved;
+  } catch (_) { /* Storage may be disabled. */ }
+
+  function applyTheme() {
+    root.dataset.klGlass = theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : theme;
   }
-  function refresh(){
-    var app=document.querySelector('.at-app .at-sidebar');
-    document.body.classList.toggle('at-mobile-shell',!!app);
-    if(!app)close();
+  applyTheme();
+  if (systemDark.addEventListener) systemDark.addEventListener('change', applyTheme);
+  else if (systemDark.addListener) systemDark.addListener(applyTheme);
+
+  function addAppearance(settings) {
+    if (!settings || settings.querySelector('.kl-appearance')) return;
+    const label = document.createElement('label');
+    label.className = 'kl-appearance';
+    label.textContent = 'Appearance';
+    const select = document.createElement('select');
+    for (const name of ['System', 'Light', 'Dark']) {
+      select.add(new Option(name, name.toLowerCase()));
+    }
+    select.value = theme;
+    select.addEventListener('change', () => {
+      theme = select.value;
+      applyTheme();
+      try { localStorage.setItem(appearanceKey, theme); } catch (_) {}
+    });
+    label.appendChild(select);
+    // This control applies instantly, independently of the hosted settings form.
+    settings.insertBefore(label, settings.querySelector('.at-settings-form'));
   }
-  button.addEventListener('click',function(){
-    var isOpen=document.body.classList.toggle('at-mobile-open');
-    button.setAttribute('aria-expanded',String(isOpen));
-  });
-  overlay.addEventListener('click',close);
-  document.addEventListener('click',function(event){
-    if(event.target.closest('.at-app .at-nav-item')||
-      event.target.closest('.at-app button[title="Sign out"]'))close();
-  });
-  document.addEventListener('keydown',function(event){
-    if(event.key==='Escape')close();
-  });
-  window.__attendlyCloseDrawer=function(){
-    var open=document.body.classList.contains('at-mobile-open');
-    if(open)close();
-    return open;
+
+  function tuneIcon(button, name) {
+    const d = name === 'Overview' ? 'M3 10l9-7 9 7v11h-6v-7H9v7H3z'
+      : name === 'Attendance' ? 'M4 20v-7m5 7V8m5 12V4m5 16V10' : null;
+    if (!d || button.querySelector('.kl-icon')) return;
+    const ns = 'http://www.w3.org/2000/svg';
+    const icon = document.createElementNS(ns, 'svg');
+    icon.setAttribute('class', 'kl-icon');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    icon.appendChild(path);
+    button.prepend(icon);
+  }
+
+  function refresh() {
+    const app = document.querySelector('.at-app');
+    if (!app) {
+      lastActive = null;
+      return;
+    }
+    const buttons = Array.from(app.querySelectorAll('.at-sidebar .at-side-nav button.at-nav-item'));
+    const active = buttons.find(button => button.getAttribute('aria-current') === 'page')
+      || buttons.find(button => button.classList.contains('active'));
+    const names = buttons.map(button => {
+      const label = button.querySelector('span:not(.at-nav-active-dot)');
+      return label ? label.textContent.trim() : '';
+    });
+    // Leave the hosted navigation intact if the upstream layout has changed.
+    if (!active || buttons.length !== tabs.length || !tabs.every(name => names.includes(name))) {
+      app.removeAttribute('data-kl-dock');
+      lastActive = null;
+      return;
+    }
+    buttons.forEach((button, i) => {
+      const name = names[i];
+      if (button.dataset.klTab !== name) {
+        button.dataset.klTab = name;
+        button.setAttribute('aria-label', name);
+        button.title = name;
+        button.style.order = String(tabs.indexOf(name));
+      }
+      if (button.hasAttribute('data-kl-selected') !== (button === active)) {
+        if (button === active) button.setAttribute('data-kl-selected', '');
+        else button.removeAttribute('data-kl-selected');
+      }
+      tuneIcon(button, name);
+    });
+    const current = active.dataset.klTab;
+    if (app.dataset.klDock !== current) app.dataset.klDock = current;
+    if (lastActive && lastActive !== active) {
+      const pane = app.querySelector('.at-workspace');
+      if (pane) pane.scrollTop = 0;
+      else window.scrollTo(0, 0);
+    }
+    lastActive = active;
+
+    // Only reuse a percentage which the authenticated page has actually rendered.
+    const stat = app.querySelector('.at-home-stat--attendance');
+    if (stat) {
+      const bar = stat.querySelector('.at-home-attendance-track > div');
+      const width = bar && bar.style.width;
+      const progress = width && /^\d+(?:\.\d+)?%$/.test(width) ? width : '0%';
+      if (stat.style.getPropertyValue('--kl-progress') !== progress) {
+        stat.style.setProperty('--kl-progress', progress);
+      }
+    }
+    addAppearance(app.querySelector('.at-settings'));
+  }
+
+  // MainActivity invokes this on Android Back. Let the normal WebView back
+  // stack handle sign-in, open dialogs and the top-level Overview screen.
+  window.__attendlyCloseDrawer = function () {
+    const app = document.querySelector('.at-app[data-kl-dock]');
+    if (!app || app.dataset.klDock === 'Overview' || app.querySelector('[aria-modal="true"],dialog[open]')) return false;
+    const home = app.querySelector(byName('Overview'));
+    if (!home || home.disabled) return false;
+    home.click();
+    return true;
   };
-  var observer=new MutationObserver(refresh);
-  observer.observe(document.documentElement,{childList:true,subtree:true});
+
+  let queued = false;
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; refresh(); });
+  }
+  new MutationObserver(schedule).observe(document.body, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current', 'style', 'class']
+  });
   refresh();
 })();

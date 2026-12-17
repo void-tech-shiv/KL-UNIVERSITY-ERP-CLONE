@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
         try {
             String css = readAsset("attendly-theme.css");
             String script = readAsset("attendly-drawer.js");
-            view.evaluateJavascript("(function(){if(window.__attendlyMobileStyle)return;" +
+            view.evaluateJavascript("(function(){if(location.origin!=='https://klcampus.codedev.co.in'||window.__attendlyMobileStyle)return;" +
                 "window.__attendlyMobileStyle=true;var style=document.createElement('style');" +
                 "style.textContent=" + JSONObject.quote(css) + ";document.head.appendChild(style);})();", null);
             view.evaluateJavascript(script, null);
@@ -69,11 +69,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(Color.rgb(247, 248, 253));
-        getWindow().setNavigationBarColor(Color.BLACK);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        int chrome = Color.rgb(20, 69, 66);
+        getWindow().setStatusBarColor(chrome);
+        getWindow().setNavigationBarColor(chrome);
+        getWindow().getDecorView().setSystemUiVisibility(0);
 
         FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(chrome);
         browser = new WebView(this);
         browser.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
         root.addView(browser, new FrameLayout.LayoutParams(
@@ -82,7 +84,9 @@ public class MainActivity extends Activity {
 
         if (Build.VERSION.SDK_INT >= 35) {
             root.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                        | WindowInsets.Type.ime());
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
                 return insets;
             });
@@ -91,6 +95,12 @@ public class MainActivity extends Activity {
 
         WebView.setWebContentsDebuggingEnabled(false);
         WebSettings options = browser.getSettings();
+        options.setSupportZoom(false);
+        options.setBuiltInZoomControls(false);
+        options.setDisplayZoomControls(false);
+        options.setUseWideViewPort(false);
+        options.setLoadWithOverviewMode(false);
+        browser.setHorizontalScrollBarEnabled(false);
         options.setJavaScriptEnabled(true);
         options.setDomStorageEnabled(true);
         options.setAllowFileAccess(false);

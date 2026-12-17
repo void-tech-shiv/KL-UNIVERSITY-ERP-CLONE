@@ -2,7 +2,8 @@ import 'server-only';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
 import { load } from 'cheerio';
-import { usesPjaxLogin } from './erp_pjax';
+import { usesPjaxLogin, usesTimetableDocumentGet } from './erp_pjax';
+import { erpRequestTimeoutMs } from './erp_transport';
 
 const ROOT = 'https://newerp.kluniversity.in';
 const NAME = 'attendly_private_erp';
@@ -66,7 +67,10 @@ function mergeCookies(out: Record<string,string>, res: Response) {
   }
 }
 export async function upstream(path: string, state: ERPState | {upstream: Record<string,string>}, method = 'GET', body?: URLSearchParams | FormData) {
-  const response = await fetch(url(path), {
+  const target=url(path);
+  const timetableDocumentGet=usesTimetableDocumentGet(method,target);
+  const officialLoginPost=usesPjaxLogin(method,target);
+  const response = await fetch(target, {
     method, redirect: 'manual', cache: 'no-store',
     headers: {
       ...(Object.keys(state.upstream).length ? {'Cookie': upstreamCookie(state.upstream)} : {}),
@@ -81,15 +85,23 @@ export async function upstream(path: string, state: ERPState | {upstream: Record
         'X-Requested-With':'XMLHttpRequest',
         // Official NewERP login is handled by Yii/PJAX. Use PJAX only
         // for the login submission; attendance requests remain unchanged.
-        ...(usesPjaxLogin(method,url(path)) ? {'X-PJAX':'true'} : {}),
+        ...(officialLoginPost ? {'X-PJAX':'true'} : {}),
         'Origin':ROOT,
         'Referer':ROOT+'/',
         'Accept':'text/html, */*; q=0.01',
       } : {
-        'Referer':ROOT+'/',
+        // The university timetable result is a browser-addressable GET page.
+        // Do not send PJAX or XHR headers for it: they can change the HTML shape.
+        // Leave all other GET routes (attendance, CGPA, seating, CAPTCHA) untouched.
+        'Referer':timetableDocumentGet
+          ?ROOT+'/index.php?r=timetables%2Funiversitymasteracademictimetableview%2Findexstudentindisearch'
+          :ROOT+'/',
+        ...(timetableDocumentGet?{
+          'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        }:{})
       }),
     }, body,
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(erpRequestTimeoutMs(officialLoginPost)),
   });
   mergeCookies(state.upstream, response);
   if (response.status >= 300 && response.status < 400) return response;

@@ -1,0 +1,112 @@
+// Minimal hosted-navigation fixture. No network requests or student accounts.
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+
+const script = readFileSync(new URL('../app/src/main/assets/attendly-drawer.js', import.meta.url), 'utf8');
+const names = ['Overview', 'Attendance', 'CGPA', 'Exam Seating', 'Timetable', 'Settings'];
+
+function fixture(origin = 'https://klcampus.codedev.co.in') {
+  const state = { signedIn: false, index: 0, scrolls: 0, modal: false };
+  const stat = { style: {
+    getPropertyValue: key => stat[key],
+    setProperty: (key, value) => { stat[key] = value; }
+  }, querySelector: () => state.bar };
+  const buttons = names.map((name, i) => ({
+    dataset: {}, style: {}, attrs: new Map(), icons: [],
+    querySelector(selector) {
+      return selector === '.kl-icon' ? this.icons[0] : { textContent: name };
+    },
+    prepend(value) { this.icons.push(value); },
+    getAttribute(key) {
+      return key === 'aria-current' && state.index === i ? 'page' : this.attrs.get(key);
+    },
+    setAttribute(key, value) { this.attrs.set(key, value); },
+    removeAttribute(key) { this.attrs.delete(key); },
+    hasAttribute(key) { return this.attrs.has(key); },
+    click() { state.index = i; state.update(); },
+  }));
+  const app = {
+    dataset: {}, querySelectorAll: () => buttons,
+    removeAttribute(key) { if (key === 'data-kl-dock') delete this.dataset.klDock; },
+    querySelector(key) {
+      if (key === '.at-workspace') return { set scrollTop(value) { assert.equal(value, 0); state.scrolls++; } };
+      if (key.includes('aria-modal')) return state.modal;
+      if (key.includes('data-kl-tab="Overview"')) return buttons[0];
+      if (key === '.at-home-stat--attendance') return state.index === 0 ? stat : null;
+      return null;
+    }
+  };
+  const document = {
+    documentElement: { dataset: {} }, body: {},
+    querySelector: () => state.signedIn ? app : null,
+    createElementNS: () => ({ setAttribute() {}, appendChild() {} })
+  };
+  const window = { matchMedia: () => ({ matches:false }), scrollTo: () => assert.fail("Scrolled outer document") };
+  const context = vm.createContext({
+    document, window, location: { origin }, requestAnimationFrame: callback => callback(),
+    MutationObserver: class { constructor(callback) { state.update = callback; } observe() {} },
+  });
+  state.run = () => vm.runInContext(script, context);
+  state.run();
+  return { state, buttons, window, app, stat };
+}
+
+test('only the Attendly origin mounts enhancements', () => {
+  const { window, state } = fixture('https://example.org');
+  assert.equal(window.__attendlyMobileDrawer, undefined);
+  assert.equal(state.update, undefined);
+});
+
+test('no dock at sign-in, six accessible actions after mount, exactly one expanded', () => {
+  const { state, buttons, app, window } = fixture();
+  assert.equal(app.dataset.klDock, undefined);
+  assert.equal(window.__attendlyCloseDrawer(), false);
+  state.signedIn = true;
+  state.update();
+  state.run();
+  assert.deepEqual(buttons.map(b => b.attrs.get('aria-label')), names);
+  for (const [i, button] of buttons.entries()) {
+    button.click();
+    assert.equal(app.dataset.klDock, names[i]);
+    assert.deepEqual(buttons.filter(b => b.hasAttribute('data-kl-selected')), [button]);
+  }
+  assert.equal(state.scrolls, 5);
+  assert.deepEqual(buttons.map(b => b.icons.length), [1,1,0,0,0,0]);
+  state.signedIn = false;
+  state.update();
+  assert.equal(window.__attendlyCloseDrawer(), false);
+});
+
+test('Back defers for modal dialogs and returns to Overview once', () => {
+  const { state, buttons, window } = fixture();
+  state.signedIn = true;
+  buttons[3].click();
+  state.modal = true;
+  assert.equal(window.__attendlyCloseDrawer(), false);
+  state.modal = false;
+  assert.equal(window.__attendlyCloseDrawer(), true);
+  assert.equal(state.index, 0);
+  assert.equal(window.__attendlyCloseDrawer(), false);
+});
+
+test('original site navigation survives an unexpected menu', () => {
+  const { state, buttons, app } = fixture();
+  state.signedIn = true;
+  state.update();
+  buttons.pop();
+  state.update();
+  assert.equal(app.dataset.klDock, undefined);
+});
+
+test('ring uses the rendered percentage and clears when data disappears', () => {
+  const { state, stat } = fixture();
+  state.signedIn = true;
+  state.bar = { style: { width: '73.17%' } };
+  state.update();
+  assert.equal(stat['--kl-progress'], '73.17%');
+  state.bar = null;
+  state.update();
+  assert.equal(stat['--kl-progress'], '0%');
+});

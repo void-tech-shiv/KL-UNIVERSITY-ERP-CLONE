@@ -1,13 +1,25 @@
 'use client';
 
+import { dashboardFetch } from '../lib/sessionExpiry';
+import { buildCourseNames } from '../lib/course_catalog';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen, CalendarDays, ChartNoAxesCombined, ChevronRight,
-  CircleHelp, Clock3, GraduationCap, LogOut, RefreshCw, ShieldCheck,
-  Target,
+  CircleHelp, Clock3, GraduationCap, LayoutDashboard, LogOut, RefreshCw, Settings2, ShieldCheck,
+  Target, Download,
 } from 'lucide-react';
 import { fmt, totals, PARTS, type Course } from '../lib/calculator';
 import { readERP, writeERP } from '../lib/erp_cache';
+import CGPAStep from './CGPAStep';
+import ExamSeatingStep from './ExamSeatingStep';
+import TimetableStep from './TimetableStep';
+import OverviewStep, {type OverviewTimetableCache} from './OverviewStep';
+import SettingsStep from './SettingsStep';
+import {
+  DEFAULT_STUDENT_PREFERENCES, readStudentPreferences, writeStudentPreferences,
+  sanitizeStudentPreferences, type StudentPreferences,
+} from '../lib/student_preferences';
 
 type Terms = {years: string[]; semesters: string[]};
 type AttendanceResult = {
@@ -27,7 +39,7 @@ type DisplayData = {
 type Loading = 'idle' | 'terms' | 'attendance';
 
 async function api<T>(path:string, init?:RequestInit):Promise<T> {
-  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...init});
+  const response=await dashboardFetch(path,{credentials:'same-origin',cache:'no-store',...init});
   const value:unknown=await response.json().catch(()=>({}));
   if(!response.ok) {
     if(response.status===401) throw new Error('Your ERP session has expired. Please sign in again.');
@@ -94,34 +106,80 @@ export default function AttendanceStep({
   loggingOut:boolean;
   logoutError?:string;
 }) {
+  const [showAppDownload,setShowAppDownload]=useState(false);
+  useEffect(()=>{setShowAppDownload(!/AttendlyAndroid|\bwv\b/i.test(navigator.userAgent)&&!('__attendlyMobileDrawer' in window));},[]);
+  const [view,setView]=useState<'overview'|'attendance'|'cgpa'|'seating'|'timetable'|'settings'>('overview');
   const [terms,setTerms]=useState<Terms|null>(null);
   const [year,setYear]=useState('');
   const [semester,setSemester]=useState('');
   const [loading,setLoading]=useState<Loading>('terms');
   const [error,setError]=useState('');
   const [display,setDisplay]=useState<DisplayData|null>(null);
+  const [overviewTimetable,setOverviewTimetable]=useState<
+    (OverviewTimetableCache & {studentId:string})|null
+  >(null);
   const [target,setTarget]=useState(75);
+  const [preferences,setPreferences]=useState<StudentPreferences>(DEFAULT_STUDENT_PREFERENCES);
+  const [preferencesForStudent,setPreferencesForStudent]=useState('');
+  const activePreferences=preferencesForStudent===studentId?preferences:DEFAULT_STUDENT_PREFERENCES;
+
+  // Only UI preferences (nickname, year, semester and visibility) are persisted.
+  // The storage key is scoped to this authenticated student account.
+  useEffect(()=>{
+    setView('overview');
+    let restored:StudentPreferences=DEFAULT_STUDENT_PREFERENCES;
+    try{restored=readStudentPreferences(window.localStorage,studentId);}
+    catch{/* Defaults work even when local storage is unavailable. */}
+    setPreferences(restored);
+    setPreferencesForStudent(studentId);
+    setYear(restored.currentYear);
+    setSemester(restored.currentSemester);
+  },[studentId]);
+
+  function savePreferences(next:StudentPreferences){
+    const clean=sanitizeStudentPreferences(next);
+    const termChanged=clean.currentYear!==activePreferences.currentYear||
+      clean.currentSemester!==activePreferences.currentSemester;
+    if(termChanged&&terms&&clean.currentYear&&clean.currentSemester&&
+      (!terms.years.includes(clean.currentYear)||
+       !terms.semesters.includes(clean.currentSemester)))return;
+    setPreferences(clean);
+    setPreferencesForStudent(studentId);
+    if(termChanged){
+      setYear(clean.currentYear);
+      setSemester(clean.currentSemester);
+    }
+    try{writeStudentPreferences(window.localStorage,studentId,clean);}
+    catch{/* Preferences are still applied during this session. */}
+  }
 
   useEffect(()=>{
     let active=true;
+    setDisplay(null);
+    setOverviewTimetable(null);
     void readERP(studentId).then(cached=>{
       if(active&&cached&&Array.isArray(cached.courses)){
-        setDisplay({...cached,cached:true});
+        setDisplay(previous=>previous&&!previous.cached?previous:{...cached,cached:true});
       }
     }).catch(()=>{});
     return ()=>{active=false};
   },[studentId]);
 
   const busy=loading!=='idle';
+  // Never present an old cached semester as the currently selected semester.
+  const selectedDisplay=display&&display.academicYear===year&&display.semester===semester
+    ?display:null;
+  // Exact course codes from the authenticated ERP response; never infer names.
+  const courseNames=useMemo(()=>buildCourseNames(selectedDisplay?.courses||[]),[selectedDisplay]);
   const summary=useMemo(()=>{
-    const rows=(display?.courses||[]).map(totals);
+    const rows=(selectedDisplay?.courses||[]).map(totals);
     const attended=rows.reduce((sum,row)=>sum+row.a,0);
     const conducted=rows.reduce((sum,row)=>sum+row.t,0);
     return {percent:conducted?100*attended/conducted:null};
-  },[display]);
+  },[selectedDisplay]);
 
-  // Automatically load available terms once login is verified. The user's
-  // selection and the actual attendance sync remain explicit actions.
+  // Load authorized ERP term options after login; a saved current semester
+  // preloads attendance on Overview, while other sessions require explicit sync.
   const loadTerms=useCallback(async(signal?:AbortSignal)=>{
     if(signal?.aborted)return;
     setLoading('terms');setError('');
@@ -172,7 +230,7 @@ export default function AttendanceStep({
   }
 
   function SubjectList() {
-    const courses=display?.courses||[];
+    const courses=selectedDisplay?.courses||[];
     return <div className="at-course-list">
       {courses.map(course=>{
         const t=totals(course);
@@ -194,23 +252,50 @@ export default function AttendanceStep({
     </div>;
   }
 
-  const dateLabel=display ? new Date(display.savedAt).toLocaleString() : 'Not synced yet';
+  const dateLabel=selectedDisplay ? new Date(selectedDisplay.savedAt).toLocaleString() : 'Not synced yet';
 
   return <div className="at-app">
     <aside className="at-sidebar">
       <div className="at-sidebar-brand"><Logo/><small>STUDENT WORKSPACE</small></div>
       <nav className="at-side-nav" aria-label="Main navigation">
-        <div className="at-nav-item active" aria-current="page">
+        <button type="button" className={'at-nav-item '+(view==='overview'?'active':'')}
+          aria-current={view==='overview'?'page':undefined} onClick={()=>setView('overview')}>
+          <LayoutDashboard size={19}/><span>Overview</span>
+          {view==='overview'&&<span className="at-nav-active-dot"/>}
+        </button>
+        <button type="button" className={'at-nav-item '+(view==='attendance'?'active':'')}
+          aria-current={view==='attendance'?'page':undefined} onClick={()=>setView('attendance')}>
           <BookOpen size={19}/><span>Attendance</span>
-          <span className="at-nav-active-dot"/>
-        </div>
+          {view==='attendance'&&<span className="at-nav-active-dot"/>}
+        </button>
+        <button type="button" className={'at-nav-item '+(view==='cgpa'?'active':'')}
+          aria-current={view==='cgpa'?'page':undefined} onClick={()=>setView('cgpa')}>
+          <GraduationCap size={19}/><span>CGPA</span>
+          {view==='cgpa'&&<span className="at-nav-active-dot"/>}
+        </button>
+        <button type="button" className={'at-nav-item '+(view==='seating'?'active':'')}
+          aria-current={view==='seating'?'page':undefined} onClick={()=>setView('seating')}>
+          <CalendarDays size={19}/><span>Exam Seating</span>
+          {view==='seating'&&<span className="at-nav-active-dot"/>}
+        </button>
+        <button type="button" className={'at-nav-item '+(view==='timetable'?'active':'')}
+          aria-current={view==='timetable'?'page':undefined} onClick={()=>setView('timetable')}>
+          <Clock3 size={19}/><span>Timetable</span>
+          {view==='timetable'&&<span className="at-nav-active-dot"/>}
+        </button>
+        <button type="button" className={'at-nav-item '+(view==='settings'?'active':'')}
+          aria-current={view==='settings'?'page':undefined} onClick={()=>setView('settings')}>
+          <Settings2 size={19}/><span>Settings</span>
+          {view==='settings'&&<span className="at-nav-active-dot"/>}
+        </button>
+        {showAppDownload&&<a className="at-nav-item" data-attendly-download="true" href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk" target="_blank" rel="noopener noreferrer" style={{textDecoration:'none'}}><Download size={19}/><span>Download Android App</span></a>}
       </nav>
     </aside>
 
     <div className="at-app-main">
       <header className="at-app-topbar">
         <div className="at-breadcrumb"><span>Workspace</span><ChevronRight size={14}/>
-          <strong>Attendance</strong></div>
+          <strong>{view==='overview'?'Overview':view==='attendance'?'Attendance':view==='cgpa'?'CGPA':view==='seating'?'Exam Seating':view==='settings'?'Settings':'Timetable'}</strong></div>
         <div className="at-top-actions">
           <span className="at-top-connected"><span className="at-online-dot"/> Connected to ERP</span>
           <div className="at-profile"><span className="at-profile-avatar"><GraduationCap size={17}/></span>
@@ -222,6 +307,27 @@ export default function AttendanceStep({
 
       <main className="at-workspace">
         {logoutError&&<div className="at-message at-message-error" role="alert">{logoutError}</div>}
+        {view==='settings' ? <SettingsStep
+          preferences={activePreferences} terms={terms} busy={busy}
+          onSave={savePreferences}
+        /> : view==='overview' ? <OverviewStep key={studentId}
+          studentId={studentId} terms={terms} year={year} semester={semester}
+          autoLoadCurrentSession={Boolean(
+            activePreferences.currentYear&&activePreferences.currentSemester&&
+            activePreferences.currentYear===year&&activePreferences.currentSemester===semester
+          )}
+          cachedTimetable={overviewTimetable?.studentId===studentId?overviewTimetable:null}
+          onTimetableLoaded={next=>setOverviewTimetable({...next,studentId})}
+          nickname={activePreferences.nickname}
+          showCgpa={activePreferences.showCgpa}
+          onCgpaVisibilityChange={showCgpa=>savePreferences({...activePreferences,showCgpa})}
+          attendance={display} attendanceBusy={busy} attendanceError={error}
+          onRefreshAttendance={syncAttendance} onNavigate={setView}
+        /> : view==='cgpa' ? <CGPAStep key={studentId}/> : view==='seating' ? <ExamSeatingStep courseNames={courseNames}/> : view==='timetable' ? <TimetableStep
+          courseNames={courseNames}
+          currentYear={activePreferences.currentYear}
+          currentSemester={activePreferences.currentSemester}
+        /> : <>
         <div className="at-page-intro">
           <div>
             <div className="at-section-label"><span className="at-label-dot"/> PERSONAL ATTENDANCE HUB</div>
@@ -260,7 +366,7 @@ export default function AttendanceStep({
           {error&&<div className="at-message at-message-error" role="alert">{error}</div>}
         </section>
 
-        {!display && <div className="at-empty-dash">
+        {!selectedDisplay && <div className="at-empty-dash">
           <div className="at-empty-art" aria-hidden="true">
             <div className="at-empty-icon"><ChartNoAxesCombined size={36}/></div>
           </div>
@@ -270,13 +376,13 @@ export default function AttendanceStep({
 
         </div>}
 
-        {display&&<>
+        {selectedDisplay&&<>
           <div className="at-data-meta">
-            <div><span className="at-data-source"><span className="at-online-dot"/>{display.cached?'Saved on this device':'ERP attendance'}</span>
-              <span>{display.academicYear} · {display.semester}</span></div>
+            <div><span className="at-data-source"><span className="at-online-dot"/>{selectedDisplay.cached?'Saved on this device':'ERP attendance'}</span>
+              <span>{selectedDisplay.academicYear} · {selectedDisplay.semester}</span></div>
             <span><Clock3 size={14}/>{dateLabel}</span>
           </div>
-          {display.cached&&<div className="at-cache-notice"><CircleHelp size={17}/>
+          {selectedDisplay.cached&&<div className="at-cache-notice"><CircleHelp size={17}/>
             You're viewing a saved copy. Use Sync attendance to get the latest ERP records.</div>}
 
           <div className="at-overview-grid">
@@ -304,6 +410,7 @@ export default function AttendanceStep({
               </div>
             </div>
 
+        </>}
         </>}
 
         <footer className="at-dashboard-footer">
