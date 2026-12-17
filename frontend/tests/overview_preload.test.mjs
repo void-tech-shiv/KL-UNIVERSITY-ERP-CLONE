@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const overview=readFileSync(new URL('../components/OverviewStep.tsx',import.meta.url),'utf8');
-const workspace=readFileSync(new URL('../components/AttendanceStep.tsx',import.meta.url),'utf8');
-const settings=readFileSync(new URL('../components/SettingsStep.tsx',import.meta.url),'utf8');
+const overview=readFileSync(new URL('../screens/OverviewScreen.tsx',import.meta.url),'utf8');
+const workspace=readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.meta.url),'utf8');
+const settings=readFileSync(new URL('../screens/SettingsScreen.tsx',import.meta.url),'utf8');
 
 test('saved current semester triggers real Overview preloading without button click',()=>{
   assert.match(workspace,/autoLoadCurrentSession=\{Boolean\(/);
@@ -49,7 +49,7 @@ test('preloaded timetable is only reused for current student, term and recent su
 });
 
 test('CGPA remains masked by default, reveals only when opted in, and fetch is sequenced after auto preload',()=>{
-  const prefs=readFileSync(new URL('../lib/student_preferences.ts',import.meta.url),'utf8');
+  const prefs=readFileSync(new URL('../lib/client/student_preferences.ts',import.meta.url),'utf8');
   assert.match(prefs,/showCgpa:false/);
   assert.match(overview,/const cgpaVisible=showCgpa/);
   assert.match(overview,/const readyForCGPA=!autoLoadCurrentSession\|\|!canSync\|\|autoCompleteKey===currentKey/);

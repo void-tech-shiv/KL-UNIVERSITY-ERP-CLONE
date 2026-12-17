@@ -5,8 +5,8 @@ import {
   ArrowRight, ArrowUpRight, Check, Eye, EyeOff, GraduationCap,
   LockKeyhole, RefreshCw, ShieldCheck, Sparkles, Download,
 } from 'lucide-react';
-import { onSessionExpiry } from '../lib/sessionExpiry';
-import AttendanceStep from '../components/AttendanceStep';
+import { onSessionExpiry } from '../lib/client/sessionExpiry';
+import AttendanceWorkspace from '../screens/AttendanceWorkspace';
 
 type Stage = 'checking' | 'unavailable' | 'initial' | 'challenge' | 'authenticated';
 
@@ -203,7 +203,7 @@ export default function Home() {
         headers: {'X-Attendly-CSRF': csrf},
       });
       // Import only after successful logout to avoid storing any ERP tokens in the browser.
-      const {clearERP} = await import('../lib/erp_cache');
+      const {clearERP} = await import('../lib/client/erp_cache');
       await clearERP().catch(() => {});
       // Explicit sign-out clears the remembered ID on this device.
       saveRememberedId('');
@@ -222,7 +222,7 @@ export default function Home() {
   }
 
   if (stage === 'authenticated' && csrf && studentId) {
-    return <AttendanceStep studentId={studentId} csrfToken={csrf}
+    return <AttendanceWorkspace studentId={studentId} csrfToken={csrf}
       onLogout={() => void logout()} loggingOut={busy} logoutError={error}/>;
   }
 

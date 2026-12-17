@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 
 const home = readFileSync(new URL('../app/page.tsx', import.meta.url),'utf8');
 const login = readFileSync(new URL('../app/api/erp/login/route.ts',import.meta.url),'utf8');
-const attendance = readFileSync(new URL('../components/AttendanceStep.tsx',import.meta.url),'utf8');
+const attendance = readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.meta.url),'utf8');
 const oldRoute = readFileSync(new URL('../app/private-test/page.tsx',import.meta.url),'utf8');
 
 test('new homepage contains real ERP login, not a demo or sample data', () => {
@@ -17,7 +17,7 @@ test('new homepage contains real ERP login, not a demo or sample data', () => {
 });
 test('authenticated attendance UI is accessible only after verified ERP session', () => {
   assert.match(home,/stage === 'authenticated' && csrf && studentId/);
-  assert.match(home,/<AttendanceStep studentId=\{studentId\} csrfToken=\{csrf\}/);
+  assert.match(home,/<AttendanceWorkspace studentId=\{studentId\} csrfToken=\{csrf\}/);
   assert.doesNotMatch(home,/api\/erp\/terms|api\/erp\/attendance/);
 });
 test('login route retains its strict authenticated dashboard verification', () => {

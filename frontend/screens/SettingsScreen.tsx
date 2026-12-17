@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import {
   sanitizeStudentPreferences, type StudentPreferences,
-} from '../lib/student_preferences';
+} from '../lib/client/student_preferences';
 
 type Terms={years:string[];semesters:string[]};
 type Props={
@@ -17,7 +17,7 @@ type Props={
   onSave:(prefs:StudentPreferences)=>void;
 };
 
-export default function SettingsStep({preferences,terms,busy,onSave}:Props){
+export default function SettingsScreen({preferences,terms,busy,onSave}:Props){
   const [draft,setDraft]=useState<StudentPreferences>(preferences);
   const [message,setMessage]=useState('');
   const [error,setError]=useState('');

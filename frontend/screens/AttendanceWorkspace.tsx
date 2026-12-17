@@ -1,6 +1,6 @@
 'use client';
 
-import { dashboardFetch } from '../lib/sessionExpiry';
+import { dashboardFetch } from '../lib/client/sessionExpiry';
 import { buildCourseNames } from '../lib/course_catalog';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -10,16 +10,16 @@ import {
   Target, Download,
 } from 'lucide-react';
 import { fmt, totals, PARTS, type Course } from '../lib/calculator';
-import { readERP, writeERP } from '../lib/erp_cache';
-import CGPAStep from './CGPAStep';
-import ExamSeatingStep from './ExamSeatingStep';
-import TimetableStep from './TimetableStep';
-import OverviewStep, {type OverviewTimetableCache} from './OverviewStep';
-import SettingsStep from './SettingsStep';
+import { readERP, writeERP } from '../lib/client/erp_cache';
+import CGPAScreen from './CGPAScreen';
+import ExamSeatingScreen from './ExamSeatingScreen';
+import TimetableScreen from './TimetableScreen';
+import OverviewScreen, {type OverviewTimetableCache} from './OverviewScreen';
+import SettingsScreen from './SettingsScreen';
 import {
   DEFAULT_STUDENT_PREFERENCES, readStudentPreferences, writeStudentPreferences,
   sanitizeStudentPreferences, type StudentPreferences,
-} from '../lib/student_preferences';
+} from '../lib/client/student_preferences';
 
 type Terms = {years: string[]; semesters: string[]};
 type AttendanceResult = {
@@ -97,7 +97,7 @@ function Progress({percent,tone='primary'}:{percent:number|null;tone?:string}) {
   </span>;
 }
 
-export default function AttendanceStep({
+export default function AttendanceWorkspace({
   studentId, csrfToken, onLogout, loggingOut, logoutError,
 }:{
   studentId:string;
@@ -307,10 +307,10 @@ export default function AttendanceStep({
 
       <main className="at-workspace">
         {logoutError&&<div className="at-message at-message-error" role="alert">{logoutError}</div>}
-        {view==='settings' ? <SettingsStep
+        {view==='settings' ? <SettingsScreen
           preferences={activePreferences} terms={terms} busy={busy}
           onSave={savePreferences}
-        /> : view==='overview' ? <OverviewStep key={studentId}
+        /> : view==='overview' ? <OverviewScreen key={studentId}
           studentId={studentId} terms={terms} year={year} semester={semester}
           autoLoadCurrentSession={Boolean(
             activePreferences.currentYear&&activePreferences.currentSemester&&
@@ -323,7 +323,7 @@ export default function AttendanceStep({
           onCgpaVisibilityChange={showCgpa=>savePreferences({...activePreferences,showCgpa})}
           attendance={display} attendanceBusy={busy} attendanceError={error}
           onRefreshAttendance={syncAttendance} onNavigate={setView}
-        /> : view==='cgpa' ? <CGPAStep key={studentId}/> : view==='seating' ? <ExamSeatingStep courseNames={courseNames}/> : view==='timetable' ? <TimetableStep
+        /> : view==='cgpa' ? <CGPAScreen key={studentId}/> : view==='seating' ? <ExamSeatingScreen courseNames={courseNames}/> : view==='timetable' ? <TimetableScreen
           courseNames={courseNames}
           currentYear={activePreferences.currentYear}
           currentSemester={activePreferences.currentSemester}

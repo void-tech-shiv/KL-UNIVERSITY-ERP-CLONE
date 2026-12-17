@@ -61,7 +61,7 @@ test('LTPS badges use original requested weights and full weekday labels',()=>{
   assert.equal(DAY_NAMES.Sat,'Saturday');
 });
 test('UI retains secure API, day filters, dynamic ERP sessions and no persisted timetable',()=>{
-  const ui=readFileSync(new URL('../components/TimetableStep.tsx',import.meta.url),'utf8');
+  const ui=readFileSync(new URL('../screens/TimetableScreen.tsx',import.meta.url),'utf8');
   assert.match(ui,/groupTimetableSessions\(timetable\?\.classes\|\|\[\],day\)/);
   assert.match(ui,/activeDay==='all'\|\|activeDay===day/);
   assert.match(ui,/sessionReferenceTime\(session,timetable.periodsInferred\)/);

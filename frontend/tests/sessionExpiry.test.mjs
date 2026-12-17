@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dashboardFetch,onSessionExpiry} from '../lib/sessionExpiry.ts';
+import {dashboardFetch,onSessionExpiry} from '../lib/client/sessionExpiry.ts';
 
 test('only a live dashboard can request fresh verification, once',async t=>{
   let count=0;

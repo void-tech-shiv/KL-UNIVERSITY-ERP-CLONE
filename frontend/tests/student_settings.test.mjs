@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   DEFAULT_STUDENT_PREFERENCES,readStudentPreferences,writeStudentPreferences,
   sanitizeStudentPreferences,
-} from '../lib/student_preferences.ts';
+} from '../lib/client/student_preferences.ts';
 
 const mockStorage=()=>{
   const entries=new Map();
@@ -66,10 +66,10 @@ test('bad saved JSON and disabled storage fail closed to defaults',()=>{
 });
 
 test('Settings is wired into sidebar and Overview via shared props',()=>{
-  const shell=readFileSync(new URL('../components/AttendanceStep.tsx',import.meta.url),'utf8');
-  const overview=readFileSync(new URL('../components/OverviewStep.tsx',import.meta.url),'utf8');
-  const timetable=readFileSync(new URL('../components/TimetableStep.tsx',import.meta.url),'utf8');
-  assert.match(shell,/view==='settings' \? <SettingsStep/);
+  const shell=readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.meta.url),'utf8');
+  const overview=readFileSync(new URL('../screens/OverviewScreen.tsx',import.meta.url),'utf8');
+  const timetable=readFileSync(new URL('../screens/TimetableScreen.tsx',import.meta.url),'utf8');
+  assert.match(shell,/view==='settings' \? <SettingsScreen/);
   assert.match(shell,/>Settings<\/span>/);
   assert.match(shell,/preferences=\{activePreferences\}/);
   assert.match(shell,/onSave=\{savePreferences\}/);
@@ -85,7 +85,7 @@ test('Settings is wired into sidebar and Overview via shared props',()=>{
 });
 
 test('Settings requires valid paired academic term selections and deliberate save',()=>{
-  const ui=readFileSync(new URL('../components/SettingsStep.tsx',import.meta.url),'utf8');
+  const ui=readFileSync(new URL('../screens/SettingsScreen.tsx',import.meta.url),'utf8');
   assert.match(ui,/hasYear!==hasSemester/);
   assert.match(ui,/terms\?\.years\.includes\(value\.currentYear\)/);
   assert.match(ui,/terms\?\.semesters\.includes\(value\.currentSemester\)/);
@@ -98,7 +98,7 @@ test('Settings requires valid paired academic term selections and deliberate sav
 
 test('Settings remains responsive and never advertises grade storage',()=>{
   const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
-  const ui=readFileSync(new URL('../components/SettingsStep.tsx',import.meta.url),'utf8');
+  const ui=readFileSync(new URL('../screens/SettingsScreen.tsx',import.meta.url),'utf8');
   assert.match(css,/\.at-settings-term-fields\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(css,/@media\(max-width:720px\)/);
   assert.match(css,/\.at-settings-term-fields\{grid-template-columns:1fr\}/);

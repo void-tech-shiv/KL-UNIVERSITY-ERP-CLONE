@@ -4,17 +4,17 @@ import { readFileSync } from 'node:fs';
 import { totals,fmt } from '../lib/calculator.ts';
 import { groupTimetableSessions } from '../lib/timetable_display.ts';
 
-const overview=readFileSync(new URL('../components/OverviewStep.tsx',import.meta.url),'utf8');
-const shell=readFileSync(new URL('../components/AttendanceStep.tsx',import.meta.url),'utf8');
+const overview=readFileSync(new URL('../screens/OverviewScreen.tsx',import.meta.url),'utf8');
+const shell=readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.meta.url),'utf8');
 const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
 
 test('Overview is the default post-login tab and existing sections still work',()=>{
   assert.match(shell,/useState<'overview'\|'attendance'\|'cgpa'\|'seating'\|'timetable'\|'settings'>\('overview'\)/);
   assert.match(shell,/>Overview<\/span>/);
-  assert.match(shell,/view==='overview' \? <OverviewStep/);
-  assert.match(shell,/view==='cgpa' \? <CGPAStep key=\{studentId\}\/>/);
-  assert.match(shell,/view==='seating' \? <ExamSeatingStep courseNames=\{courseNames\}\/>/);
-  assert.match(shell,/view==='timetable' \? <TimetableStep/);
+  assert.match(shell,/view==='overview' \? <OverviewScreen/);
+  assert.match(shell,/view==='cgpa' \? <CGPAScreen key=\{studentId\}\/>/);
+  assert.match(shell,/view==='seating' \? <ExamSeatingScreen courseNames=\{courseNames\}\/>/);
+  assert.match(shell,/view==='timetable' \? <TimetableScreen/);
   assert.match(shell,/onRefreshAttendance=\{syncAttendance\}/);
 });
 test('nickname greeting reads saved Settings and cannot be edited directly on Overview',()=>{

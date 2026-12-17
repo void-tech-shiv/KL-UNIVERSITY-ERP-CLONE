@@ -1,6 +1,6 @@
 'use client';
 
-import { dashboardFetch } from '../lib/sessionExpiry';
+import { dashboardFetch } from '../lib/client/sessionExpiry';
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, CalendarDays, Clock3, MapPin, RefreshCw, ShieldCheck } from 'lucide-react';
 
@@ -35,7 +35,7 @@ function localToday(){
     String(now.getDate()).padStart(2,'0')].join('-');
 }
 
-export default function ExamSeatingStep({courseNames}:{courseNames?:ReadonlyMap<string,string>}={}){
+export default function ExamSeatingScreen({courseNames}:{courseNames?:ReadonlyMap<string,string>}={}){
   const [records,setRecords]=useState<ExamSeat[]|null>(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');

@@ -1,6 +1,6 @@
 'use client';
 
-import { dashboardFetch } from '../lib/sessionExpiry';
+import { dashboardFetch } from '../lib/client/sessionExpiry';
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, GraduationCap, RefreshCw, ShieldCheck } from 'lucide-react';
 
@@ -25,7 +25,7 @@ function validReport(value:unknown):value is Report {
 function num(value:number):string {
   return Number.isInteger(value)?String(value):value.toFixed(2);
 }
-export default function CGPAStep(){
+export default function CGPAScreen(){
   const [report,setReport]=useState<Report|null>(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');

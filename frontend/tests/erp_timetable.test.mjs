@@ -121,11 +121,11 @@ test('backend validates the user session and fixed server-side query parameters'
   assert.doesNotMatch(result,/method:'POST'|LoginForm\[password\]|rawHtml:/);
 });
 test('Timetable is available alongside existing secure Attendance, CGPA, and Exam Seating views',()=>{
-  const parent=readFileSync(new URL('../components/AttendanceStep.tsx',import.meta.url),'utf8');
-  const ui=readFileSync(new URL('../components/TimetableStep.tsx',import.meta.url),'utf8');
-  assert.match(parent,/view==='timetable' \? <TimetableStep/);
-  assert.match(parent,/view==='seating' \? <ExamSeatingStep courseNames=\{courseNames\}\/>/);
-  assert.match(parent,/view==='cgpa' \? <CGPAStep key=\{studentId\}\/>/);
+  const parent=readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.meta.url),'utf8');
+  const ui=readFileSync(new URL('../screens/TimetableScreen.tsx',import.meta.url),'utf8');
+  assert.match(parent,/view==='timetable' \? <TimetableScreen/);
+  assert.match(parent,/view==='seating' \? <ExamSeatingScreen courseNames=\{courseNames\}\/>/);
+  assert.match(parent,/view==='cgpa' \? <CGPAScreen key=\{studentId\}\/>/);
   assert.match(ui,/\/api\/erp\/timetable\/terms/);
   assert.match(ui,/\/api\/erp\/timetable\?/);
   assert.doesNotMatch(ui,/localStorage|sessionStorage|IndexedDB|writeERP/);

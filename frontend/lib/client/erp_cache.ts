@@ -1,4 +1,4 @@
-import type { Course } from './calculator';
+import type { Course } from '../calculator';
 
 export type ERPCache={studentId:string;academicYear:string;semester:string;courses:Course[];savedAt:string};
 const DB='attendly-private-erp-cache-v1',STORE='attendance',KEY='latest';

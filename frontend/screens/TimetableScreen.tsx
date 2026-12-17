@@ -1,6 +1,6 @@
 'use client';
 
-import { dashboardFetch } from '../lib/sessionExpiry';
+import { dashboardFetch } from '../lib/client/sessionExpiry';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Clock3, MapPin, RefreshCw, ShieldCheck } from 'lucide-react';
 import {
@@ -49,7 +49,7 @@ async function get<T>(path:string,signal?:AbortSignal):Promise<T> {
   return data as T;
 }
 
-export default function TimetableStep({
+export default function TimetableScreen({
   currentYear='',currentSemester='',courseNames,
 }:{currentYear?:string;currentSemester?:string;courseNames?:ReadonlyMap<string,string>}){
   const [terms,setTerms]=useState<Terms|null>(null);

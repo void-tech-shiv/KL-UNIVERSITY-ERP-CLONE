@@ -1,6 +1,6 @@
 'use client';
 
-import { dashboardFetch } from '../lib/sessionExpiry';
+import { dashboardFetch } from '../lib/client/sessionExpiry';
 import { buildCourseNames } from '../lib/course_catalog';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -80,7 +80,7 @@ function greeting(hour:number):string{
 }
 const todayKey=(value:Date)=>['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][value.getDay()];
 
-export default function OverviewStep({
+export default function OverviewScreen({
   studentId,terms,year,semester,
   nickname,showCgpa,onCgpaVisibilityChange,
   autoLoadCurrentSession,cachedTimetable,onTimetableLoaded,
