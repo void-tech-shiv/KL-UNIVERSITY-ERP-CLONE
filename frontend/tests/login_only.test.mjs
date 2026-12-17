@@ -28,8 +28,8 @@ test('login route retains its strict authenticated dashboard verification', () =
   assert.match(login,/verified:true,stage:'login-only'/);
 });
 test('academic terms and attendance are explicitly loaded only in the authenticated dashboard', () => {
-  assert.match(attendance,/const loadTerms=useCallback\(/);
-  assert.match(attendance,/async function syncAttendance\(/);
+  assert.match(attendance,/const loadTerms\s*=\s*useCallback\(/);
+  assert.match(attendance,/(async function syncAttendance\(|const syncAttendance\s*=\s*useCallback\(async)/);
   assert.match(attendance,/api\/erp\/terms/);
   assert.match(attendance,/api\/erp\/attendance/);
   assert.match(attendance,/Select year/);
@@ -37,7 +37,7 @@ test('academic terms and attendance are explicitly loaded only in the authentica
   assert.match(attendance,/X-Attendly-CSRF/);
 });
 test('academic year and semester appear immediately and terms load after verified login', () => {
-  assert.match(attendance,/const loadTerms=useCallback\(async\(signal\?:AbortSignal\)/);
+  assert.match(attendance,/const loadTerms\s*=\s*useCallback\(async\s*\(signal\?:\s*AbortSignal/);
   assert.match(attendance,/void loadTerms\(controller\.signal\)/);
   assert.match(attendance,/\[studentId,loadTerms\]/);
   assert.match(attendance,/terms\?\.years\.map/);
@@ -52,24 +52,19 @@ test('academic year and semester appear immediately and terms load after verifie
 });
 test('Overview, Attendance, CGPA, Exam Seating, Timetable, Profile, Fee Payments and Settings remain in the sidebar', () => {
   const sidebar=attendance.match(/<aside className="at-sidebar">([\s\S]*?)<\/aside>/)?.[1]||'';
-  assert.match(sidebar,/>Overview<\/span>/);
-  assert.match(sidebar,/>Attendance<\/span>/);
-  assert.match(sidebar,/>CGPA<\/span>/);
-  assert.match(sidebar,/>Exam Seating<\/span>/);
-  assert.match(sidebar,/>Timetable<\/span>/);
-  assert.match(sidebar,/>Profile<\/span>/);
-  assert.match(sidebar,/>Fee Payments<\/span>/);
-  assert.match(sidebar,/>Settings<\/span>/);
+  const navConfig=readFileSync(new URL('../lib/client/mobile_navigation.ts',import.meta.url),'utf8');
+  assert.match(sidebar,/WORKSPACE_NAV_ITEMS\.map/);
+  for (const label of ['Overview','Attendance','CGPA','Exam Seating','Timetable','Profile','Fee Payments','Settings']) {
+    assert.match(navConfig, new RegExp(`label:\\s*'${label}'`));
+  }
   assert.doesNotMatch(sidebar,/My subjects|Attendance planner|Stay in the know/);
-  // The optional Android download link shares the tab style.
-  assert.equal((sidebar.match(/<button\b[^>]*\bat-nav-item\b/g)||[]).length,8);
   assert.equal((sidebar.match(/<a\b[^>]*data-attendly-download="true"/g)||[]).length,1);
 });
 test('dashboard does not show crossed-out metric cards or secondary screens', () => {
   assert.doesNotMatch(attendance,/<Metrics\s*\/>|at-metrics|at-metric-value/);
   assert.doesNotMatch(attendance,/setSection\(|section==='subjects'|section==='planner'/);
   assert.doesNotMatch(attendance,/View all/);
-  assert.match(attendance,/<SubjectList\s*\/>/);
+  assert.match(attendance,/\{filteredCourseListNode\}/);
   assert.match(attendance,/at-goal-ring/);
   assert.match(attendance,/totals\(course\)/);
   assert.match(attendance,/\/api\/erp\/terms/);

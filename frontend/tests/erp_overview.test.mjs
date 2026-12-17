@@ -10,11 +10,11 @@ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
 
 test('Overview is the default post-login tab and existing sections still work',()=>{
   assert.match(shell,/useState<'overview'\|'attendance'\|'cgpa'\|'seating'\|'timetable'\|'profile'\|'payments'\|'settings'>\('overview'\)/);
-  assert.match(shell,/>Overview<\/span>/);
-  assert.match(shell,/view==='overview' \? <OverviewScreen/);
-  assert.match(shell,/view==='cgpa' \? <CGPAScreen key=\{studentId\}\/>/);
-  assert.match(shell,/view==='seating' \? <ExamSeatingScreen courseNames=\{courseNames\}\/>/);
-  assert.match(shell,/view==='timetable' \? <TimetableScreen/);
+  assert.match(shell,/WORKSPACE_NAV_ITEMS\.map/);
+  assert.match(shell,/visitedViews\.has\('overview'\)[\s\S]*<OverviewScreen/);
+  assert.match(shell,/visitedViews\.has\('cgpa'\)[\s\S]*<CGPAScreen key=\{studentId\}\/>/);
+  assert.match(shell,/visitedViews\.has\('seating'\)[\s\S]*<ExamSeatingScreen key=\{studentId\} courseNames=\{courseNames\}\/>/);
+  assert.match(shell,/visitedViews\.has\('timetable'\)[\s\S]*<TimetableScreen/);
   assert.match(shell,/onRefreshAttendance=\{syncAttendance\}/);
 });
 test('nickname greeting reads saved Settings and cannot be edited directly on Overview',()=>{
@@ -23,13 +23,13 @@ test('nickname greeting reads saved Settings and cannot be edited directly on Ov
   assert.doesNotMatch(overview,/editingNickname|onNicknameChange|at-home-edit-nickname/);
   assert.match(overview,/onNavigate\('settings'\)/);
   assert.match(shell,/readStudentPreferences\(window\.localStorage,studentId\)/);
-  assert.match(shell,/writeStudentPreferences\(window\.localStorage,studentId,clean\)/);
+  assert.match(shell,/writeStudentPreferences\(window\.localStorage,\s*studentId,\s*clean\)/);
   assert.doesNotMatch(overview,/localStorage\.setItem\([^)]*(cgpa|grades|password|csrf|courses)/i);
 });
 test('CGPA is hidden by default, fetched only when Show is pressed, cleared on Hide',()=>{
   assert.match(overview,/const cgpaVisible=showCgpa/);
   assert.match(overview,/if\(!cgpaVisible\|\|!readyForCGPA\)return;/);
-  assert.match(overview,/getJson\('\/api\/erp\/cgpa',controller\.signal\)/);
+  assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/cgpa'[\s\S]*signal:\s*controller\.signal/);
   assert.match(overview,/onCgpaVisibilityChange\(!cgpaVisible\)/);
   assert.match(overview,/aria-label=\{cgpaVisible\?'Hide CGPA':'Show CGPA'\}/);
   assert.match(overview,/\{!cgpaVisible\?'••••'/);
@@ -38,7 +38,7 @@ test('CGPA is hidden by default, fetched only when Show is pressed, cleared on H
 test('attendance uses weighted LTPS totals only for the selected academic year and semester',()=>{
   assert.match(overview,/attendance\.academicYear===year&&/);
   assert.match(overview,/attendance\.semester===semester\?attendance:null/);
-  assert.match(overview,/shownAttendance\.courses\.map\(totals\)/);
+  assert.match(overview,/shownAttendance\.courses\.map\(\(course\)\s*=>\s*\(\{\s*course,\s*summary:\s*totals\(course\)\s*\}\)\)/);
   assert.match(overview,/onRefreshAttendance\(\)/);
   assert.match(overview,/shownAttendance\.cached\?'Saved snapshot/);
   const course={code:'TEST',name:'Synthetic subject',components:{
@@ -50,7 +50,7 @@ test('attendance uses weighted LTPS totals only for the selected academic year a
   assert.equal(fmt(result.percentage),'78.57%');
 });
 test('today class list filters real ERP days and groups repeated periods',()=>{
-  assert.match(overview,/getJson\('\/api\/erp\/timetable\/terms'\)/);
+  assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/timetable\/terms/);
   assert.match(overview,/getJson\('\/api\/erp\/timetable\?'\+params\.toString\(\)\)/);
   assert.match(overview,/groupTimetableSessions\(liveTimetable\.classes,localDay\)/);
   assert.match(overview,/sessionReferenceTime\(item,liveTimetable\.periodsInferred\)/);

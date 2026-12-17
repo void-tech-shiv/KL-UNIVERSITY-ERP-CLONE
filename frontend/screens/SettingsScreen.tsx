@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { memo, useEffect, useState, type FormEvent } from 'react';
 import {
-  CalendarDays, Check, Eye, EyeOff, GraduationCap, LockKeyhole, LogOut,
-  Monitor, Moon, RefreshCw, Save, Settings2, ShieldCheck, Sun, Target, UserRound,
+  BatteryCharging, CalendarDays, Check, Eye, EyeOff, Gauge, GraduationCap, LockKeyhole, LogOut,
+  Monitor, Moon, RefreshCw, Save, Settings2, ShieldCheck, Sun, Target, UserRound, Zap,
 } from 'lucide-react';
-import { useTheme, type ThemeMode } from '../components/ThemeProvider';
+import { useTheme, type PerformanceMode, type ThemeMode } from '../components/ThemeProvider';
 import { AvatarMedia } from '../components/profile/ProfileAvatar';
 import {
   sanitizeStudentPreferences, type StudentPreferences,
@@ -27,7 +27,7 @@ type Props = {
   onSave: (prefs: StudentPreferences) => void;
 };
 
-export default function SettingsScreen({
+export default memo(function SettingsScreen({
   preferences,
   terms,
   busy,
@@ -41,7 +41,7 @@ export default function SettingsScreen({
   loggingOut = false,
   onSave,
 }: Props) {
-  const { mode, setMode } = useTheme();
+  const { mode, setMode, perfMode, setPerfMode } = useTheme();
   const [draft, setDraft] = useState<StudentPreferences>(preferences);
   const [draftTarget, setDraftTarget] = useState(target);
   const [message, setMessage] = useState('');
@@ -224,8 +224,8 @@ export default function SettingsScreen({
               <Sun size={19} />
             </div>
             <div>
-              <h2>Appearance</h2>
-              <p>Switch between Light, Dark or System color mode across the workspace.</p>
+              <h2>Appearance &amp; Performance</h2>
+              <p>Customize Light, Dark or System color mode and adaptive rendering behavior.</p>
             </div>
           </div>
           <div className="at-appearance-options" role="radiogroup" aria-label="Theme mode">
@@ -247,6 +247,48 @@ export default function SettingsScreen({
                 {label}
               </button>
             ))}
+          </div>
+
+          <div className="at-perf-section">
+            <span className="at-perf-title">Performance mode</span>
+            <div className="at-perf-options" role="radiogroup" aria-label="Performance mode">
+              {(
+                [
+                  [
+                    'auto',
+                    'Auto',
+                    'Recommended · Adapts to system refresh rate and battery settings.',
+                    Gauge,
+                  ],
+                  [
+                    'high',
+                    'High Performance',
+                    'Prefers highest supported refresh rate during active interactions.',
+                    Zap,
+                  ],
+                  [
+                    'battery',
+                    'Battery Saver',
+                    'Reduces blur and transitions to minimize background and GPU load.',
+                    BatteryCharging,
+                  ],
+                ] as Array<[PerformanceMode, string, string, typeof Gauge]>
+              ).map(([value, label, desc, Icon]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={perfMode === value}
+                  className={'at-perf-option ' + (perfMode === value ? 'active' : '')}
+                  onClick={() => setPerfMode(value)}>
+                  <span className="at-perf-option-head">
+                    <Icon size={15} aria-hidden="true" />
+                    <strong>{label}</strong>
+                  </span>
+                  <small>{desc}</small>
+                </button>
+              ))}
+            </div>
           </div>
         </section>
 
@@ -337,4 +379,4 @@ export default function SettingsScreen({
       </div>
     </div>
   );
-}
+});

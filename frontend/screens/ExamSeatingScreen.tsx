@@ -1,7 +1,8 @@
 'use client';
 
 import { dashboardFetch } from '../lib/client/sessionExpiry';
-import { useEffect, useMemo, useState } from 'react';
+import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen, CalendarCheck, CalendarDays, Clock3, MapPin, RefreshCw, ShieldCheck, Ticket,
 } from 'lucide-react';
@@ -50,7 +51,7 @@ function localToday() {
   ].join('-');
 }
 
-export default function ExamSeatingScreen({
+export default memo(function ExamSeatingScreen({
   courseNames,
 }: {
   courseNames?: ReadonlyMap<string, string>;
@@ -67,19 +68,25 @@ export default function ExamSeatingScreen({
       setLoading(true);
       setError('');
       try {
-        const response = await dashboardFetch('/api/erp/seating', {
-          credentials: 'same-origin',
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          throw new Error(
-            response.status === 401
-              ? 'Your ERP session has expired. Please sign in again.'
-              : 'Could not fetch exam seating from ERP. Please retry.',
-          );
-        }
-        const json: unknown = await response.json();
+        const json = await fetchWithErpCache<unknown>(
+          'erp:seating',
+          async (innerSignal) => {
+            const response = await dashboardFetch('/api/erp/seating', {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              signal: innerSignal,
+            });
+            if (!response.ok) {
+              throw new Error(
+                response.status === 401
+                  ? 'Your ERP session has expired. Please sign in again.'
+                  : 'Could not fetch exam seating from ERP. Please retry.',
+              );
+            }
+            return response.json();
+          },
+          { forceRefresh: refresh > 0, staleTimeMs: 3 * 60_000, maxAgeMs: 12 * 60_000, signal: controller.signal },
+        );
         if (!isSeating(json)) throw new Error('ERP returned an unexpected seating plan format.');
         if (!controller.signal.aborted) setRecords(json.records);
       } catch (e) {
@@ -311,4 +318,4 @@ export default function ExamSeatingScreen({
       )}
     </div>
   );
-}
+});

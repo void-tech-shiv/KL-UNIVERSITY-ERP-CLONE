@@ -1,6 +1,15 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { dashboardFetch } from '../lib/client/sessionExpiry';
+import {
+  clearErpMemoryCache,
+  fetchWithErpCache,
+  pruneErpMemoryCache,
+  setErpMemoryCacheOwner,
+} from '../lib/client/erp_memory_cache';
+import { triggerLightHaptic } from '../lib/client/performance_mode';
+import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
 import { buildCourseNames } from '../lib/course_catalog';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -13,6 +22,17 @@ import { readERP, writeERP } from '../lib/client/erp_cache';
 import { normalizeProfileFieldValue } from '../lib/profile_helpers';
 import { fetchPaymentsHistory, PaymentsApiError } from '../lib/client/payments_api';
 import { fetchProfileOverview, ProfileApiError } from '../lib/client/profile_api';
+import {
+  MAIN_WORKSPACE_TABS,
+  WORKSPACE_NAV_ITEMS,
+  createInitialNavHistory,
+  popNavHistory,
+  pushNavHistory,
+  resolveAdjacentSwipeTarget,
+  type NavHistoryEntry,
+  type ProfileSubTabId,
+} from '../lib/client/mobile_navigation';
+import { useHorizontalSwipeNavigation } from '../lib/client/use_swipe_navigation';
 import type { PaymentsResponse } from '../lib/payments_types';
 import type { ProfileResponse } from '../lib/profile_types';
 import { AppSidebarFooter, AppSidebarHeader } from '../components/AppSidebar';
@@ -21,16 +41,31 @@ import { EmptyState } from '../components/EmptyState';
 import type { ExamSeatItem } from '../components/ExamCard';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { MobileBottomNavigation } from '../components/MobileBottomNavigation';
+import { clearDecodedAvatarCache } from '../components/profile/ProfileAvatar';
 import { StatCard } from '../components/StatCard';
 import { attendanceTone, SubjectProgressCard } from '../components/SubjectProgressCard';
+import { useTheme } from '../components/ThemeProvider';
 import { TopNavbar, type WorkspaceTab } from '../components/TopNavbar';
-import CGPAScreen from './CGPAScreen';
-import ExamSeatingScreen from './ExamSeatingScreen';
-import FeePaymentsScreen from './FeePaymentsScreen';
 import OverviewScreen, { type OverviewTimetableCache } from './OverviewScreen';
-import ProfileScreen from './ProfileScreen';
-import SettingsScreen from './SettingsScreen';
-import TimetableScreen from './TimetableScreen';
+
+const CGPAScreen = dynamic(() => import('./CGPAScreen'), {
+  loading: () => <LoadingSkeleton rows={4} label="Loading CGPA analytics" />,
+});
+const ExamSeatingScreen = dynamic(() => import('./ExamSeatingScreen'), {
+  loading: () => <LoadingSkeleton rows={4} label="Loading exam seating" />,
+});
+const FeePaymentsScreen = dynamic(() => import('./FeePaymentsScreen'), {
+  loading: () => <LoadingSkeleton rows={4} label="Loading fee payments" />,
+});
+const ProfileScreen = dynamic(() => import('./ProfileScreen'), {
+  loading: () => <LoadingSkeleton rows={4} label="Loading student profile" />,
+});
+const TimetableScreen = dynamic(() => import('./TimetableScreen'), {
+  loading: () => <LoadingSkeleton rows={4} label="Loading timetable" />,
+});
+const SettingsScreen = dynamic(() => import('./SettingsScreen'), {
+  loading: () => <LoadingSkeleton rows={4} label="Loading settings" />,
+});
 import {
   DEFAULT_STUDENT_PREFERENCES, readStudentPreferences, writeStudentPreferences,
   sanitizeStudentPreferences, type StudentPreferences,
@@ -175,7 +210,18 @@ export default function AttendanceWorkspace({
     );
   }, []);
 
+  const { perfMode } = useTheme();
+  const maxKeepAliveViews = perfMode === 'battery' ? 3 : perfMode === 'high' ? 6 : 5;
+
   const [view, setView] = useState<'overview'|'attendance'|'cgpa'|'seating'|'timetable'|'profile'|'payments'|'settings'>('overview');
+  const [profileSubTab, setProfileSubTab] = useState<ProfileSubTabId>('overview');
+  const [keptViewsOrder, setKeptViewsOrder] = useState<WorkspaceTab[]>(() => ['overview']);
+  const visitedViews = useMemo(() => new Set(keptViewsOrder), [keptViewsOrder]);
+  const historyStackRef = useRef<NavHistoryEntry[]>(createInitialNavHistory());
+  const preservedSubTabsRef = useRef<Partial<Record<WorkspaceTab, ProfileSubTabId>>>({ profile: 'overview' });
+  const scrollPositionsRef = useRef<Record<string, number>>({});
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  const swipeStageRef = useRef<HTMLDivElement | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [terms, setTerms] = useState<Terms | null>(null);
   const [year, setYear] = useState('');
@@ -196,7 +242,7 @@ export default function AttendanceWorkspace({
   const [subjectSort, setSubjectSort] = useState<SubjectSort>('lowest');
   const [preferences, setPreferences] = useState<StudentPreferences>(DEFAULT_STUDENT_PREFERENCES);
   const [preferencesForStudent, setPreferencesForStudent] = useState('');
-  const [clock, setClock] = useState<Date | null>(null);
+  const clock = useVisibleMinuteClock(studentId);
   const [profileData, setProfileData] = useState<ProfileResponse | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState('');
@@ -217,13 +263,14 @@ export default function AttendanceWorkspace({
   preferredYearRef.current = activePreferences.currentYear;
 
   useEffect(() => {
-    setClock(new Date());
-    const timer = window.setInterval(() => setClock(new Date()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
+    setErpMemoryCacheOwner(studentId);
+    clearDecodedAvatarCache();
     setView('overview');
+    setProfileSubTab('overview');
+    setKeptViewsOrder(['overview']);
+    historyStackRef.current = createInitialNavHistory();
+    preservedSubTabsRef.current = { profile: 'overview' };
+    scrollPositionsRef.current = {};
     let restored: StudentPreferences = DEFAULT_STUDENT_PREFERENCES;
     try {
       restored=readStudentPreferences(window.localStorage,studentId);
@@ -246,7 +293,32 @@ export default function AttendanceWorkspace({
     setPaymentsError('');
     setPaymentsErrorCode('');
     setPaymentsNonce(0);
+    return () => {
+      clearErpMemoryCache();
+      clearDecodedAvatarCache();
+    };
   }, [studentId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onTrimMemory = () => {
+      pruneErpMemoryCache(8);
+      setKeptViewsOrder((prev) => (prev.includes(view) ? [view] : [view]));
+    };
+    window.addEventListener('attendly:trim-memory', onTrimMemory);
+    return () => window.removeEventListener('attendly:trim-memory', onTrimMemory);
+  }, [view]);
+
+  useEffect(() => {
+    setKeptViewsOrder((prev) => {
+      if (prev.length <= maxKeepAliveViews) return prev;
+      const keep = prev.filter((item) => item === view || item === 'overview');
+      for (let i = prev.length - 1; i >= 0 && keep.length < maxKeepAliveViews; i -= 1) {
+        if (!keep.includes(prev[i])) keep.push(prev[i]);
+      }
+      return keep;
+    });
+  }, [maxKeepAliveViews, view]);
 
   useEffect(() => {
     if (!studentId) return;
@@ -254,7 +326,7 @@ export default function AttendanceWorkspace({
     setProfileLoading(true);
     setProfileError('');
     setProfileErrorCode('');
-    void fetchProfileOverview(controller.signal)
+    void fetchProfileOverview(controller.signal, profileNonce > 0)
       .then((res) => {
         if (!controller.signal.aborted) setProfileData(res);
       })
@@ -283,6 +355,177 @@ export default function AttendanceWorkspace({
     setPaymentsNonce((n) => n + 1);
   }, []);
 
+  const readCurrentScrollOffset = useCallback((): number => {
+    const el = workspaceRef.current;
+    if (el && el.scrollHeight > el.clientHeight + 2) {
+      return el.scrollTop;
+    }
+    return typeof window !== 'undefined' ? window.scrollY || 0 : 0;
+  }, []);
+
+  const restoreScrollOffset = useCallback((top: number) => {
+    if (typeof window === 'undefined') return;
+    requestAnimationFrame(() => {
+      const el = workspaceRef.current;
+      if (el && el.scrollHeight > el.clientHeight + 2) {
+        el.scrollTop = top;
+      } else {
+        window.scrollTo(0, top);
+      }
+    });
+  }, []);
+
+  const applyViewTransition = useCallback(
+    (nextView: WorkspaceTab, nextSubTab?: ProfileSubTabId) => {
+      const currentKey = view === 'profile' ? `profile:${profileSubTab}` : view;
+      scrollPositionsRef.current[currentKey] = readCurrentScrollOffset();
+
+      const resolvedSub =
+        nextView === 'profile'
+          ? nextSubTab || preservedSubTabsRef.current.profile || 'overview'
+          : undefined;
+      if (resolvedSub) {
+        preservedSubTabsRef.current.profile = resolvedSub;
+        setProfileSubTab(resolvedSub);
+      }
+
+      setKeptViewsOrder((prev) => {
+        const filtered = prev.filter((item) => item !== nextView);
+        const nextOrder = [...filtered, nextView];
+        if (nextOrder.length <= maxKeepAliveViews) return nextOrder;
+        // Evict the oldest inactive non-Overview screen to keep memory bounded cleanly.
+        const evictIndex = nextOrder.findIndex((item) => item !== 'overview' && item !== nextView);
+        if (evictIndex >= 0) {
+          nextOrder.splice(evictIndex, 1);
+        } else {
+          nextOrder.shift();
+        }
+        return nextOrder;
+      });
+      setView(nextView);
+
+      const nextKey = nextView === 'profile' ? `profile:${resolvedSub || 'overview'}` : nextView;
+      restoreScrollOffset(scrollPositionsRef.current[nextKey] ?? 0);
+
+      (window as unknown as { __attendlyNativeHost?: { resetExitTimer?: () => void } })
+        .__attendlyNativeHost?.resetExitTimer?.();
+    },
+    [view, profileSubTab, maxKeepAliveViews, readCurrentScrollOffset, restoreScrollOffset],
+  );
+
+  const navigateTo = useCallback(
+    (nextView: WorkspaceTab, nextSubTab?: ProfileSubTabId) => {
+      const targetSub =
+        nextView === 'profile'
+          ? nextSubTab || preservedSubTabsRef.current.profile || 'overview'
+          : undefined;
+      historyStackRef.current = pushNavHistory(historyStackRef.current, {
+        view: nextView,
+        ...(targetSub ? { subTab: targetSub } : {}),
+      });
+      if (nextView !== view || (targetSub && targetSub !== profileSubTab)) {
+        triggerLightHaptic(perfMode);
+      }
+      applyViewTransition(nextView, targetSub);
+    },
+    [applyViewTransition, view, profileSubTab, perfMode],
+  );
+
+  const handleAdjacentSwipe = useCallback(
+    (direction: 'next' | 'prev'): boolean => {
+      const target = resolveAdjacentSwipeTarget({
+        currentView: view,
+        currentSubTab: profileSubTab,
+        direction,
+        enabledTabs: MAIN_WORKSPACE_TABS,
+        preservedSubTabs: preservedSubTabsRef.current,
+      });
+      if (!target) return false;
+      navigateTo(target.view, target.subTab);
+      return true;
+    },
+    [view, profileSubTab, navigateTo],
+  );
+
+  const canSwipeDirection = useCallback(
+    (direction: 'next' | 'prev'): boolean =>
+      Boolean(
+        resolveAdjacentSwipeTarget({
+          currentView: view,
+          currentSubTab: profileSubTab,
+          direction,
+          enabledTabs: MAIN_WORKSPACE_TABS,
+          preservedSubTabs: preservedSubTabsRef.current,
+        }),
+      ),
+    [view, profileSubTab],
+  );
+
+  useHorizontalSwipeNavigation({
+    stageRef: swipeStageRef,
+    listenRef: workspaceRef,
+    enabled: Boolean(studentId),
+    perfMode,
+    canNavigateDirection: canSwipeDirection,
+    onNavigateDirection: handleAdjacentSwipe,
+  });
+
+  useEffect(() => {
+    const w = window as unknown as { __attendlyHandleBack?: () => 'HANDLED' | 'ROOT_EXIT' };
+    const handleBack = (): 'HANDLED' | 'ROOT_EXIT' => {
+      // Priority 2: Close open dropdowns / search popovers
+      const openDropdown = document.querySelector('.at-quick-search[data-dropdown-open="true"]');
+      if (openDropdown) {
+        window.dispatchEvent(new CustomEvent('attendly:close-dropdown'));
+        return 'HANDLED';
+      }
+      // Priority 3 & 6: Close open modal, popup, or receipt/document viewer
+      const receiptModalClose = document.querySelector<HTMLButtonElement>(
+        '.at-pay-modal[data-receipt-viewer="true"] button[aria-label="Close modal"]',
+      );
+      if (receiptModalClose && !receiptModalClose.disabled) {
+        receiptModalClose.click();
+        return 'HANDLED';
+      }
+      const genericModalClose = document.querySelector<HTMLButtonElement>(
+        '.at-pay-modal-backdrop button[aria-label="Close modal"], .at-captcha-modal-close, [aria-modal="true"] button[aria-label*="Close"]',
+      );
+      if (genericModalClose && !genericModalClose.disabled) {
+        genericModalClose.click();
+        return 'HANDLED';
+      }
+      // Priority 4: Close open bottom sheet
+      const sheetClose = document.querySelector<HTMLButtonElement>(
+        '[data-bottom-sheet="true"][data-open="true"] [data-sheet-close="true"]',
+      );
+      if (sheetClose && !sheetClose.disabled) {
+        sheetClose.click();
+        return 'HANDLED';
+      }
+      // Priority 5: Close open sidebar/drawer if expanded on overlay
+      const openDrawer = document.querySelector<HTMLButtonElement>(
+        '.at-sidebar-drawer.is-open [data-drawer-close="true"]',
+      );
+      if (openDrawer && !openDrawer.disabled) {
+        openDrawer.click();
+        return 'HANDLED';
+      }
+      // Priority 7 & 8: Chronological history pop (never pushes), falling back to Overview
+      const popped = popNavHistory(historyStackRef.current);
+      if (!popped.atRoot) {
+        historyStackRef.current = popped.nextStack;
+        applyViewTransition(popped.entry.view, popped.entry.subTab);
+        return 'HANDLED';
+      }
+      // Priority 9: At Overview with no earlier history -> exit workflow
+      return 'ROOT_EXIT';
+    };
+    w.__attendlyHandleBack = handleBack;
+    return () => {
+      if (w.__attendlyHandleBack === handleBack) delete w.__attendlyHandleBack;
+    };
+  }, [applyViewTransition]);
+
   // Load fee payments lazily only when the user opens Fee Payments; cancel if navigating away mid-flight.
   useEffect(() => {
     if (!studentId || view !== 'payments') return;
@@ -293,7 +536,7 @@ export default function AttendanceWorkspace({
     setPaymentsLoading(true);
     setPaymentsError('');
     setPaymentsErrorCode('');
-    void fetchPaymentsHistory(preferredYearRef.current, controller.signal)
+    void fetchPaymentsHistory(preferredYearRef.current, controller.signal, paymentsNonce > 0)
       .then((res) => {
         if (!controller.signal.aborted) {
           paymentsLoadedKeyRef.current = requestKey;
@@ -318,17 +561,22 @@ export default function AttendanceWorkspace({
     return () => controller.abort();
   }, [studentId, view, paymentsNonce]);
 
-  function updateTarget(next: number) {
+  const updateTarget = useCallback((next: number) => {
     const clamped = Math.min(95, Math.max(50, Math.round(next)));
     setTarget(clamped);
     writeTarget(studentId, clamped);
-  }
+  }, [studentId]);
 
-  function savePreferences(next: StudentPreferences) {
+  const activePreferencesYearRef = useRef(activePreferences.currentYear);
+  const activePreferencesSemesterRef = useRef(activePreferences.currentSemester);
+  activePreferencesYearRef.current = activePreferences.currentYear;
+  activePreferencesSemesterRef.current = activePreferences.currentSemester;
+
+  const savePreferences = useCallback((next: StudentPreferences) => {
     const clean = sanitizeStudentPreferences(next);
     const termChanged =
-      clean.currentYear !== activePreferences.currentYear ||
-      clean.currentSemester !== activePreferences.currentSemester;
+      clean.currentYear !== activePreferencesYearRef.current ||
+      clean.currentSemester !== activePreferencesSemesterRef.current;
     if (
       termChanged &&
       terms &&
@@ -344,11 +592,39 @@ export default function AttendanceWorkspace({
       setSemester(clean.currentSemester);
     }
     try {
-      writeStudentPreferences(window.localStorage,studentId,clean);
+      writeStudentPreferences(window.localStorage, studentId, clean);
     } catch {
       /* Preferences are still applied during this session. */
     }
-  }
+  }, [studentId, terms]);
+
+  const handleToggleCollapse = useCallback(() => setSidebarCollapsed((c) => !c), []);
+  const handleSelectCourse = useCallback(
+    (code: string) => {
+      setSubjectSearch(code);
+      setSubjectFilter('all');
+      navigateTo('attendance');
+    },
+    [navigateTo],
+  );
+  const handleProfileTabChange = useCallback(
+    (nextSub: ProfileSubTabId) => navigateTo('profile', nextSub),
+    [navigateTo],
+  );
+  const handleTimetableLoaded = useCallback(
+    (next: OverviewTimetableCache) => setOverviewTimetable({ ...next, studentId }),
+    [studentId],
+  );
+  const handleSeatingLoaded = useCallback(
+    (records: ExamSeatItem[]) => setSeatingSnapshot({ studentId, records }),
+    [studentId],
+  );
+  const activePrefsRef = useRef(activePreferences);
+  activePrefsRef.current = activePreferences;
+  const handleCgpaVisibilityChange = useCallback(
+    (showCgpa: boolean) => savePreferences({ ...activePrefsRef.current, showCgpa }),
+    [savePreferences],
+  );
 
   useEffect(() => {
     let active = true;
@@ -397,12 +673,16 @@ export default function AttendanceWorkspace({
 
   // Load authorized ERP term options after login; a saved current semester
   // preloads attendance on Overview, while other sessions require explicit sync.
-  const loadTerms=useCallback(async(signal?:AbortSignal)=>{
+  const loadTerms = useCallback(async (signal?: AbortSignal, forceRefresh = false) => {
     if (signal?.aborted) return;
     setLoading('terms');
     setError('');
     try {
-      const result = await api<Terms>('/api/erp/terms', { signal });
+      const result = await fetchWithErpCache<Terms>(
+        'erp:terms',
+        (innerSignal) => api<Terms>('/api/erp/terms', { signal: innerSignal }),
+        { forceRefresh, staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000, signal },
+      );
       if (signal?.aborted) return;
       const years = Array.isArray(result.years)
         ? result.years.filter((v) => typeof v === 'string' && v.length <= 40)
@@ -429,7 +709,7 @@ export default function AttendanceWorkspace({
     return () => controller.abort();
   }, [studentId,loadTerms]);
 
-  async function syncAttendance() {
+  const syncAttendance = useCallback(async () => {
     if (!terms || !terms.years.includes(year) || !terms.semesters.includes(semester)) {
       setError('Choose an academic year and semester.');
       return;
@@ -455,61 +735,60 @@ export default function AttendanceWorkspace({
     } finally {
       setLoading('idle');
     }
-  }
+  }, [terms, year, semester, csrfToken, studentId]);
 
   const filteredCourses = useMemo(() => {
     const courses = selectedDisplay?.courses || [];
     const term = subjectSearch.trim().toLowerCase();
-    const list = courses.filter((course) => {
-      if (
-        term &&
-        !course.name.toLowerCase().includes(term) &&
-        !course.code.toLowerCase().includes(term)
-      ) {
-        return false;
-      }
-      const pct = totals(course).percentage;
-      if (subjectFilter === 'below') return pct !== null && pct < target;
-      if (subjectFilter === 'safe') return pct !== null && pct >= target;
-      return true;
-    });
-    return [...list].sort((a, b) => {
-      if (subjectSort === 'name') return a.name.localeCompare(b.name);
-      const pa = totals(a).percentage ?? -1;
-      const pb = totals(b).percentage ?? -1;
-      return subjectSort === 'lowest' ? pa - pb : pb - pa;
-    });
+    const withSummary = courses
+      .map((course) => ({ course, total: totals(course) }))
+      .filter(({ course, total }) => {
+        if (
+          term &&
+          !course.name.toLowerCase().includes(term) &&
+          !course.code.toLowerCase().includes(term)
+        ) {
+          return false;
+        }
+        const pct = total.percentage;
+        if (subjectFilter === 'below') return pct !== null && pct < target;
+        if (subjectFilter === 'safe') return pct !== null && pct >= target;
+        return true;
+      });
+    return withSummary
+      .sort((a, b) => {
+        if (subjectSort === 'name') return a.course.name.localeCompare(b.course.name);
+        const pa = a.total.percentage ?? -1;
+        const pb = b.total.percentage ?? -1;
+        return subjectSort === 'lowest' ? pa - pb : pb - pa;
+      })
+      .map((item) => item.course);
   }, [selectedDisplay, subjectSearch, subjectFilter, subjectSort, target]);
 
-  function SubjectList() {
-    if (!filteredCourses.length) {
-      return (
-        <EmptyState
-          compact
-          icon={<BookOpen size={20} />}
-          title="No matching subjects"
-          description={
-            subjectSearch || subjectFilter !== 'all'
-              ? 'Try clearing your subject search or filter.'
-              : 'No subjects are available for this academic session.'
-          }
+  const filteredCourseListNode = !filteredCourses.length ? (
+    <EmptyState
+      compact
+      icon={<BookOpen size={20} />}
+      title="No matching subjects"
+      description={
+        subjectSearch || subjectFilter !== 'all'
+          ? 'Try clearing your subject search or filter.'
+          : 'No subjects are available for this academic session.'
+      }
+    />
+  ) : (
+    <div className="at-course-list">
+      {filteredCourses.map((course) => (
+        <SubjectProgressCard
+          key={course.code}
+          course={course}
+          target={target}
+          expandable
+          plannerPart={plannerPart}
         />
-      );
-    }
-    return (
-      <div className="at-course-list">
-        {filteredCourses.map((course) => (
-          <SubjectProgressCard
-            key={course.code}
-            course={course}
-            target={target}
-            expandable
-            plannerPart={plannerPart}
-          />
-        ))}
-      </div>
-    );
-  }
+      ))}
+    </div>
+  );
 
   const dateLabel = selectedDisplay
     ? new Date(selectedDisplay.savedAt).toLocaleString('en-IN')
@@ -538,7 +817,7 @@ export default function AttendanceWorkspace({
       }).format(clock)
     : 'Academic Workspace';
 
-  const handleGlobalRefresh = () => {
+  const handleGlobalRefresh = useCallback(() => {
     refreshProfile();
     if (view === 'profile') {
       return;
@@ -550,9 +829,13 @@ export default function AttendanceWorkspace({
     if (view === 'attendance' && terms && year && semester) {
       void syncAttendance();
     } else {
-      void loadTerms();
+      void loadTerms(undefined, true);
     }
-  };
+  }, [refreshProfile, refreshPayments, view, terms, year, semester, syncAttendance, loadTerms]);
+
+  const handleRefreshTerms = useCallback(() => {
+    void loadTerms(undefined, true);
+  }, [loadTerms]);
 
   return (
     <div className="at-app">
@@ -560,93 +843,30 @@ export default function AttendanceWorkspace({
         <aside className="at-sidebar">
           <AppSidebarHeader
             collapsed={sidebarCollapsed}
-            onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+            onToggleCollapse={handleToggleCollapse}
             displayName={sidebarDisplayName}
             photoUrl={profilePhotoUrl}
             studentId={studentId}
             termLabel={termBadge}
           />
           <nav className="at-side-nav" aria-label="Main navigation">
-            <button
-              type="button"
-              className={'at-nav-item ' + (view === 'overview' ? 'active' : '')}
-              aria-current={view === 'overview' ? 'page' : undefined}
-              title="Overview"
-              onClick={()=>setView('overview')}>
-              <LayoutDashboard size={18} />
-              <span>Overview</span>
-              {view === 'overview' && <span className="at-nav-active-dot" />}
-            </button>
-            <button
-              type="button"
-              className={'at-nav-item ' + (view === 'attendance' ? 'active' : '')}
-              aria-current={view === 'attendance' ? 'page' : undefined}
-              title="Attendance"
-              onClick={()=>setView('attendance')}>
-              <BookOpen size={18} />
-              <span>Attendance</span>
-              {view === 'attendance' && <span className="at-nav-active-dot" />}
-            </button>
-            <button
-              type="button"
-              className={'at-nav-item ' + (view === 'cgpa' ? 'active' : '')}
-              aria-current={view === 'cgpa' ? 'page' : undefined}
-              title="CGPA"
-              onClick={()=>setView('cgpa')}>
-              <GraduationCap size={18} />
-              <span>CGPA</span>
-              {view === 'cgpa' && <span className="at-nav-active-dot" />}
-            </button>
-            <button
-              type="button"
-              className={'at-nav-item ' + (view === 'seating' ? 'active' : '')}
-              aria-current={view === 'seating' ? 'page' : undefined}
-              title="Exam Seating"
-              onClick={()=>setView('seating')}>
-              <CalendarDays size={18} />
-              <span>Exam Seating</span>
-              {view === 'seating' && <span className="at-nav-active-dot" />}
-            </button>
-            <button
-              type="button"
-              className={'at-nav-item ' + (view === 'timetable' ? 'active' : '')}
-              aria-current={view === 'timetable' ? 'page' : undefined}
-              title="Timetable"
-              onClick={()=>setView('timetable')}>
-              <Clock3 size={18} />
-              <span>Timetable</span>
-              {view === 'timetable' && <span className="at-nav-active-dot" />}
-            </button>
-            <button
-              type="button"
-              className={'at-nav-item ' + (view === 'profile' ? 'active' : '')}
-              aria-current={view === 'profile' ? 'page' : undefined}
-              title="Profile"
-              onClick={()=>setView('profile')}>
-              <UserRound size={18} />
-              <span>Profile</span>
-              {view === 'profile' && <span className="at-nav-active-dot" />}
-            </button>
-            <button
-              type="button"
-              className={'at-nav-item ' + (view === 'payments' ? 'active' : '')}
-              aria-current={view === 'payments' ? 'page' : undefined}
-              title="Fee Payments"
-              onClick={()=>setView('payments')}>
-              <Wallet size={18} />
-              <span>Fee Payments</span>
-              {view === 'payments' && <span className="at-nav-active-dot" />}
-            </button>
-            <button
-              type="button"
-              className={'at-nav-item ' + (view === 'settings' ? 'active' : '')}
-              aria-current={view === 'settings' ? 'page' : undefined}
-              title="Settings"
-              onClick={()=>setView('settings')}>
-              <Settings2 size={18} />
-              <span>Settings</span>
-              {view === 'settings' && <span className="at-nav-active-dot" />}
-            </button>
+            {WORKSPACE_NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = view === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={'at-nav-item ' + (isActive ? 'active' : '')}
+                  aria-current={isActive ? 'page' : undefined}
+                  title={item.label}
+                  onClick={() => navigateTo(item.id)}>
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                  {isActive && <span className="at-nav-active-dot" />}
+                </button>
+              );
+            })}
             {showAppDownload && (
               <a
                 className="at-nav-item"
@@ -677,84 +897,128 @@ export default function AttendanceWorkspace({
           studentId={studentId}
           courses={selectedDisplay?.courses || []}
           busy={busy || (view === 'profile' && profileLoading) || (view === 'payments' && paymentsLoading)}
-          onNavigate={(next: WorkspaceTab) => setView(next)}
+          onNavigate={navigateTo}
           onRefresh={handleGlobalRefresh}
-          onSelectCourse={(code) => {
-            setSubjectSearch(code);
-            setSubjectFilter('all');
-            setView('attendance');
-          }}
+          onSelectCourse={handleSelectCourse}
         />
 
-        <main className="at-workspace">
+        <main className="at-workspace" ref={workspaceRef}>
           {logoutError && (
             <div className="at-message at-message-error" role="alert">
               {logoutError}
             </div>
           )}
 
-          {view==='settings' ? <SettingsScreen
-              preferences={activePreferences}
-              terms={terms}
-              busy={busy}
-              target={target}
-              photoUrl={profilePhotoUrl}
-              displayName={sidebarDisplayName}
-              studentId={studentId}
-              onTargetChange={updateTarget}
-              onRefreshTerms={() => void loadTerms()}
-              onLogout={onLogout}
-              loggingOut={loggingOut}
-              onSave={savePreferences}
-            /> : view==='overview' ? <OverviewScreen
-              key={studentId}
-              studentId={studentId}
-              terms={terms}
-              year={year}
-              semester={semester}
-              target={target}
-              onTargetChange={updateTarget}
-              autoLoadCurrentSession={Boolean(
-                activePreferences.currentYear&&activePreferences.currentSemester&&
-                activePreferences.currentYear===year&&activePreferences.currentSemester===semester
-              )}
-              cachedTimetable={overviewTimetable?.studentId===studentId?overviewTimetable:null}
-              onTimetableLoaded={(next) => setOverviewTimetable({ ...next, studentId })}
-              cachedSeating={seatingSnapshot?.studentId===studentId?seatingSnapshot.records:null}
-              onSeatingLoaded={(records) => setSeatingSnapshot({ studentId, records })}
-              nickname={activePreferences.nickname}
-              studentName={profileFullName}
-              showCgpa={activePreferences.showCgpa}
-              onCgpaVisibilityChange={showCgpa=>savePreferences({...activePreferences,showCgpa})}
-              attendance={display}
-              attendanceBusy={busy}
-              attendanceError={error}
-              onRefreshAttendance={syncAttendance}
-              onNavigate={setView}
-            /> : view==='cgpa' ? <CGPAScreen key={studentId}/> : view==='seating' ? <ExamSeatingScreen courseNames={courseNames}/> : view==='timetable' ? <TimetableScreen
-              courseNames={courseNames}
-              currentYear={activePreferences.currentYear}
-              currentSemester={activePreferences.currentSemester}
-            /> : view==='profile' ? <ProfileScreen
-              key={studentId}
-              studentId={studentId}
-              preferredYear={activePreferences.currentYear}
-              preferredSemester={activePreferences.currentSemester}
-              sharedOverview={profileData}
-              sharedOverviewLoading={profileLoading}
-              sharedOverviewError={profileError}
-              sharedOverviewErrorCode={profileErrorCode}
-              onRefreshOverview={refreshProfile}
-            /> : view==='payments' ? <FeePaymentsScreen
-              key={studentId}
-              preferredYear={activePreferences.currentYear}
-              data={paymentsOwnerId === studentId ? paymentsData : null}
-              loading={paymentsLoading}
-              error={paymentsError}
-              errorCode={paymentsErrorCode}
-              onRefresh={refreshPayments}
-            /> : (
-            <>
+          <div ref={swipeStageRef} className="at-swipe-stage">
+            {visitedViews.has('settings') && (
+              <div className="at-view-pane" hidden={view !== 'settings'} aria-hidden={view !== 'settings'}>
+                <SettingsScreen
+                  key={studentId}
+                  preferences={activePreferences}
+                  terms={terms}
+                  busy={busy}
+                  target={target}
+                  photoUrl={profilePhotoUrl}
+                  displayName={sidebarDisplayName}
+                  studentId={studentId}
+                  onTargetChange={updateTarget}
+                  onRefreshTerms={handleRefreshTerms}
+                  onLogout={onLogout}
+                  loggingOut={loggingOut}
+                  onSave={savePreferences}
+                />
+              </div>
+            )}
+
+            {visitedViews.has('overview') && (
+              <div className="at-view-pane" hidden={view !== 'overview'} aria-hidden={view !== 'overview'}>
+                <OverviewScreen
+                  key={studentId}
+                  studentId={studentId}
+                  terms={terms}
+                  year={year}
+                  semester={semester}
+                  target={target}
+                  onTargetChange={updateTarget}
+                  autoLoadCurrentSession={Boolean(
+                    activePreferences.currentYear&&activePreferences.currentSemester&&
+                    activePreferences.currentYear===year&&activePreferences.currentSemester===semester
+                  )}
+                  cachedTimetable={overviewTimetable?.studentId===studentId?overviewTimetable:null}
+                  onTimetableLoaded={handleTimetableLoaded}
+                  cachedSeating={seatingSnapshot?.studentId===studentId?seatingSnapshot.records:null}
+                  onSeatingLoaded={handleSeatingLoaded}
+                  nickname={activePreferences.nickname}
+                  studentName={profileFullName}
+                  showCgpa={activePreferences.showCgpa}
+                  onCgpaVisibilityChange={handleCgpaVisibilityChange}
+                  attendance={display}
+                  attendanceBusy={busy}
+                  attendanceError={error}
+                  onRefreshAttendance={syncAttendance}
+                  onNavigate={navigateTo}
+                />
+              </div>
+            )}
+
+            {visitedViews.has('cgpa') && (
+              <div className="at-view-pane" hidden={view !== 'cgpa'} aria-hidden={view !== 'cgpa'}>
+                <CGPAScreen key={studentId}/>
+              </div>
+            )}
+
+            {visitedViews.has('seating') && (
+              <div className="at-view-pane" hidden={view !== 'seating'} aria-hidden={view !== 'seating'}>
+                <ExamSeatingScreen key={studentId} courseNames={courseNames}/>
+              </div>
+            )}
+
+            {visitedViews.has('timetable') && (
+              <div className="at-view-pane" hidden={view !== 'timetable'} aria-hidden={view !== 'timetable'}>
+                <TimetableScreen
+                  key={studentId}
+                  courseNames={courseNames}
+                  currentYear={activePreferences.currentYear}
+                  currentSemester={activePreferences.currentSemester}
+                />
+              </div>
+            )}
+
+            {visitedViews.has('profile') && (
+              <div className="at-view-pane" hidden={view !== 'profile'} aria-hidden={view !== 'profile'}>
+                <ProfileScreen
+                  key={studentId}
+                  studentId={studentId}
+                  preferredYear={activePreferences.currentYear}
+                  preferredSemester={activePreferences.currentSemester}
+                  activeTab={profileSubTab}
+                  onTabChange={handleProfileTabChange}
+                  sharedOverview={profileData}
+                  sharedOverviewLoading={profileLoading}
+                  sharedOverviewError={profileError}
+                  sharedOverviewErrorCode={profileErrorCode}
+                  onRefreshOverview={refreshProfile}
+                />
+              </div>
+            )}
+
+            {visitedViews.has('payments') && (
+              <div className="at-view-pane" hidden={view !== 'payments'} aria-hidden={view !== 'payments'}>
+                <FeePaymentsScreen
+                  key={studentId}
+                  preferredYear={activePreferences.currentYear}
+                  data={paymentsOwnerId === studentId ? paymentsData : null}
+                  loading={paymentsLoading}
+                  error={paymentsError}
+                  errorCode={paymentsErrorCode}
+                  onRefresh={refreshPayments}
+                />
+              </div>
+            )}
+
+            {visitedViews.has('attendance') && (
+              <div className="at-view-pane" hidden={view !== 'attendance'} aria-hidden={view !== 'attendance'}>
+                <>
               <div className="at-page-intro">
                 <div>
                   <div className="at-section-label">
@@ -832,7 +1096,7 @@ export default function AttendanceWorkspace({
                     className="at-icon-button at-terms-reload"
                     type="button"
                     disabled={busy}
-                    onClick={() => void loadTerms()}
+                    onClick={handleRefreshTerms}
                     title="Reload academic terms"
                     aria-label="Reload academic terms">
                     <RefreshCw size={17} />
@@ -963,7 +1227,7 @@ export default function AttendanceWorkspace({
                         </div>
                       </div>
 
-                      <SubjectList />
+                      {filteredCourseListNode}
                     </section>
 
                     <div className="at-att-sidebar-col">
@@ -1070,8 +1334,10 @@ export default function AttendanceWorkspace({
                   </div>
                 </>
               )}
-            </>
-          )}
+                </>
+              </div>
+            )}
+          </div>
 
           <footer className="at-dashboard-footer">
             <span>© {new Date().getFullYear()} KLAttendly · Independent student project</span>
@@ -1080,7 +1346,7 @@ export default function AttendanceWorkspace({
         </main>
       </div>
 
-      <MobileBottomNavigation active={view} onChange={(next) => setView(next)} />
+      <MobileBottomNavigation active={view} onChange={navigateTo} />
     </div>
   );
 }

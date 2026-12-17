@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -59,7 +59,7 @@ type ActiveModalState =
     }
   | null;
 
-export default function FeePaymentsScreen({
+export default memo(function FeePaymentsScreen({
   preferredYear = '',
   data,
   loading,
@@ -417,7 +417,10 @@ export default function FeePaymentsScreen({
           aria-modal="true"
           aria-label={`Transaction ${modal.kind} for order ${maskSensitiveIdentifier(modal.orderNumber)}`}
           onClick={closeModal}>
-          <div className="at-card at-pay-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="at-card at-pay-modal"
+            data-receipt-viewer={modal.kind === 'receipt' ? 'true' : undefined}
+            onClick={(e) => e.stopPropagation()}>
             <div className="at-pay-modal-head">
               <div>
                 <strong>
@@ -532,4 +535,4 @@ export default function FeePaymentsScreen({
       )}
     </div>
   );
-}
+});

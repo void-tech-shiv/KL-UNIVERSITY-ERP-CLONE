@@ -64,8 +64,8 @@ test('CGPA view is fetched on tab open, not cached with credentials',()=>{
   const ui=readFileSync(new URL('../screens/CGPAScreen.tsx',import.meta.url),'utf8');
   const parent=readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.meta.url),'utf8');
   assert.match(ui,/api\/erp\/cgpa/);
-  assert.match(parent,/view==='cgpa' \? <CGPAScreen key=\{studentId\}\/>/);
-  assert.match(parent,/onClick=\{\(\)=>setView\('cgpa'\)\}/);
+  assert.match(parent,/visitedViews\.has\('cgpa'\)[\s\S]*<CGPAScreen key=\{studentId\}\/>/);
+  assert.match(parent,/navigateTo\(item\.id\)/);
   // Comments explaining that storage is forbidden are not executable usage.
   const executable=ui.replace(/^\s*\/\/.*$/gm,'').replace(/\/\*[\s\S]*?\*\//g,'');
   assert.doesNotMatch(executable,/\blocalStorage\b|\bIndexedDB\b|\bwriteERP\b/);

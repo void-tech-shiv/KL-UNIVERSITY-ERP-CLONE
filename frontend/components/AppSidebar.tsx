@@ -1,11 +1,11 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, GraduationCap, LogOut } from 'lucide-react';
 
 import { AvatarMedia } from './profile/ProfileAvatar';
 
-export function AppSidebarHeader({
+export const AppSidebarHeader = memo(function AppSidebarHeader({
   collapsed,
   onToggleCollapse,
   displayName,
@@ -65,9 +65,9 @@ export function AppSidebarHeader({
       </div>
     </div>
   );
-}
+});
 
-export function AppSidebarFooter({
+export const AppSidebarFooter = memo(function AppSidebarFooter({
   collapsed,
   loggingOut,
   onLogout,
@@ -90,7 +90,7 @@ export function AppSidebarFooter({
       </button>
     </div>
   );
-}
+});
 
 export function AppSidebar({
   collapsed,

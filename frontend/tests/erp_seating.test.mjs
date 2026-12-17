@@ -73,10 +73,12 @@ test('backend is read-only and requires authenticated private ERP session',()=>{
 test('CGPA and Attendance remain and seat data is not cached',()=>{
   const ui=readFileSync(new URL('../screens/ExamSeatingScreen.tsx',import.meta.url),'utf8');
   const main=readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.meta.url),'utf8');
+  const nav=readFileSync(new URL('../lib/client/mobile_navigation.ts',import.meta.url),'utf8');
   assert.match(ui,/api\/erp\/seating/);
-  assert.match(main,/Exam Seating/);
-  assert.match(main,/view==='seating' \? <ExamSeatingScreen courseNames=\{courseNames\}\/>/);
-  assert.match(main,/view==='cgpa' \? <CGPAScreen key=\{studentId\}\/>/);
+  assert.match(nav,/Exam Seating/);
+  assert.match(main,/WORKSPACE_NAV_ITEMS\.map/);
+  assert.match(main,/visitedViews\.has\('seating'\)[\s\S]*<ExamSeatingScreen key=\{studentId\} courseNames=\{courseNames\}\/>/);
+  assert.match(main,/visitedViews\.has\('cgpa'\)[\s\S]*<CGPAScreen key=\{studentId\}\/>/);
   assert.match(main,/api\/erp\/attendance/);
   assert.doesNotMatch(ui,/localStorage|sessionStorage|indexedDB|writeERP/);
 });

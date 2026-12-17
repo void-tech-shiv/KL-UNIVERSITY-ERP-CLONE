@@ -1,7 +1,8 @@
 'use client';
 
 import { dashboardFetch } from '../lib/client/sessionExpiry';
-import { useEffect, useMemo, useState } from 'react';
+import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen, ChevronDown, Eye, EyeOff, GraduationCap, RefreshCw, ShieldCheck,
 } from 'lucide-react';
@@ -49,7 +50,7 @@ function num(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
-export default function CGPAScreen() {
+export default memo(function CGPAScreen() {
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -63,19 +64,25 @@ export default function CGPAScreen() {
       setLoading(true);
       setError('');
       try {
-        const response = await dashboardFetch('/api/erp/cgpa', {
-          credentials: 'same-origin',
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          throw new Error(
-            response.status === 401
-              ? 'Your ERP session expired. Sign in again.'
-              : 'CGPA could not be retrieved from ERP. Please retry.',
-          );
-        }
-        const payload: unknown = await response.json();
+        const payload = await fetchWithErpCache<unknown>(
+          'erp:cgpa',
+          async (innerSignal) => {
+            const response = await dashboardFetch('/api/erp/cgpa', {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              signal: innerSignal,
+            });
+            if (!response.ok) {
+              throw new Error(
+                response.status === 401
+                  ? 'Your ERP session expired. Sign in again.'
+                  : 'CGPA could not be retrieved from ERP. Please retry.',
+              );
+            }
+            return response.json();
+          },
+          { forceRefresh: refetch > 0, staleTimeMs: 3 * 60_000, maxAgeMs: 12 * 60_000, signal: controller.signal },
+        );
         if (!validReport(payload)) throw new Error('ERP returned an unexpected CGPA format.');
         if (!controller.signal.aborted) setReport(payload);
       } catch (e) {
@@ -301,4 +308,4 @@ export default function CGPAScreen() {
       )}
     </div>
   );
-}
+});

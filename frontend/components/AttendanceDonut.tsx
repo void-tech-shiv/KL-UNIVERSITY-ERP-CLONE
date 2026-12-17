@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 
-export function AttendanceDonut({
+export const AttendanceDonut = memo(function AttendanceDonut({
   attended,
   conducted,
   target = 75,
@@ -142,4 +142,4 @@ export function AttendanceDonut({
       </div>
     </div>
   );
-}
+});

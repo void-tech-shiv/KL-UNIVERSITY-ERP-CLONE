@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowRight, BookOpen, CalendarDays, Check, Clock3, Download, Eye, EyeOff,
@@ -8,11 +9,22 @@ import {
 import { useTheme } from '../components/ThemeProvider';
 import { onSessionExpiry } from '../lib/client/sessionExpiry';
 import { clearProfileSessionMemory } from '../lib/client/profile_api';
+import { setErpMemoryCacheOwner } from '../lib/client/erp_memory_cache';
 import {
   clearSavedCredentials, readRememberedStudentId, readSavedCredentials,
   saveRememberedStudentId, writeSavedCredentials, type SavedCredentials,
 } from '../lib/client/saved_credentials';
-import AttendanceWorkspace from '../screens/AttendanceWorkspace';
+
+const AttendanceWorkspace = dynamic(() => import('../screens/AttendanceWorkspace'), {
+  loading: () => (
+    <div className="at-checking" role="status" aria-live="polite">
+      <div className="at-checking-card">
+        <span className="at-spinner" />
+        <p>Opening workspace…</p>
+      </div>
+    </div>
+  ),
+});
 
 type Stage = 'checking' | 'unavailable' | 'initial' | 'challenge' | 'authenticated';
 
@@ -120,10 +132,12 @@ export default function Home() {
       .then((session) => {
         if (!active) return;
         if (session.active && session.studentId && session.csrfToken) {
+          setErpMemoryCacheOwner(session.studentId);
           setStudentId(session.studentId);
           setCsrf(session.csrfToken);
           setStage('authenticated');
         } else if (creds || savedId) {
+          void import('../screens/AttendanceWorkspace');
           void startChallenge();
         } else {
           setStage('initial');
@@ -156,6 +170,8 @@ export default function Home() {
       setShowPassword(false);
       setCsrf('');
       clearProfileSessionMemory();
+      (window as unknown as { __attendlyNativeHost?: { onSessionCleared?: () => void } })
+        .__attendlyNativeHost?.onSessionCleared?.();
       setStage('initial');
       if (creds) {
         void startChallenge('Your ERP session expired. Enter the verification code to continue.');
@@ -171,6 +187,29 @@ export default function Home() {
     if (!showCaptchaPopup || !captchaImage) return;
     popupCaptchaRef.current?.focus();
   }, [showCaptchaPopup, captchaImage]);
+
+  useEffect(() => {
+    if (stage === 'authenticated') return;
+    const w = window as unknown as { __attendlyHandleBack?: () => 'HANDLED' | 'ROOT_EXIT' };
+    const handler = (): 'HANDLED' | 'ROOT_EXIT' => {
+      const closeModalBtn = document.querySelector<HTMLButtonElement>('.at-captcha-modal-close');
+      if (closeModalBtn && !closeModalBtn.disabled) {
+        closeModalBtn.click();
+        return 'HANDLED';
+      }
+      if (showCaptchaPopup && !busy) {
+        setStage('initial');
+        setError('');
+        setCaptcha('');
+        return 'HANDLED';
+      }
+      return 'ROOT_EXIT';
+    };
+    w.__attendlyHandleBack = handler;
+    return () => {
+      if (w.__attendlyHandleBack === handler) delete w.__attendlyHandleBack;
+    };
+  }, [stage, showCaptchaPopup, busy]);
 
   useEffect(() => {
     if (!showCaptchaPopup) return;
@@ -269,6 +308,7 @@ export default function Home() {
       setForceCredentialForm(false);
       setCaptcha('');
       setCaptchaImage('');
+      setErpMemoryCacheOwner(result.studentId);
       setCsrf(result.csrfToken);
       setStudentId(result.studentId);
       setShowPassword(false);
@@ -334,6 +374,8 @@ export default function Home() {
       const { clearERP } = await import('../lib/client/erp_cache');
       await clearERP().catch(() => {});
       clearProfileSessionMemory();
+      (window as unknown as { __attendlyNativeHost?: { onSessionCleared?: () => void } })
+        .__attendlyNativeHost?.onSessionCleared?.();
       const creds = readSavedCredentials();
       const savedId = creds?.studentId || readRememberedStudentId();
       setSavedCreds(creds);

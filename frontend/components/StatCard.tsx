@@ -1,10 +1,10 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 
 export type StatTone = 'mint' | 'lavender' | 'sky' | 'peach';
 
-export function StatCard({
+export const StatCard = memo(function StatCard({
   tone,
   icon,
   value,
@@ -47,4 +47,4 @@ export function StatCard({
       {action && <div className="at-stat-card-foot">{action}</div>}
     </section>
   );
-}
+});

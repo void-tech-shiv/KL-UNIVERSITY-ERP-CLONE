@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Info, RefreshCw, ShieldAlert, UserRound } from 'lucide-react';
 import {
   fetchProfileCourses,
@@ -30,10 +30,12 @@ const TABS: Array<{ key: ProfileTabKey; label: string; icon: typeof UserRound }>
   { key: 'courses', label: 'Courses', icon: BookOpen },
 ];
 
-export default function ProfileScreen({
+export default memo(function ProfileScreen({
   studentId,
   preferredYear = '',
   preferredSemester = '',
+  activeTab: controlledTab,
+  onTabChange,
   sharedOverview,
   sharedOverviewLoading,
   sharedOverviewError,
@@ -43,13 +45,33 @@ export default function ProfileScreen({
   studentId: string;
   preferredYear?: string;
   preferredSemester?: string;
+  activeTab?: ProfileTabKey;
+  onTabChange?: (next: ProfileTabKey) => void;
   sharedOverview?: ProfileResponse | null;
   sharedOverviewLoading?: boolean;
   sharedOverviewError?: string;
   sharedOverviewErrorCode?: string;
   onRefreshOverview?: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState<ProfileTabKey>('overview');
+  const [uncontrolledTab, setUncontrolledTab] = useState<ProfileTabKey>('overview');
+  const activeTab = controlledTab ?? uncontrolledTab;
+  const setActiveTab = useCallback(
+    (next: ProfileTabKey) => {
+      if (onTabChange) onTabChange(next);
+      else setUncontrolledTab(next);
+    },
+    [onTabChange],
+  );
+  const [visitedTabs, setVisitedTabs] = useState<Set<ProfileTabKey>>(() => new Set(['overview']));
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
 
   const [overviewData, setOverviewData] = useState<ProfileResponse | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
@@ -96,12 +118,12 @@ export default function ProfileScreen({
     }
   }, []);
 
-  const loadDiscipline = useCallback(async (signal?: AbortSignal) => {
+  const loadDiscipline = useCallback(async (signal?: AbortSignal, forceRefresh = false) => {
     setDisciplineLoading(true);
     setDisciplineError('');
     setDisciplineErrorCode('');
     try {
-      const res = await fetchProfileDiscipline(signal);
+      const res = await fetchProfileDiscipline(signal, forceRefresh);
       if (!signal?.aborted) setDisciplineData(res);
     } catch (e) {
       if (!signal?.aborted) {
@@ -118,12 +140,12 @@ export default function ProfileScreen({
   }, []);
 
   const loadCourses = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, forceRefresh = false) => {
       setCoursesLoading(true);
       setCoursesError('');
       setCoursesErrorCode('');
       try {
-        const res = await fetchProfileCourses({}, signal);
+        const res = await fetchProfileCourses({}, signal, forceRefresh);
         if (!signal?.aborted) {
           setCoursesData(res);
           const resolved = resolveCurrentTerm(res.courses, preferredYear, preferredSemester);
@@ -161,7 +183,8 @@ export default function ProfileScreen({
     setSearch('');
     setLtps('ALL');
     setPage(1);
-    setActiveTab('overview');
+    setVisitedTabs(new Set(['overview']));
+    setUncontrolledTab('overview');
   }, [studentId]);
 
   const effectiveOverviewData = onRefreshOverview ? sharedOverview ?? null : overviewData;
@@ -187,7 +210,7 @@ export default function ProfileScreen({
     if (fetchedNonces.current.discipline === disciplineNonce && disciplineData) return;
     fetchedNonces.current.discipline = disciplineNonce;
     const controller = new AbortController();
-    void loadDiscipline(controller.signal);
+    void loadDiscipline(controller.signal, disciplineNonce > 0);
     return () => controller.abort();
   }, [activeTab, studentId, disciplineNonce, loadDiscipline]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -197,7 +220,7 @@ export default function ProfileScreen({
     if (fetchedNonces.current.courses === coursesNonce && coursesData) return;
     fetchedNonces.current.courses = coursesNonce;
     const controller = new AbortController();
-    void loadCourses(controller.signal);
+    void loadCourses(controller.signal, coursesNonce > 0);
     return () => controller.abort();
   }, [activeTab, studentId, coursesNonce, loadCourses]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -310,88 +333,94 @@ export default function ProfileScreen({
       </div>
 
       <div role="tabpanel">
-        {activeTab === 'overview' && (
-          <ProfileOverviewTab
-            data={effectiveOverviewData}
-            loading={effectiveOverviewLoading}
-            error={effectiveOverviewError}
-            errorCode={effectiveOverviewErrorCode}
-            onRetry={() => {
-              if (onRefreshOverview) onRefreshOverview();
-              else setOverviewNonce((n) => n + 1);
-            }}
-          />
+        {visitedTabs.has('overview') && (
+          <div hidden={activeTab !== 'overview'} aria-hidden={activeTab !== 'overview'}>
+            <ProfileOverviewTab
+              data={effectiveOverviewData}
+              loading={effectiveOverviewLoading}
+              error={effectiveOverviewError}
+              errorCode={effectiveOverviewErrorCode}
+              onRetry={() => {
+                if (onRefreshOverview) onRefreshOverview();
+                else setOverviewNonce((n) => n + 1);
+              }}
+            />
+          </div>
         )}
 
-        {activeTab === 'discipline' && (
-          <ProfileDisciplineTab
-            data={disciplineData}
-            loading={disciplineLoading}
-            error={disciplineError}
-            errorCode={disciplineErrorCode}
-            onRetry={() => setDisciplineNonce((n) => n + 1)}
-          />
+        {visitedTabs.has('discipline') && (
+          <div hidden={activeTab !== 'discipline'} aria-hidden={activeTab !== 'discipline'}>
+            <ProfileDisciplineTab
+              data={disciplineData}
+              loading={disciplineLoading}
+              error={disciplineError}
+              errorCode={disciplineErrorCode}
+              onRetry={() => setDisciplineNonce((n) => n + 1)}
+            />
+          </div>
         )}
 
-        {activeTab === 'courses' && (
-          <ProfileCoursesTab
-            loaded={Boolean(coursesData)}
-            loading={coursesLoading}
-            error={coursesError}
-            errorCode={coursesErrorCode}
-            stats={computedStats}
-            paginationMeta={coursesData?.pagination || null}
-            availableYears={coursesData?.availableYears || []}
-            availableSemesters={coursesData?.availableSemesters || []}
-            configuredYear={configuredTerm.currentAcademicYear}
-            configuredSemester={configuredTerm.currentSemester}
-            groups={filteredView.groups}
-            totalRows={filteredView.totalRows}
-            totalGroups={filteredView.totalGroups}
-            page={filteredView.page}
-            totalPages={filteredView.totalPages}
-            search={search}
-            academicYear={academicYear || configuredTerm.currentAcademicYear || 'all'}
-            semester={semester || configuredTerm.currentSemester || 'all'}
-            ltps={ltps}
-            onSearchChange={(next) => {
-              setSearch(next);
-              setPage(1);
-            }}
-            onYearChange={(next) => {
-              setAcademicYear(next);
-              setPage(1);
-            }}
-            onSemesterChange={(next) => {
-              setSemester(next);
-              setPage(1);
-            }}
-            onLtpsChange={(next) => {
-              setLtps(next);
-              setPage(1);
-            }}
-            onPageChange={(next) => setPage(next)}
-            onShowCurrentTerm={() => {
-              setAcademicYear(configuredTerm.currentAcademicYear || 'all');
-              setSemester(configuredTerm.currentSemester || 'all');
-              setPage(1);
-            }}
-            onShowAllCourses={() => {
-              setAcademicYear('all');
-              setSemester('all');
-              setPage(1);
-            }}
-            onResetFilters={() => {
-              setSearch('');
-              setLtps('ALL');
-              setAcademicYear('all');
-              setSemester('all');
-              setPage(1);
-            }}
-            onRetry={() => setCoursesNonce((n) => n + 1)}
-          />
+        {visitedTabs.has('courses') && (
+          <div hidden={activeTab !== 'courses'} aria-hidden={activeTab !== 'courses'}>
+            <ProfileCoursesTab
+              loaded={Boolean(coursesData)}
+              loading={coursesLoading}
+              error={coursesError}
+              errorCode={coursesErrorCode}
+              stats={computedStats}
+              paginationMeta={coursesData?.pagination || null}
+              availableYears={coursesData?.availableYears || []}
+              availableSemesters={coursesData?.availableSemesters || []}
+              configuredYear={configuredTerm.currentAcademicYear}
+              configuredSemester={configuredTerm.currentSemester}
+              groups={filteredView.groups}
+              totalRows={filteredView.totalRows}
+              totalGroups={filteredView.totalGroups}
+              page={filteredView.page}
+              totalPages={filteredView.totalPages}
+              search={search}
+              academicYear={academicYear || configuredTerm.currentAcademicYear || 'all'}
+              semester={semester || configuredTerm.currentSemester || 'all'}
+              ltps={ltps}
+              onSearchChange={(next) => {
+                setSearch(next);
+                setPage(1);
+              }}
+              onYearChange={(next) => {
+                setAcademicYear(next);
+                setPage(1);
+              }}
+              onSemesterChange={(next) => {
+                setSemester(next);
+                setPage(1);
+              }}
+              onLtpsChange={(next) => {
+                setLtps(next);
+                setPage(1);
+              }}
+              onPageChange={(next) => setPage(next)}
+              onShowCurrentTerm={() => {
+                setAcademicYear(configuredTerm.currentAcademicYear || 'all');
+                setSemester(configuredTerm.currentSemester || 'all');
+                setPage(1);
+              }}
+              onShowAllCourses={() => {
+                setAcademicYear('all');
+                setSemester('all');
+                setPage(1);
+              }}
+              onResetFilters={() => {
+                setSearch('');
+                setLtps('ALL');
+                setAcademicYear('all');
+                setSemester('all');
+                setPage(1);
+              }}
+              onRetry={() => setCoursesNonce((n) => n + 1)}
+            />
+          </div>
         )}
       </div>
     </div>
   );
-}
+});

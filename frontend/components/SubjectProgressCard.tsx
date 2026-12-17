@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { ChevronDown, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { fmt, PARTS, projection, totals, WEIGHTS, type Course, type Part } from '../lib/calculator';
 
@@ -18,7 +18,7 @@ export function attendanceTone(percent: number | null, target: number) {
   return 'danger';
 }
 
-export function SubjectProgressCard({
+export const SubjectProgressCard = memo(function SubjectProgressCard({
   course,
   target = 75,
   expandable = false,
@@ -166,4 +166,4 @@ export function SubjectProgressCard({
       )}
     </article>
   );
-}
+});
