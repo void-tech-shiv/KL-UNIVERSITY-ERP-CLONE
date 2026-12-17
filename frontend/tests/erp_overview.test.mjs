@@ -13,7 +13,7 @@ test('Overview is the default post-login tab and existing sections still work',(
   assert.match(shell,/>Overview<\/span>/);
   assert.match(shell,/view==='overview' \? <OverviewStep/);
   assert.match(shell,/view==='cgpa' \? <CGPAStep key=\{studentId\}\/>/);
-  assert.match(shell,/view==='seating' \? <ExamSeatingStep\/>/);
+  assert.match(shell,/view==='seating' \? <ExamSeatingStep courseNames=\{courseNames\}\/>/);
   assert.match(shell,/view==='timetable' \? <TimetableStep/);
   assert.match(shell,/onRefreshAttendance=\{syncAttendance\}/);
 });
