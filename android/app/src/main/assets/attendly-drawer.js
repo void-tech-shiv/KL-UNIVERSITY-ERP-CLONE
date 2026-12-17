@@ -119,7 +119,15 @@
   // stack handle sign-in, open dialogs and the top-level Overview screen.
   window.__attendlyCloseDrawer = function () {
     const app = document.querySelector('.at-app[data-kl-dock]');
-    if (!app || app.dataset.klDock === 'Overview' || app.querySelector('[aria-modal="true"],dialog[open]')) return false;
+    if (!app) {
+      const closeModal = document.querySelector('.at-captcha-modal-close');
+      if (closeModal && !closeModal.disabled) {
+        closeModal.click();
+        return true;
+      }
+      return false;
+    }
+    if (app.dataset.klDock === 'Overview' || app.querySelector('[aria-modal="true"],dialog[open]')) return false;
     const home = app.querySelector(byName('Overview'));
     if (!home || home.disabled) return false;
     home.click();

@@ -36,7 +36,7 @@
     forget.addEventListener('click',function(){put('');candidate=null;check.checked=false;var setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(id,'');id.dispatchEvent(new Event('input',{bubbles:true}));id.dispatchEvent(new Event('change',{bubbles:true}));});
     form.appendChild(forget);
   }
-  document.addEventListener('click',function(e){if(e.target.closest('.at-app button[title="Sign out"]')){candidate=null;put('');}},true);
+  document.addEventListener('click',function(e){if(e.target.closest('.at-app button[title="Sign out"]')){candidate=null;}},true);
   new MutationObserver(refresh).observe(document.documentElement,{childList:true,subtree:true});
   refresh();
 })();

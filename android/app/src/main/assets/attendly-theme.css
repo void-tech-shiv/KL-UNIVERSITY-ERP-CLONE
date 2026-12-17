@@ -377,3 +377,27 @@
   [data-kl-dock] .at-course-avatar {display:none}
   [data-kl-dock] .at-settings-term-fields {grid-template-columns:minmax(0,1fr)}
 }
+
+/* CAPTCHA-only quick sign-in modal and saved-login links in Liquid Glass */
+[data-kl-glass] .at-saved-actions {padding-left:0;gap:10px}
+[data-kl-glass] .at-text-button {color:var(--accent);min-height:40px}
+[data-kl-glass="dark"] .at-captcha-image {background:#eff7f6;border-color:var(--kl-outline);color:#103c3b}
+[data-kl-glass] .at-captcha-modal-backdrop {
+  background:rgba(4,24,26,.54);padding:14px 14px calc(14px + var(--kl-safe));
+  -webkit-backdrop-filter:blur(9px);backdrop-filter:blur(9px);
+}
+[data-kl-glass] .at-captcha-modal {
+  max-width:460px;padding:19px;border-radius:26px;
+  background:var(--kl-glass);color:var(--ink);border:1px solid var(--kl-edge);box-shadow:var(--kl-shadow);
+  -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);
+}
+[data-kl-glass] .at-captcha-modal-head .at-login-heading h2 {font-size:18px;color:var(--ink)}
+[data-kl-glass] .at-captcha-modal-head .at-login-heading p {display:block;color:var(--muted);font-size:11px;margin-top:4px}
+[data-kl-glass] .at-captcha-modal-close {width:44px;height:44px;border-radius:14px}
+[data-kl-glass] .at-captcha-modal-form .at-captcha-row label {color:var(--ink);font-size:12px}
+[data-kl-glass] .at-captcha-modal-form>input {
+  border:1px solid var(--kl-outline);background:var(--kl-field);color:var(--ink);
+  border-radius:14px;min-height:44px;
+}
+[data-kl-glass] .at-captcha-modal-form>input::placeholder {color:var(--muted);opacity:.85}
+[data-kl-glass] .at-captcha-modal-links {border-top-color:var(--line);margin-top:14px;padding-top:10px}
