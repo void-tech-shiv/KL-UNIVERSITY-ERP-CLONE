@@ -1,12 +1,31 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
+import { ThemeProvider } from '../components/ThemeProvider';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Attendly — Your Attendance, Simplified',
-  description: 'A student-built LTPS attendance workspace with secure ERP access, subject insights and weighted attendance planning.',
+  title: 'KLAttendly — Academic ERP Workspace',
+  description:
+    'A student-built LTPS attendance workspace with secure ERP access, subject insights, CGPA, exam seating and weekly timetable.',
   robots: { index: false, follow: false },
 };
 
-export default function RootLayout({children}:Readonly<{children:React.ReactNode}>) {
-  return <html lang="en"><body>{children}</body></html>;
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+};
+
+const themeInitScript = `(function(){try{var m=localStorage.getItem('klattendly.appearance.v1');var r=(m==='dark'||m==='light')?m:(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.theme=r;document.documentElement.style.colorScheme=r;}catch(e){}})();`;
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body>
+        <ThemeProvider>{children}</ThemeProvider>
+      </body>
+    </html>
+  );
 }

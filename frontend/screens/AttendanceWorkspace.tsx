@@ -5,26 +5,34 @@ import { buildCourseNames } from '../lib/course_catalog';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen, CalendarDays, ChartNoAxesCombined, ChevronRight,
-  CircleHelp, Clock3, GraduationCap, LayoutDashboard, LogOut, RefreshCw, Settings2, ShieldCheck,
-  Target, Download,
+  BookOpen, CalendarDays, ChartNoAxesCombined, Clock3, Download,
+  GraduationCap, LayoutDashboard, RefreshCw, Search, Settings2, ShieldCheck, Target,
 } from 'lucide-react';
-import { fmt, totals, PARTS, type Course } from '../lib/calculator';
+import { fmt, PARTS, projection, totals, type Course, type Part } from '../lib/calculator';
 import { readERP, writeERP } from '../lib/client/erp_cache';
+import { AppSidebarFooter, AppSidebarHeader } from '../components/AppSidebar';
+import { AttendanceDonut } from '../components/AttendanceDonut';
+import { EmptyState } from '../components/EmptyState';
+import type { ExamSeatItem } from '../components/ExamCard';
+import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { MobileBottomNavigation } from '../components/MobileBottomNavigation';
+import { StatCard } from '../components/StatCard';
+import { attendanceTone, SubjectProgressCard } from '../components/SubjectProgressCard';
+import { TopNavbar, type WorkspaceTab } from '../components/TopNavbar';
 import CGPAScreen from './CGPAScreen';
 import ExamSeatingScreen from './ExamSeatingScreen';
-import TimetableScreen from './TimetableScreen';
-import OverviewScreen, {type OverviewTimetableCache} from './OverviewScreen';
+import OverviewScreen, { type OverviewTimetableCache } from './OverviewScreen';
 import SettingsScreen from './SettingsScreen';
+import TimetableScreen from './TimetableScreen';
 import {
   DEFAULT_STUDENT_PREFERENCES, readStudentPreferences, writeStudentPreferences,
   sanitizeStudentPreferences, type StudentPreferences,
 } from '../lib/client/student_preferences';
 
-type Terms = {years: string[]; semesters: string[]};
+type Terms = { years: string[]; semesters: string[] };
 type AttendanceResult = {
   source: 'erp';
-  student: {id: string};
+  student: { id: string };
   academicYear: string;
   semester: string;
   courses: Course[];
@@ -37,387 +45,882 @@ type DisplayData = {
   cached: boolean;
 };
 type Loading = 'idle' | 'terms' | 'attendance';
+type SubjectFilter = 'all' | 'below' | 'safe';
+type SubjectSort = 'lowest' | 'highest' | 'name';
 
-async function api<T>(path:string, init?:RequestInit):Promise<T> {
-  const response=await dashboardFetch(path,{credentials:'same-origin',cache:'no-store',...init});
-  const value:unknown=await response.json().catch(()=>({}));
-  if(!response.ok) {
-    if(response.status===401) throw new Error('Your ERP session has expired. Please sign in again.');
-    const detail=value && typeof value==='object' && 'error' in value &&
-      typeof value.error==='string' ? value.error : '';
-    throw new Error(detail || 'Could not connect to ERP (HTTP '+response.status+').');
+const TARGET_STORAGE_PREFIX = 'attendly:target:v1:';
+
+function readTarget(studentId: string): number {
+  if (!studentId) return 75;
+  try {
+    const raw = window.localStorage.getItem(TARGET_STORAGE_PREFIX + studentId);
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 50 && parsed <= 95) return parsed;
+  } catch {
+    /* Storage may be unavailable. */
+  }
+  return 75;
+}
+
+function writeTarget(studentId: string, value: number) {
+  if (!studentId) return;
+  const clamped = Math.min(95, Math.max(50, Math.round(value)));
+  try {
+    window.localStorage.setItem(TARGET_STORAGE_PREFIX + studentId, String(clamped));
+  } catch {
+    /* Storage may be unavailable. */
+  }
+}
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await dashboardFetch(path, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    ...init,
+  });
+  const value: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401)
+      throw new Error('Your ERP session has expired. Please sign in again.');
+    const detail =
+      value && typeof value === 'object' && 'error' in value && typeof value.error === 'string'
+        ? value.error
+        : '';
+    throw new Error(detail || 'Could not connect to ERP (HTTP ' + response.status + ').');
   }
   return value as T;
 }
-function isCount(x:unknown):x is {attended:number;conducted:number} {
-  if(!x||typeof x!=='object')return false;
-  const c=x as {attended?:unknown;conducted?:unknown};
-  return typeof c.attended==='number' && typeof c.conducted==='number' &&
-    Number.isSafeInteger(c.attended) && Number.isSafeInteger(c.conducted) &&
-    c.attended>=0 && c.conducted>=c.attended;
+
+function isCount(x: unknown): x is { attended: number; conducted: number } {
+  if (!x || typeof x !== 'object') return false;
+  const c = x as { attended?: unknown; conducted?: unknown };
+  return (
+    typeof c.attended === 'number' &&
+    typeof c.conducted === 'number' &&
+    Number.isSafeInteger(c.attended) &&
+    Number.isSafeInteger(c.conducted) &&
+    c.attended >= 0 &&
+    c.conducted >= c.attended
+  );
 }
-function validateAttendance(raw:AttendanceResult,id:string,year:string,sem:string):Course[] {
-  if(!raw||raw.source!=='erp'||raw.student?.id!==id||
-     raw.academicYear!==year||raw.semester!==sem||
-     !Array.isArray(raw.courses)||raw.courses.length>100) {
+
+function validateAttendance(
+  raw: AttendanceResult,
+  id: string,
+  year: string,
+  sem: string,
+): Course[] {
+  if (
+    !raw ||
+    raw.source !== 'erp' ||
+    raw.student?.id !== id ||
+    raw.academicYear !== year ||
+    raw.semester !== sem ||
+    !Array.isArray(raw.courses) ||
+    raw.courses.length > 100
+  ) {
     throw new Error('ERP returned unexpected attendance data.');
   }
-  const codes=new Set<string>();
-  for(const course of raw.courses) {
-    if(!course||typeof course.code!=='string'||!course.code||
-      typeof course.name!=='string'||!course.name||
-      codes.has(course.code)||!course.components||
-      typeof course.components!=='object'||
-      !PARTS.some(part=>isCount(course.components[part]))) {
+  const codes = new Set<string>();
+  for (const course of raw.courses) {
+    if (
+      !course ||
+      typeof course.code !== 'string' ||
+      !course.code ||
+      typeof course.name !== 'string' ||
+      !course.name ||
+      codes.has(course.code) ||
+      !course.components ||
+      typeof course.components !== 'object' ||
+      !PARTS.some((part) => isCount(course.components[part]))
+    ) {
       throw new Error('ERP returned an invalid course record.');
     }
-    for(const p of PARTS) if(course.components[p]&&!isCount(course.components[p]))
-      throw new Error('ERP returned invalid LTPS counts.');
+    for (const p of PARTS)
+      if (course.components[p] && !isCount(course.components[p]))
+        throw new Error('ERP returned invalid LTPS counts.');
     codes.add(course.code);
   }
   return raw.courses;
 }
-function grade(p:number|null,target:number) {
-  if(p===null)return 'neutral';
-  if(p>=target)return 'success';
-  if(p>=target-10)return 'warning';
-  return 'danger';
-}
-function Logo() {
-  return <div className="at-logo">
-    <span className="at-logo-mark"><GraduationCap size={21} strokeWidth={2.2}/></span>
-    <span className="at-logo-word">attendly<span>.</span></span>
-  </div>;
-}
-function Progress({percent,tone='primary'}:{percent:number|null;tone?:string}) {
-  return <span className="at-progress" role="progressbar" aria-label="Attendance percentage"
-      aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent||0)}>
-    <span className={'at-progress-fill at-fill-'+tone}
-      style={{width:Math.min(100,Math.max(0,percent||0))+'%'}}/>
-  </span>;
+
+function greetingForHour(hour: number): string {
+  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 }
 
 export default function AttendanceWorkspace({
-  studentId, csrfToken, onLogout, loggingOut, logoutError,
-}:{
-  studentId:string;
-  csrfToken:string;
-  onLogout:()=>void;
-  loggingOut:boolean;
-  logoutError?:string;
+  studentId,
+  csrfToken,
+  onLogout,
+  loggingOut,
+  logoutError,
+}: {
+  studentId: string;
+  csrfToken: string;
+  onLogout: () => void;
+  loggingOut: boolean;
+  logoutError?: string;
 }) {
-  const [showAppDownload,setShowAppDownload]=useState(false);
-  useEffect(()=>{setShowAppDownload(!/AttendlyAndroid|\bwv\b/i.test(navigator.userAgent)&&!('__attendlyMobileDrawer' in window));},[]);
-  const [view,setView]=useState<'overview'|'attendance'|'cgpa'|'seating'|'timetable'|'settings'>('overview');
-  const [terms,setTerms]=useState<Terms|null>(null);
-  const [year,setYear]=useState('');
-  const [semester,setSemester]=useState('');
-  const [loading,setLoading]=useState<Loading>('terms');
-  const [error,setError]=useState('');
-  const [display,setDisplay]=useState<DisplayData|null>(null);
-  const [overviewTimetable,setOverviewTimetable]=useState<
-    (OverviewTimetableCache & {studentId:string})|null
-  >(null);
-  const [target,setTarget]=useState(75);
-  const [preferences,setPreferences]=useState<StudentPreferences>(DEFAULT_STUDENT_PREFERENCES);
-  const [preferencesForStudent,setPreferencesForStudent]=useState('');
-  const activePreferences=preferencesForStudent===studentId?preferences:DEFAULT_STUDENT_PREFERENCES;
+  const [showAppDownload, setShowAppDownload] = useState(false);
+  useEffect(() => {
+    setShowAppDownload(
+      !/AttendlyAndroid|\bwv\b/i.test(navigator.userAgent) && !('__attendlyMobileDrawer' in window),
+    );
+  }, []);
 
-  // Only UI preferences (nickname, year, semester and visibility) are persisted.
-  // The storage key is scoped to this authenticated student account.
-  useEffect(()=>{
+  const [view, setView] = useState<'overview'|'attendance'|'cgpa'|'seating'|'timetable'|'settings'>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [terms, setTerms] = useState<Terms | null>(null);
+  const [year, setYear] = useState('');
+  const [semester, setSemester] = useState('');
+  const [loading, setLoading] = useState<Loading>('terms');
+  const [error, setError] = useState('');
+  const [display, setDisplay] = useState<DisplayData | null>(null);
+  const [overviewTimetable, setOverviewTimetable] = useState<
+    (OverviewTimetableCache & {studentId:string}) | null
+  >(null);
+  const [seatingSnapshot, setSeatingSnapshot] = useState<
+    { studentId: string; records: ExamSeatItem[] } | null
+  >(null);
+  const [target, setTarget] = useState(75);
+  const [plannerPart, setPlannerPart] = useState<Part>('L');
+  const [subjectSearch, setSubjectSearch] = useState('');
+  const [subjectFilter, setSubjectFilter] = useState<SubjectFilter>('all');
+  const [subjectSort, setSubjectSort] = useState<SubjectSort>('lowest');
+  const [preferences, setPreferences] = useState<StudentPreferences>(DEFAULT_STUDENT_PREFERENCES);
+  const [preferencesForStudent, setPreferencesForStudent] = useState('');
+  const [clock, setClock] = useState<Date | null>(null);
+
+  const activePreferences =
+    preferencesForStudent === studentId ? preferences : DEFAULT_STUDENT_PREFERENCES;
+
+  useEffect(() => {
+    setClock(new Date());
+    const timer = window.setInterval(() => setClock(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     setView('overview');
-    let restored:StudentPreferences=DEFAULT_STUDENT_PREFERENCES;
-    try{restored=readStudentPreferences(window.localStorage,studentId);}
-    catch{/* Defaults work even when local storage is unavailable. */}
+    let restored: StudentPreferences = DEFAULT_STUDENT_PREFERENCES;
+    try {
+      restored=readStudentPreferences(window.localStorage,studentId);
+    } catch {
+      /* Defaults work even when local storage is unavailable. */
+    }
     setPreferences(restored);
     setPreferencesForStudent(studentId);
     setYear(restored.currentYear);
     setSemester(restored.currentSemester);
-  },[studentId]);
+    setTarget(readTarget(studentId));
+  }, [studentId]);
 
-  function savePreferences(next:StudentPreferences){
-    const clean=sanitizeStudentPreferences(next);
-    const termChanged=clean.currentYear!==activePreferences.currentYear||
-      clean.currentSemester!==activePreferences.currentSemester;
-    if(termChanged&&terms&&clean.currentYear&&clean.currentSemester&&
-      (!terms.years.includes(clean.currentYear)||
-       !terms.semesters.includes(clean.currentSemester)))return;
+  function updateTarget(next: number) {
+    const clamped = Math.min(95, Math.max(50, Math.round(next)));
+    setTarget(clamped);
+    writeTarget(studentId, clamped);
+  }
+
+  function savePreferences(next: StudentPreferences) {
+    const clean = sanitizeStudentPreferences(next);
+    const termChanged =
+      clean.currentYear !== activePreferences.currentYear ||
+      clean.currentSemester !== activePreferences.currentSemester;
+    if (
+      termChanged &&
+      terms &&
+      clean.currentYear &&
+      clean.currentSemester &&
+      (!terms.years.includes(clean.currentYear) || !terms.semesters.includes(clean.currentSemester))
+    )
+      return;
     setPreferences(clean);
     setPreferencesForStudent(studentId);
-    if(termChanged){
+    if (termChanged) {
       setYear(clean.currentYear);
       setSemester(clean.currentSemester);
     }
-    try{writeStudentPreferences(window.localStorage,studentId,clean);}
-    catch{/* Preferences are still applied during this session. */}
+    try {
+      writeStudentPreferences(window.localStorage,studentId,clean);
+    } catch {
+      /* Preferences are still applied during this session. */
+    }
   }
 
-  useEffect(()=>{
-    let active=true;
+  useEffect(() => {
+    let active = true;
     setDisplay(null);
     setOverviewTimetable(null);
-    void readERP(studentId).then(cached=>{
-      if(active&&cached&&Array.isArray(cached.courses)){
-        setDisplay(previous=>previous&&!previous.cached?previous:{...cached,cached:true});
-      }
-    }).catch(()=>{});
-    return ()=>{active=false};
-  },[studentId]);
+    setSeatingSnapshot(null);
+    void readERP(studentId)
+      .then((cached) => {
+        if (active && cached && Array.isArray(cached.courses)) {
+          setDisplay((previous) =>
+            previous && !previous.cached ? previous : { ...cached, cached: true },
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [studentId]);
 
-  const busy=loading!=='idle';
+  const busy = loading !== 'idle';
   // Never present an old cached semester as the currently selected semester.
-  const selectedDisplay=display&&display.academicYear===year&&display.semester===semester
-    ?display:null;
+  const selectedDisplay=display&&display.academicYear===year&&display.semester===semester ? display : null;
   // Exact course codes from the authenticated ERP response; never infer names.
-  const courseNames=useMemo(()=>buildCourseNames(selectedDisplay?.courses||[]),[selectedDisplay]);
-  const summary=useMemo(()=>{
-    const rows=(selectedDisplay?.courses||[]).map(totals);
-    const attended=rows.reduce((sum,row)=>sum+row.a,0);
-    const conducted=rows.reduce((sum,row)=>sum+row.t,0);
-    return {percent:conducted?100*attended/conducted:null};
-  },[selectedDisplay]);
+  const courseNames = useMemo(
+    () => buildCourseNames(selectedDisplay?.courses || []),
+    [selectedDisplay],
+  );
+  const summary = useMemo(() => {
+    const courses = selectedDisplay?.courses || [];
+    const rows = courses.map(totals);
+    const attended = rows.reduce((sum, row) => sum + row.a, 0);
+    const conducted = rows.reduce((sum, row) => sum + row.t, 0);
+    const safeCount = rows.filter((row) => row.percentage !== null && row.percentage >= target).length;
+    const belowCount = rows.filter((row) => row.percentage !== null && row.percentage < target).length;
+    return {
+      attended,
+      conducted,
+      percent: conducted ? (100 * attended) / conducted : null,
+      totalSubjects: courses.length,
+      safeCount,
+      belowCount,
+      plan: projection(attended, conducted, target, plannerPart),
+    };
+  }, [selectedDisplay, target, plannerPart]);
 
   // Load authorized ERP term options after login; a saved current semester
   // preloads attendance on Overview, while other sessions require explicit sync.
   const loadTerms=useCallback(async(signal?:AbortSignal)=>{
-    if(signal?.aborted)return;
-    setLoading('terms');setError('');
+    if (signal?.aborted) return;
+    setLoading('terms');
+    setError('');
     try {
-      const result=await api<Terms>('/api/erp/terms',{signal});
-      if(signal?.aborted)return;
-      const years=Array.isArray(result.years)?result.years.filter(v=>typeof v==='string'&&v.length<=40):[];
-      const semesters=Array.isArray(result.semesters)?result.semesters.filter(v=>typeof v==='string'&&v.length<=40):[];
-      if(!years.length||!semesters.length)
+      const result = await api<Terms>('/api/erp/terms', { signal });
+      if (signal?.aborted) return;
+      const years = Array.isArray(result.years)
+        ? result.years.filter((v) => typeof v === 'string' && v.length <= 40)
+        : [];
+      const semesters = Array.isArray(result.semesters)
+        ? result.semesters.filter((v) => typeof v === 'string' && v.length <= 40)
+        : [];
+      if (!years.length || !semesters.length)
         throw new Error('No academic sessions were returned. Please try again.');
-      setTerms({years,semesters});
-      // Keep an existing choice only when it remains valid after a reload.
-      setYear(previous=>years.includes(previous)?previous:'');
-      setSemester(previous=>semesters.includes(previous)?previous:'');
-    } catch(e){
-      if(!signal?.aborted)setError(e instanceof Error?e.message:'Could not load academic sessions.');
-    } finally{
-      if(!signal?.aborted)setLoading('idle');
+      setTerms({ years, semesters });
+      setYear((previous) => (years.includes(previous) ? previous : ''));
+      setSemester((previous) => (semesters.includes(previous) ? previous : ''));
+    } catch (e) {
+      if (!signal?.aborted)
+        setError(e instanceof Error ? e.message : 'Could not load academic sessions.');
+    } finally {
+      if (!signal?.aborted) setLoading('idle');
     }
-  },[]);
+  }, []);
 
-  useEffect(()=>{
-    const controller=new AbortController();
+  useEffect(() => {
+    const controller = new AbortController();
     void loadTerms(controller.signal);
-    return ()=>controller.abort();
-  },[studentId,loadTerms]);
+    return () => controller.abort();
+  }, [studentId,loadTerms]);
 
-  async function syncAttendance(){
-    if(!terms||!terms.years.includes(year)||!terms.semesters.includes(semester)){
+  async function syncAttendance() {
+    if (!terms || !terms.years.includes(year) || !terms.semesters.includes(semester)) {
       setError('Choose an academic year and semester.');
       return;
     }
-    setLoading('attendance');setError('');
+    setLoading('attendance');
+    setError('');
     try {
-      const raw=await api<AttendanceResult>('/api/erp/attendance',{
-        method:'POST',
-        headers:{'Content-Type':'application/json','X-Attendly-CSRF':csrfToken},
-        body:JSON.stringify({academicYear:year,semester}),
+      const raw = await api<AttendanceResult>('/api/erp/attendance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Attendly-CSRF': csrfToken },
+        body: JSON.stringify({ academicYear: year, semester }),
       });
-      const courses=validateAttendance(raw,studentId,year,semester);
-      const savedAt=new Date().toISOString();
-      setDisplay({academicYear:year,semester,courses,savedAt,cached:false});
-      try {await writeERP({studentId,academicYear:year,semester,courses,savedAt});}
-      catch {/* IndexedDB can be unavailable in a private window. */}
-    } catch(e) {
-      setError(e instanceof Error?e.message:'Attendance could not be loaded.');
-    } finally{setLoading('idle');}
+      const courses = validateAttendance(raw, studentId, year, semester);
+      const savedAt = new Date().toISOString();
+      setDisplay({ academicYear: year, semester, courses, savedAt, cached: false });
+      try {
+        await writeERP({studentId,academicYear:year,semester,courses,savedAt});
+      } catch {
+        /* IndexedDB can be unavailable in a private window. */
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Attendance could not be loaded.');
+    } finally {
+      setLoading('idle');
+    }
   }
+
+  const filteredCourses = useMemo(() => {
+    const courses = selectedDisplay?.courses || [];
+    const term = subjectSearch.trim().toLowerCase();
+    const list = courses.filter((course) => {
+      if (
+        term &&
+        !course.name.toLowerCase().includes(term) &&
+        !course.code.toLowerCase().includes(term)
+      ) {
+        return false;
+      }
+      const pct = totals(course).percentage;
+      if (subjectFilter === 'below') return pct !== null && pct < target;
+      if (subjectFilter === 'safe') return pct !== null && pct >= target;
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      if (subjectSort === 'name') return a.name.localeCompare(b.name);
+      const pa = totals(a).percentage ?? -1;
+      const pb = totals(b).percentage ?? -1;
+      return subjectSort === 'lowest' ? pa - pb : pb - pa;
+    });
+  }, [selectedDisplay, subjectSearch, subjectFilter, subjectSort, target]);
 
   function SubjectList() {
-    const courses=selectedDisplay?.courses||[];
-    return <div className="at-course-list">
-      {courses.map(course=>{
-        const t=totals(course);
-        const tone=grade(t.percentage,target);
-        return <article className="at-course-item" key={course.code}>
-          <div className="at-course-avatar">{course.name.charAt(0)}</div>
-          <div className="at-course-primary">
-            <strong>{course.name}</strong>
-            <span>{course.code}</span>
-            <Progress percent={t.percentage} tone={tone}/>
-          </div>
-          <div className="at-course-trailing">
-            <strong className={'at-text-'+tone}>{fmt(t.percentage)}</strong>
-            <span>{PARTS.filter(p=>course.components[p]).join(' · ')}</span>
-          </div>
-        </article>;
-      })}
-      {!courses.length && <p className="at-small-empty">No subjects are available for this academic session.</p>}
-    </div>;
+    if (!filteredCourses.length) {
+      return (
+        <EmptyState
+          compact
+          icon={<BookOpen size={20} />}
+          title="No matching subjects"
+          description={
+            subjectSearch || subjectFilter !== 'all'
+              ? 'Try clearing your subject search or filter.'
+              : 'No subjects are available for this academic session.'
+          }
+        />
+      );
+    }
+    return (
+      <div className="at-course-list">
+        {filteredCourses.map((course) => (
+          <SubjectProgressCard
+            key={course.code}
+            course={course}
+            target={target}
+            expandable
+            plannerPart={plannerPart}
+          />
+        ))}
+      </div>
+    );
   }
 
-  const dateLabel=selectedDisplay ? new Date(selectedDisplay.savedAt).toLocaleString() : 'Not synced yet';
+  const dateLabel = selectedDisplay
+    ? new Date(selectedDisplay.savedAt).toLocaleString('en-IN')
+    : 'Not synced yet';
+  const displayName = activePreferences.nickname || 'Student';
+  const termBadge =
+    activePreferences.currentYear && activePreferences.currentSemester
+      ? `${activePreferences.currentYear} · ${activePreferences.currentSemester}`
+      : year && semester
+        ? `${year} · ${semester}`
+        : 'Select term';
 
-  return <div className="at-app">
-    <aside className="at-sidebar">
-      <div className="at-sidebar-brand"><Logo/><small>STUDENT WORKSPACE</small></div>
-      <nav className="at-side-nav" aria-label="Main navigation">
-        <button type="button" className={'at-nav-item '+(view==='overview'?'active':'')}
-          aria-current={view==='overview'?'page':undefined} onClick={()=>setView('overview')}>
-          <LayoutDashboard size={19}/><span>Overview</span>
-          {view==='overview'&&<span className="at-nav-active-dot"/>}
-        </button>
-        <button type="button" className={'at-nav-item '+(view==='attendance'?'active':'')}
-          aria-current={view==='attendance'?'page':undefined} onClick={()=>setView('attendance')}>
-          <BookOpen size={19}/><span>Attendance</span>
-          {view==='attendance'&&<span className="at-nav-active-dot"/>}
-        </button>
-        <button type="button" className={'at-nav-item '+(view==='cgpa'?'active':'')}
-          aria-current={view==='cgpa'?'page':undefined} onClick={()=>setView('cgpa')}>
-          <GraduationCap size={19}/><span>CGPA</span>
-          {view==='cgpa'&&<span className="at-nav-active-dot"/>}
-        </button>
-        <button type="button" className={'at-nav-item '+(view==='seating'?'active':'')}
-          aria-current={view==='seating'?'page':undefined} onClick={()=>setView('seating')}>
-          <CalendarDays size={19}/><span>Exam Seating</span>
-          {view==='seating'&&<span className="at-nav-active-dot"/>}
-        </button>
-        <button type="button" className={'at-nav-item '+(view==='timetable'?'active':'')}
-          aria-current={view==='timetable'?'page':undefined} onClick={()=>setView('timetable')}>
-          <Clock3 size={19}/><span>Timetable</span>
-          {view==='timetable'&&<span className="at-nav-active-dot"/>}
-        </button>
-        <button type="button" className={'at-nav-item '+(view==='settings'?'active':'')}
-          aria-current={view==='settings'?'page':undefined} onClick={()=>setView('settings')}>
-          <Settings2 size={19}/><span>Settings</span>
-          {view==='settings'&&<span className="at-nav-active-dot"/>}
-        </button>
-        {showAppDownload&&<a className="at-nav-item" data-attendly-download="true" href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk" target="_blank" rel="noopener noreferrer" style={{textDecoration:'none'}}><Download size={19}/><span>Download Android App</span></a>}
-      </nav>
-    </aside>
+  const topGreeting =
+    (clock ? greetingForHour(clock.getHours()) : 'Welcome back') + ', ' + displayName + '!';
+  const topDate = clock
+    ? new Intl.DateTimeFormat('en-IN', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }).format(clock)
+    : 'Academic Workspace';
 
-    <div className="at-app-main">
-      <header className="at-app-topbar">
-        <div className="at-breadcrumb"><span>Workspace</span><ChevronRight size={14}/>
-          <strong>{view==='overview'?'Overview':view==='attendance'?'Attendance':view==='cgpa'?'CGPA':view==='seating'?'Exam Seating':view==='settings'?'Settings':'Timetable'}</strong></div>
-        <div className="at-top-actions">
-          <span className="at-top-connected"><span className="at-online-dot"/> Connected to ERP</span>
-          <div className="at-profile"><span className="at-profile-avatar"><GraduationCap size={17}/></span>
-            <span>Student <strong>••••{studentId.slice(-4)}</strong></span></div>
-          <button type="button" className="at-icon-button" onClick={onLogout}
-            disabled={loggingOut} aria-label="Sign out" title="Sign out"><LogOut size={19}/></button>
-        </div>
-      </header>
+  const handleGlobalRefresh = () => {
+    if (view === 'attendance' && terms && year && semester) {
+      void syncAttendance();
+    } else {
+      void loadTerms();
+    }
+  };
 
-      <main className="at-workspace">
-        {logoutError&&<div className="at-message at-message-error" role="alert">{logoutError}</div>}
-        {view==='settings' ? <SettingsScreen
-          preferences={activePreferences} terms={terms} busy={busy}
-          onSave={savePreferences}
-        /> : view==='overview' ? <OverviewScreen key={studentId}
-          studentId={studentId} terms={terms} year={year} semester={semester}
-          autoLoadCurrentSession={Boolean(
-            activePreferences.currentYear&&activePreferences.currentSemester&&
-            activePreferences.currentYear===year&&activePreferences.currentSemester===semester
-          )}
-          cachedTimetable={overviewTimetable?.studentId===studentId?overviewTimetable:null}
-          onTimetableLoaded={next=>setOverviewTimetable({...next,studentId})}
-          nickname={activePreferences.nickname}
-          showCgpa={activePreferences.showCgpa}
-          onCgpaVisibilityChange={showCgpa=>savePreferences({...activePreferences,showCgpa})}
-          attendance={display} attendanceBusy={busy} attendanceError={error}
-          onRefreshAttendance={syncAttendance} onNavigate={setView}
-        /> : view==='cgpa' ? <CGPAScreen key={studentId}/> : view==='seating' ? <ExamSeatingScreen courseNames={courseNames}/> : view==='timetable' ? <TimetableScreen
-          courseNames={courseNames}
-          currentYear={activePreferences.currentYear}
-          currentSemester={activePreferences.currentSemester}
-        /> : <>
-        <div className="at-page-intro">
-          <div>
-            <div className="at-section-label"><span className="at-label-dot"/> PERSONAL ATTENDANCE HUB</div>
-            <h1>Your attendance, at a glance.</h1>
-            <p>Your academic progress, organized in one clear view.</p>
-          </div>
-          <span className="at-session-badge"><ShieldCheck size={16}/> Secure ERP session</span>
-        </div>
-
-        <section className="at-term-card">
-          <div className="at-term-card-heading"><div className="at-term-icon"><CalendarDays size={20}/></div>
-            <div><strong>Academic session</strong><p>Choose the year and semester to view attendance</p></div></div>
-          <div className="at-term-controls">
-            <label>Academic year
-              <select value={year} onChange={e=>setYear(e.target.value)} disabled={busy||!terms}
-                aria-label="Academic year">
-                <option value="">{loading==='terms'?'Loading years…':'Select year'}</option>
-                {terms?.years.map(v=><option key={v} value={v}>{v}</option>)}
-              </select>
-            </label>
-            <label>Semester
-              <select value={semester} onChange={e=>setSemester(e.target.value)} disabled={busy||!terms}
-                aria-label="Semester">
-                <option value="">{loading==='terms'?'Loading semesters…':'Select semester'}</option>
-                {terms?.semesters.map(v=><option key={v} value={v}>{v}</option>)}
-              </select>
-            </label>
-            <button className="at-btn at-btn-primary" type="button" onClick={()=>void syncAttendance()}
-              disabled={busy||!terms||!year||!semester}>
-              {loading==='attendance'?<><span className="at-spinner at-spinner-white"/> Syncing…</>:<><RefreshCw size={17}/> Sync attendance</>}
+  return (
+    <div className="at-app">
+      <div className={'at-sidebar-shell ' + (sidebarCollapsed ? 'is-collapsed' : '')}>
+        <aside className="at-sidebar">
+          <AppSidebarHeader
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+            displayName={displayName}
+            studentId={studentId}
+            termLabel={termBadge}
+          />
+          <nav className="at-side-nav" aria-label="Main navigation">
+            <button
+              type="button"
+              className={'at-nav-item ' + (view === 'overview' ? 'active' : '')}
+              aria-current={view === 'overview' ? 'page' : undefined}
+              title="Overview"
+              onClick={()=>setView('overview')}>
+              <LayoutDashboard size={18} />
+              <span>Overview</span>
+              {view === 'overview' && <span className="at-nav-active-dot" />}
             </button>
-            <button className="at-icon-button at-terms-reload" type="button"
-              disabled={busy} onClick={()=>void loadTerms()} title="Reload academic terms"
-              aria-label="Reload academic terms"><RefreshCw size={18}/></button>
-          </div>
-          {error&&<div className="at-message at-message-error" role="alert">{error}</div>}
-        </section>
+            <button
+              type="button"
+              className={'at-nav-item ' + (view === 'attendance' ? 'active' : '')}
+              aria-current={view === 'attendance' ? 'page' : undefined}
+              title="Attendance"
+              onClick={()=>setView('attendance')}>
+              <BookOpen size={18} />
+              <span>Attendance</span>
+              {view === 'attendance' && <span className="at-nav-active-dot" />}
+            </button>
+            <button
+              type="button"
+              className={'at-nav-item ' + (view === 'cgpa' ? 'active' : '')}
+              aria-current={view === 'cgpa' ? 'page' : undefined}
+              title="CGPA"
+              onClick={()=>setView('cgpa')}>
+              <GraduationCap size={18} />
+              <span>CGPA</span>
+              {view === 'cgpa' && <span className="at-nav-active-dot" />}
+            </button>
+            <button
+              type="button"
+              className={'at-nav-item ' + (view === 'seating' ? 'active' : '')}
+              aria-current={view === 'seating' ? 'page' : undefined}
+              title="Exam Seating"
+              onClick={()=>setView('seating')}>
+              <CalendarDays size={18} />
+              <span>Exam Seating</span>
+              {view === 'seating' && <span className="at-nav-active-dot" />}
+            </button>
+            <button
+              type="button"
+              className={'at-nav-item ' + (view === 'timetable' ? 'active' : '')}
+              aria-current={view === 'timetable' ? 'page' : undefined}
+              title="Timetable"
+              onClick={()=>setView('timetable')}>
+              <Clock3 size={18} />
+              <span>Timetable</span>
+              {view === 'timetable' && <span className="at-nav-active-dot" />}
+            </button>
+            <button
+              type="button"
+              className={'at-nav-item ' + (view === 'settings' ? 'active' : '')}
+              aria-current={view === 'settings' ? 'page' : undefined}
+              title="Settings"
+              onClick={()=>setView('settings')}>
+              <Settings2 size={18} />
+              <span>Settings</span>
+              {view === 'settings' && <span className="at-nav-active-dot" />}
+            </button>
+            {showAppDownload && (
+              <a
+                className="at-nav-item"
+                data-attendly-download="true"
+                href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Download Android App">
+                <Download size={18} />
+                <span>Download Android App</span>
+              </a>
+            )}
+          </nav>
+          <AppSidebarFooter
+            collapsed={sidebarCollapsed}
+            loggingOut={loggingOut}
+            onLogout={onLogout}
+          />
+        </aside>
+      </div>
 
-        {!selectedDisplay && <div className="at-empty-dash">
-          <div className="at-empty-art" aria-hidden="true">
-            <div className="at-empty-icon"><ChartNoAxesCombined size={36}/></div>
-          </div>
-          <span className="at-empty-tag">YOUR DATA, YOUR DASHBOARD</span>
-          <h2>See your progress come to life.</h2>
-          <p>Select your academic year and semester, then sync attendance to unlock your personalized overview.</p>
+      <div className="at-app-main">
+        <TopNavbar
+          greeting={topGreeting}
+          dateLabel={topDate}
+          displayName={displayName}
+          studentId={studentId}
+          courses={selectedDisplay?.courses || []}
+          busy={busy}
+          onNavigate={(next: WorkspaceTab) => setView(next)}
+          onRefresh={handleGlobalRefresh}
+          onSelectCourse={(code) => {
+            setSubjectSearch(code);
+            setSubjectFilter('all');
+            setView('attendance');
+          }}
+        />
 
-        </div>}
-
-        {selectedDisplay&&<>
-          <div className="at-data-meta">
-            <div><span className="at-data-source"><span className="at-online-dot"/>{selectedDisplay.cached?'Saved on this device':'ERP attendance'}</span>
-              <span>{selectedDisplay.academicYear} · {selectedDisplay.semester}</span></div>
-            <span><Clock3 size={14}/>{dateLabel}</span>
-          </div>
-          {selectedDisplay.cached&&<div className="at-cache-notice"><CircleHelp size={17}/>
-            You're viewing a saved copy. Use Sync attendance to get the latest ERP records.</div>}
-
-          <div className="at-overview-grid">
-              <section className="at-panel at-overview-subjects">
-                <div className="at-panel-head"><div><h2>Subject attendance</h2>
-                  <p>All your courses in one place</p></div></div>
-                <SubjectList/>
-              </section>
-              <div className="at-overview-right">
-                <section className="at-panel at-goal-panel">
-                  <div className="at-panel-head"><div><h2>Your attendance goal</h2>
-                    <p>Make every class count</p></div><Target size={20}/></div>
-                  <div className="at-goal-ring" style={{'--progress':Math.min(100,Math.max(0,summary.percent||0))+'%'} as React.CSSProperties}>
-                    <div><strong>{fmt(summary.percent)}</strong><span>of {target}% target</span></div>
-                  </div>
-                  <div className="at-goal-row"><span>Target percentage</span><strong>{target}%</strong></div>
-                  <input type="range" min="50" max="95" value={target}
-                    aria-label="Attendance target" onChange={e=>setTarget(Number(e.target.value))}/>
-                  <div className="at-slider-ends"><span>50%</span><span>95%</span></div>
-                </section>
-                <section className="at-help-card">
-                  <div className="at-help-icon"><ShieldCheck size={19}/></div>
-                  <div><strong>Private by design</strong><p>ERP credentials aren't saved. Only attendance counts can be cached on this device.</p></div>
-                </section>
-              </div>
+        <main className="at-workspace">
+          {logoutError && (
+            <div className="at-message at-message-error" role="alert">
+              {logoutError}
             </div>
+          )}
 
-        </>}
-        </>}
+          {view==='settings' ? <SettingsScreen
+              preferences={activePreferences}
+              terms={terms}
+              busy={busy}
+              target={target}
+              onTargetChange={updateTarget}
+              onRefreshTerms={() => void loadTerms()}
+              onLogout={onLogout}
+              loggingOut={loggingOut}
+              onSave={savePreferences}
+            /> : view==='overview' ? <OverviewScreen
+              key={studentId}
+              studentId={studentId}
+              terms={terms}
+              year={year}
+              semester={semester}
+              target={target}
+              onTargetChange={updateTarget}
+              autoLoadCurrentSession={Boolean(
+                activePreferences.currentYear&&activePreferences.currentSemester&&
+                activePreferences.currentYear===year&&activePreferences.currentSemester===semester
+              )}
+              cachedTimetable={overviewTimetable?.studentId===studentId?overviewTimetable:null}
+              onTimetableLoaded={(next) => setOverviewTimetable({ ...next, studentId })}
+              cachedSeating={seatingSnapshot?.studentId===studentId?seatingSnapshot.records:null}
+              onSeatingLoaded={(records) => setSeatingSnapshot({ studentId, records })}
+              nickname={activePreferences.nickname}
+              showCgpa={activePreferences.showCgpa}
+              onCgpaVisibilityChange={showCgpa=>savePreferences({...activePreferences,showCgpa})}
+              attendance={display}
+              attendanceBusy={busy}
+              attendanceError={error}
+              onRefreshAttendance={syncAttendance}
+              onNavigate={setView}
+            /> : view==='cgpa' ? <CGPAScreen key={studentId}/> : view==='seating' ? <ExamSeatingScreen courseNames={courseNames}/> : view==='timetable' ? <TimetableScreen
+              courseNames={courseNames}
+              currentYear={activePreferences.currentYear}
+              currentSemester={activePreferences.currentSemester}
+            /> : (
+            <>
+              <div className="at-page-intro">
+                <div>
+                  <div className="at-section-label">
+                    <span className="at-label-dot" /> LTPS ATTENDANCE ANALYTICS
+                  </div>
+                  <h1>Attendance Breakdown</h1>
+                  <p>Subject-wise weighted attendance and target calculator.</p>
+                </div>
+                <span className="at-session-badge">
+                  <ShieldCheck size={15} /> Secure ERP session
+                </span>
+              </div>
 
-        <footer className="at-dashboard-footer">
-          <span>© {new Date().getFullYear()} Attendly · Independent student project</span>
-          <span>L 100% · T 50% · P 50% · S 25%</span>
-        </footer>
-      </main>
+              <section className="at-term-card">
+                <div className="at-term-card-heading">
+                  <div className="at-term-icon">
+                    <CalendarDays size={19} />
+                  </div>
+                  <div>
+                    <strong>Academic session</strong>
+                    <p>Choose the year and semester to inspect attendance</p>
+                  </div>
+                </div>
+                <div className="at-term-controls">
+                  <label>
+                    Academic year
+                    <select
+                      value={year}
+                      onChange={(e) => setYear(e.target.value)}
+                      disabled={busy || !terms}
+                      aria-label="Academic year">
+                      <option value="">
+                        {loading === 'terms' ? 'Loading years…' : 'Select year'}
+                      </option>
+                      {terms?.years.map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Semester
+                    <select
+                      value={semester}
+                      onChange={(e) => setSemester(e.target.value)}
+                      disabled={busy || !terms}
+                      aria-label="Semester">
+                      <option value="">
+                        {loading === 'terms' ? 'Loading semesters…' : 'Select semester'}
+                      </option>
+                      {terms?.semesters.map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    className="at-btn at-btn-primary"
+                    type="button"
+                    onClick={()=>void syncAttendance()}
+                    disabled={busy||!terms||!year||!semester}>
+                    {loading === 'attendance' ? (
+                      <>
+                        <span className="at-spinner at-spinner-white" /> Syncing…
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw size={16} /> Sync attendance
+                      </>
+                    )}
+                  </button>
+                  <button
+                    className="at-icon-button at-terms-reload"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void loadTerms()}
+                    title="Reload academic terms"
+                    aria-label="Reload academic terms">
+                    <RefreshCw size={17} />
+                  </button>
+                </div>
+                {error && (
+                  <div className="at-message at-message-error" role="alert">
+                    {error}
+                  </div>
+                )}
+              </section>
+
+              {loading === 'attendance' && !selectedDisplay && (
+                <LoadingSkeleton rows={4} label="Syncing attendance from ERP" />
+              )}
+
+              {!selectedDisplay && loading !== 'attendance' && (
+                <EmptyState
+                  icon={<ChartNoAxesCombined size={26} />}
+                  tag="READY TO SYNC"
+                  title="Select a semester to load attendance"
+                  description="Choose your academic year and semester above, then click Sync attendance to view live LTPS analytics."
+                />
+              )}
+
+              {selectedDisplay && (
+                <>
+                  <div className="at-data-meta">
+                    <div>
+                      <span className="at-data-source">
+                        <span className="at-online-dot" />
+                        {selectedDisplay.cached ? 'Saved on this device' : 'ERP attendance'}
+                      </span>
+                      <span>
+                        {selectedDisplay.academicYear} · {selectedDisplay.semester}
+                      </span>
+                    </div>
+                    <span>
+                      <Clock3 size={14} />
+                      {dateLabel}
+                    </span>
+                  </div>
+                  {selectedDisplay.cached && (
+                    <div className="at-cache-notice">
+                      <ShieldCheck size={16} />
+                      You&apos;re viewing a saved snapshot. Use Sync attendance for the latest ERP
+                      counts.
+                    </div>
+                  )}
+
+                  <div className="at-att-summary-grid">
+                    <StatCard
+                      tone="sky"
+                      icon={<BookOpen size={20} />}
+                      value={summary.totalSubjects}
+                      label="Total Subjects"
+                      meta="Synced for selected semester"
+                    />
+                    <StatCard
+                      tone="mint"
+                      icon={<ShieldCheck size={20} />}
+                      value={summary.safeCount}
+                      label={`Safe (>= ${target}%)`}
+                      meta="Meeting your attendance target"
+                    />
+                    <StatCard
+                      tone="peach"
+                      icon={<Target size={20} />}
+                      value={summary.belowCount}
+                      label="Below Target"
+                      alertBorder={summary.belowCount > 0}
+                      meta={
+                        summary.belowCount > 0
+                          ? 'Requires upcoming attendance'
+                          : 'All subjects above target'
+                      }
+                    />
+                  </div>
+
+                  <div className="at-att-layout">
+                    <section className="at-panel">
+                      <div className="at-panel-head">
+                        <div>
+                          <h2>Subject attendance</h2>
+                          <p>Tap any subject to expand LTPS weights and class projections</p>
+                        </div>
+                      </div>
+
+                      <div className="at-att-toolbar">
+                        <div className="at-search-box">
+                          <Search size={15} aria-hidden="true" />
+                          <input
+                            type="search"
+                            value={subjectSearch}
+                            placeholder="Filter by course code or name..."
+                            aria-label="Filter subjects"
+                            onChange={(e) => setSubjectSearch(e.target.value)}
+                          />
+                        </div>
+                        <div className="at-att-filters">
+                          <div className="at-att-filter-pills" role="group" aria-label="Status filter">
+                            {(
+                              [
+                                ['all', 'All'],
+                                ['below', 'Below target'],
+                                ['safe', 'Safe'],
+                              ] as const
+                            ).map(([key, label]) => (
+                              <button
+                                key={key}
+                                type="button"
+                                className={subjectFilter === key ? 'active' : ''}
+                                aria-pressed={subjectFilter === key}
+                                onClick={() => setSubjectFilter(key)}>
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                          <select
+                            className="at-att-sort"
+                            aria-label="Sort subjects"
+                            value={subjectSort}
+                            onChange={(e) => setSubjectSort(e.target.value as SubjectSort)}>
+                            <option value="lowest">Lowest % first</option>
+                            <option value="highest">Highest % first</option>
+                            <option value="name">Name A–Z</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <SubjectList />
+                    </section>
+
+                    <div className="at-att-sidebar-col">
+                      <section className="at-panel">
+                        <div className="at-panel-head">
+                          <div>
+                            <h2>Overall breakdown</h2>
+                            <p>Weighted attended vs missed units</p>
+                          </div>
+                        </div>
+                        <AttendanceDonut
+                          attended={summary.attended}
+                          conducted={summary.conducted}
+                          target={target}
+                        />
+                      </section>
+
+                      <section className="at-panel at-goal-panel">
+                        <div className="at-panel-head">
+                          <div>
+                            <h2>Goal calculator</h2>
+                            <p>Simulate overall attendance by component</p>
+                          </div>
+                          <Target size={19} />
+                        </div>
+                        <div
+                          className="at-goal-ring"
+                          style={
+                            {
+                              '--progress': Math.min(100, Math.max(0, summary.percent || 0)) + '%',
+                            } as React.CSSProperties
+                          }>
+                          <div>
+                            <strong
+                              className={'at-text-' + attendanceTone(summary.percent, target)}>
+                              {fmt(summary.percent)}
+                            </strong>
+                            <span>of {target}% goal</span>
+                          </div>
+                        </div>
+                        <div className="at-goal-row">
+                          <span>Target percentage</span>
+                          <strong>{target}%</strong>
+                        </div>
+                        <input
+                          type="range"
+                          min="50"
+                          max="95"
+                          value={target}
+                          aria-label="Attendance target"
+                          onChange={(e) => updateTarget(Number(e.target.value))}
+                        />
+                        <div className="at-slider-ends">
+                          <span>50%</span>
+                          <span>95%</span>
+                        </div>
+
+                        <div className="at-goal-controls" style={{ marginTop: 12 }}>
+                          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                            Project component
+                          </span>
+                          <div className="at-goal-part-pills" role="group" aria-label="Projection component">
+                            {PARTS.map((p) => (
+                              <button
+                                key={p}
+                                type="button"
+                                className={plannerPart === p ? 'active' : ''}
+                                onClick={() => setPlannerPart(p)}>
+                                {p}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="at-goal-tiles" style={{ marginTop: 12 }}>
+                          <div className="at-goal-tile">
+                            <span>Can safely miss</span>
+                            <strong>{summary.plan.canMiss}</strong>
+                          </div>
+                          <div className="at-goal-tile">
+                            <span>Must attend</span>
+                            <strong>{summary.plan.mustAttend ?? '—'}</strong>
+                          </div>
+                          <div className="at-goal-tile">
+                            <span>Need attention</span>
+                            <strong>{summary.belowCount}</strong>
+                          </div>
+                        </div>
+                      </section>
+
+                      <section className="at-help-card">
+                        <div className="at-help-icon">
+                          <ShieldCheck size={18} />
+                        </div>
+                        <div>
+                          <strong>LTPS weights active</strong>
+                          <p>
+                            Lecture 100% · Tutorial 50% · Practical 50% · Skill 25%. Only attendance
+                            counts are cached on this device.
+                          </p>
+                        </div>
+                      </section>
+                    </div>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          <footer className="at-dashboard-footer">
+            <span>© {new Date().getFullYear()} KLAttendly · Independent student project</span>
+            <span>L 100% · T 50% · P 50% · S 25%</span>
+          </footer>
+        </main>
+      </div>
+
+      <MobileBottomNavigation active={view} onChange={(next) => setView(next)} />
     </div>
-  </div>;
+  );
 }
