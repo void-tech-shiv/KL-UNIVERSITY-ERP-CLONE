@@ -110,3 +110,35 @@ test('ring uses the rendered percentage and clears when data disappears', () => 
   state.update();
   assert.equal(stat['--kl-progress'], '0%');
 });
+
+test('Back dismisses CAPTCHA modal on login screen and remembers credentials across sign out', () => {
+  let closed = false;
+  const closeButton = { disabled: false, click() { closed = true; } };
+  const doc = {
+    documentElement: { dataset: {} },
+    body: {},
+    querySelector(selector) {
+      if (selector === '.at-captcha-modal-close') return closed ? null : closeButton;
+      return null;
+    },
+    createElementNS: () => ({ setAttribute() {}, appendChild() {} }),
+  };
+  const win = { matchMedia: () => ({ matches: false }), scrollTo() {} };
+  const ctx = vm.createContext({
+    document: doc,
+    window: win,
+    location: { origin: 'https://klcampus.codedev.co.in' },
+    requestAnimationFrame: cb => cb(),
+    MutationObserver: class { observe() {} },
+  });
+  vm.runInContext(script, ctx);
+  assert.equal(win.__attendlyCloseDrawer(), true);
+  assert.equal(closed, true);
+  assert.equal(win.__attendlyCloseDrawer(), false);
+
+  const rememberScript = readFileSync(new URL('../app/src/main/assets/attendly-remember.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(rememberScript, /Sign out"\)\)\)\{candidate=null;put\(''\)/);
+  const themeCss = readFileSync(new URL('../app/src/main/assets/attendly-theme.css', import.meta.url), 'utf8');
+  assert.match(themeCss, /\.at-captcha-modal-backdrop/);
+  assert.match(themeCss, /\.at-captcha-modal\b/);
+});

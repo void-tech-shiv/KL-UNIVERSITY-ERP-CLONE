@@ -1,11 +1,15 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  ArrowRight, ArrowUpRight, Check, Eye, EyeOff, GraduationCap,
-  LockKeyhole, RefreshCw, ShieldCheck, Sparkles, Download,
+  ArrowRight, ArrowUpRight, Check, Download, Eye, EyeOff, GraduationCap,
+  KeyRound, LockKeyhole, RefreshCw, ShieldCheck, Sparkles, X,
 } from 'lucide-react';
 import { onSessionExpiry } from '../lib/client/sessionExpiry';
+import {
+  clearSavedCredentials, readRememberedStudentId, readSavedCredentials,
+  saveRememberedStudentId, writeSavedCredentials, type SavedCredentials,
+} from '../lib/client/saved_credentials';
 import AttendanceWorkspace from '../screens/AttendanceWorkspace';
 
 type Stage = 'checking' | 'unavailable' | 'initial' | 'challenge' | 'authenticated';
@@ -57,14 +61,6 @@ function Logo({ light = false }: {light?: boolean}) {
   </span>;
 }
 
-const REMEMBER_KEY = 'attendly.rememberedStudentId.v1';
-function rememberedId(): string {
-  try { return localStorage.getItem(REMEMBER_KEY) || ''; } catch { return ''; }
-}
-function saveRememberedId(id: string) {
-  try { if (id) localStorage.setItem(REMEMBER_KEY, id); else localStorage.removeItem(REMEMBER_KEY); } catch { /* Storage may be blocked. */ }
-}
-
 const weights = [
   {part:'L',label:'Lecture',weight:'100%'},
   {part:'T',label:'Tutorial',weight:'50%'},
@@ -76,7 +72,9 @@ export default function Home() {
   const [stage, setStage] = useState<Stage>('checking');
   const [showAppDownload, setShowAppDownload] = useState(false);
   const [studentId, setStudentId] = useState('');
-  const [rememberDevice, setRememberDevice] = useState(false);
+  const [savedCreds, setSavedCreds] = useState<SavedCredentials | null>(null);
+  const [forceCredentialForm, setForceCredentialForm] = useState(false);
+  const [rememberDevice, setRememberDevice] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [captcha, setCaptcha] = useState('');
   const [captchaImage, setCaptchaImage] = useState('');
@@ -85,20 +83,31 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [errorCode, setErrorCode] = useState('');
+  const popupCaptchaRef = useRef<HTMLInputElement | null>(null);
+
+  const showCaptchaPopup = stage === 'challenge' && savedCreds !== null && !forceCredentialForm;
 
   useEffect(() => {
     let active = true;
     const ua = navigator.userAgent;
     setShowAppDownload(!/AttendlyAndroid|;\s*wv\)|\bwv\b/i.test(ua) && !('__attendlyMobileDrawer' in window));
-    const saved = rememberedId();
-    if (saved) { setStudentId(saved); setRememberDevice(true); }
+    const creds = readSavedCredentials();
+    const savedId = creds?.studentId || readRememberedStudentId();
+    if (creds) {
+      setSavedCreds(creds);
+      setStudentId(creds.studentId);
+      setRememberDevice(true);
+    } else if (savedId) {
+      setStudentId(savedId);
+      setRememberDevice(true);
+    }
     void api<SessionResult>('/api/erp/session').then(session => {
       if (!active) return;
       if (session.active && session.studentId && session.csrfToken) {
         setStudentId(session.studentId);
         setCsrf(session.csrfToken);
         setStage('authenticated');
-      } else if (saved) {
+      } else if (creds || savedId) {
         void startChallenge();
       } else {
         setStage('initial');
@@ -114,17 +123,43 @@ export default function Home() {
   useLayoutEffect(() => {
     if (stage !== 'authenticated' || busy) return;
     return onSessionExpiry(() => {
-      const saved = rememberedId();
-      setStudentId(saved);
-      setRememberDevice(Boolean(saved));
+      const creds = readSavedCredentials();
+      const savedId = creds?.studentId || readRememberedStudentId();
+      setSavedCreds(creds);
+      setStudentId(creds ? creds.studentId : savedId);
+      setRememberDevice(Boolean(creds || savedId));
+      setForceCredentialForm(false);
       setConsent(false);
       setShowPassword(false);
       setCsrf('');
       setStage('initial');
-      if (saved && saved === studentId) void startChallenge();
-      else setError('Session expired. Please sign in again.');
+      if (creds) {
+        void startChallenge('Your ERP session expired. Enter the verification code to continue.');
+      } else if (savedId && savedId === studentId) {
+        void startChallenge('Your ERP session expired. Enter your password and verification code.');
+      } else {
+        setError('Session expired. Please sign in again.');
+      }
     });
   }, [stage, busy, studentId]);
+
+  useEffect(() => {
+    if (!showCaptchaPopup || !captchaImage) return;
+    popupCaptchaRef.current?.focus();
+  }, [showCaptchaPopup, captchaImage]);
+
+  useEffect(() => {
+    if (!showCaptchaPopup) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        setStage('initial');
+        setError('');
+        setCaptcha('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCaptchaPopup, busy]);
 
   async function startChallenge(retryMessage = '') {
     setBusy(true);
@@ -149,12 +184,24 @@ export default function Home() {
     }
   }
 
-  async function login(event: FormEvent<HTMLFormElement>) {
+  async function login(event: FormEvent<HTMLFormElement>, useSaved = false) {
     event.preventDefault();
-    // Read actual form values: browser password managers may autofill without a React change event.
-    const data = new FormData(event.currentTarget);
-    const submittedId = String(data.get('username') || '').trim();
-    const password = String(data.get('password') || '');
+    let submittedId = '';
+    let password = '';
+    let submittedConsent = false;
+
+    if (useSaved && savedCreds) {
+      submittedId = savedCreds.studentId;
+      password = savedCreds.password;
+      submittedConsent = true;
+    } else {
+      // Read actual form values: browser password managers may autofill without a React change event.
+      const data = new FormData(event.currentTarget);
+      submittedId = String(data.get('username') || '').trim();
+      password = String(data.get('password') || '');
+      submittedConsent = consent;
+    }
+
     if (!submittedId || !password) { setError('Enter or autofill your ERP credentials.'); return; }
     setBusy(true);
     setError('');
@@ -163,13 +210,22 @@ export default function Home() {
       const result = await api<LoginResult>('/api/erp/login', {
         method: 'POST',
         headers: {'Content-Type':'application/json', 'X-Attendly-CSRF':csrf},
-        body: JSON.stringify({studentId:submittedId, password, captcha, consent}),
+        body: JSON.stringify({studentId:submittedId, password, captcha, consent: submittedConsent}),
       });
       if (result.ok !== true || result.verified !== true || result.stage !== 'login-only'
           || !result.studentId || !result.csrfToken) {
         throw new Error('Your ERP session could not be verified.');
       }
-      saveRememberedId(rememberDevice ? result.studentId : '');
+      if (useSaved && savedCreds) {
+        setSavedCreds(savedCreds);
+      } else if (rememberDevice) {
+        const stored = writeSavedCredentials(result.studentId, password);
+        setSavedCreds(stored);
+      } else {
+        clearSavedCredentials();
+        setSavedCreds(null);
+      }
+      setForceCredentialForm(false);
       setCaptcha('');
       setCaptchaImage('');
       setCsrf(result.csrfToken);
@@ -184,6 +240,19 @@ export default function Home() {
         await startChallenge('Enter the new code below. The previous code was rejected or expired.');
         return;
       }
+      if (err instanceof ApiError && err.code === 'CREDENTIALS_REJECTED') {
+        clearSavedCredentials({ keepStudentId: Boolean(submittedId) });
+        setSavedCreds(null);
+        setStudentId(submittedId);
+        setRememberDevice(true);
+        setConsent(true);
+        setForceCredentialForm(true);
+        setShowPassword(false);
+        await startChallenge(
+          'Your saved credentials were rejected or changed. Re-enter your ERP password and the new code.',
+        );
+        return;
+      }
       setCaptcha('');
       setCaptchaImage('');
       setStage('initial');
@@ -192,6 +261,20 @@ export default function Home() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function forgetSavedCredentials(clearStudentId = true) {
+    clearSavedCredentials({ keepStudentId: !clearStudentId });
+    setSavedCreds(null);
+    setForceCredentialForm(false);
+    setShowPassword(false);
+    setCaptcha('');
+    if (clearStudentId) {
+      setStudentId('');
+      setRememberDevice(true);
+    }
+    setError('');
+    setErrorCode('');
   }
 
   async function logout() {
@@ -205,10 +288,13 @@ export default function Home() {
       // Import only after successful logout to avoid storing any ERP tokens in the browser.
       const {clearERP} = await import('../lib/client/erp_cache');
       await clearERP().catch(() => {});
-      // Explicit sign-out clears the remembered ID on this device.
-      saveRememberedId('');
-      setRememberDevice(false);
-      setStudentId('');
+      // Keep saved credentials across logout until invalid or explicitly forgotten.
+      const creds = readSavedCredentials();
+      const savedId = creds?.studentId || readRememberedStudentId();
+      setSavedCreds(creds);
+      setStudentId(creds ? creds.studentId : savedId);
+      setRememberDevice(Boolean(creds || savedId || true));
+      setForceCredentialForm(false);
       setCaptcha('');
       setCaptchaImage('');
       setCsrf('');
@@ -243,12 +329,12 @@ export default function Home() {
             <div className="at-login-heading">
               <div className="at-login-icon"><LockKeyhole size={20}/></div>
               <div>
-                <h2>{stage === 'challenge' ? (rememberDevice && studentId ? 'Welcome back' : 'Sign in to your ERP') : 'Welcome to Attendly'}</h2>
-                <p>{stage === 'challenge' ? 'Complete the verification to continue.' : 'Your student workspace starts here.'}</p>
+                <h2>{stage === 'challenge' && !showCaptchaPopup ? (studentId ? 'Update or verify ERP sign-in' : 'Sign in to your ERP') : 'Welcome to Attendly'}</h2>
+                <p>{stage === 'challenge' && !showCaptchaPopup ? 'Complete the verification to continue.' : 'Your student workspace starts here.'}</p>
               </div>
             </div>
 
-            {error && <div className="at-message at-message-error" role="alert">
+            {error && !showCaptchaPopup && <div className="at-message at-message-error" role="alert">
               <span>{error}</span>
               {errorCode && <small>Reference: {errorCode}</small>}
             </div>}
@@ -262,21 +348,47 @@ export default function Home() {
               <div><strong>Private access only</strong><p>This ERP connection is available only on an authorized private preview.</p></div>
             </div>}
 
-            {stage === 'initial' && <>
-              {rememberDevice && studentId && <div className="at-login-points"><div>Remembered student ID: {studentId}</div><button type="button" className="at-text-button" disabled={busy} onClick={() => {saveRememberedId('');setStudentId('');setRememberDevice(false);}}>Forget this device</button></div>}
+            {(stage === 'initial' || showCaptchaPopup) && <>
+              {savedCreds ? (
+                <div className="at-login-points">
+                  <div><span><KeyRound size={14}/></span> Saved login for student ••••{savedCreds.studentId.slice(-4)}</div>
+                  <div className="at-saved-actions">
+                    <button type="button" className="at-text-button" disabled={busy}
+                      onClick={() => { setStudentId(savedCreds.studentId); setRememberDevice(true); setConsent(true); setForceCredentialForm(true); void startChallenge(); }}>
+                      Edit credentials
+                    </button>
+                    <button type="button" className="at-text-button" disabled={busy}
+                      onClick={() => forgetSavedCredentials(true)}>
+                      Forget saved login
+                    </button>
+                  </div>
+                </div>
+              ) : rememberDevice && studentId ? (
+                <div className="at-login-points">
+                  <div>Remembered student ID: {studentId}</div>
+                  <button type="button" className="at-text-button" disabled={busy}
+                    onClick={() => { saveRememberedStudentId(''); setStudentId(''); setRememberDevice(false); }}>
+                    Forget this device
+                  </button>
+                </div>
+              ) : null}
+
               <div className="at-login-points">
                 <div><span><Check size={15}/></span> Live LTPS attendance</div>
                 <div><span><Check size={15}/></span> Subject-wise insights</div>
                 <div><span><Check size={15}/></span> Weighted attendance planner</div>
               </div>
               <button className="at-btn at-btn-primary at-btn-wide" type="button"
-                disabled={busy} onClick={() => void startChallenge()}>
+                disabled={busy} onClick={() => { setForceCredentialForm(false); void startChallenge(); }}>
                 {busy ? <><span className="at-spinner at-spinner-white"/> Connecting…</>
-                  : <>Connect to KL ERP <ArrowRight size={18}/></>}
+                  : savedCreds ? <>Continue with CAPTCHA <ArrowRight size={18}/></>
+                    : <>Connect to KL ERP <ArrowRight size={18}/></>}
               </button>
             </>}
 
-            {stage === 'challenge' && <form className="at-login-form" autoComplete="on" onSubmit={e => void login(e)}>
+            {stage === 'challenge' && !showCaptchaPopup && <form
+              key={studentId + ':' + (forceCredentialForm ? 'edit' : 'std')}
+              className="at-login-form" autoComplete="on" onSubmit={e => void login(e, false)}>
               <label htmlFor="at-student-id">Student ID</label>
               <input id="at-student-id" name="username" inputMode="numeric" autoComplete="username"
                 placeholder="Enter your ERP student ID" required defaultValue={studentId} disabled={busy}/>
@@ -301,8 +413,15 @@ export default function Home() {
                 value={captcha} onChange={e => setCaptcha(e.target.value)} disabled={busy} required/>
 
               <label className="at-consent">
-                <input type="checkbox" checked={rememberDevice} disabled={busy} onChange={e => { setRememberDevice(e.target.checked); if (!e.target.checked) saveRememberedId(''); }}/>
-                <span>Remember my ID and open verification next time. Save your ERP password in your device’s password manager for autofill.</span>
+                <input type="checkbox" checked={rememberDevice} disabled={busy}
+                  onChange={e => {
+                    setRememberDevice(e.target.checked);
+                    if (!e.target.checked) {
+                      clearSavedCredentials({ keepStudentId: true });
+                      setSavedCreds(null);
+                    }
+                  }}/>
+                <span>Keep my Student ID and password in localStorage on this device so future logins only prompt for CAPTCHA (do not enable on a shared device).</span>
               </label>
               <label className="at-consent">
                 <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)}/>
@@ -315,13 +434,13 @@ export default function Home() {
                   : <>Sign in securely <ArrowRight size={18}/></>}
               </button>
               <button className="at-login-back" type="button" disabled={busy}
-                onClick={() => {setStage('initial');setError('');setCaptcha('');}}>
+                onClick={() => {setStage('initial');setForceCredentialForm(false);setError('');setCaptcha('');}}>
                 Back to start
               </button>
             </form>}
 
             {showAppDownload && <a href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk" target="_blank" rel="noopener noreferrer" className="at-btn at-btn-wide" style={{display:'flex',alignItems:'center',justifyContent:'center',gap:8,marginTop:16,textDecoration:'none',border:'1px solid var(--line, #dedbea)',borderRadius:12,minHeight:44}}><Download size={18} aria-hidden="true"/> Download Android App</a>}
-            <div className="at-login-security"><ShieldCheck size={17}/><span>Session protected. Attendly never stores ERP passwords; your browser may save them with your permission.</span></div>
+            <div className="at-login-security"><ShieldCheck size={17}/><span>When enabled, credentials stay only in this browser&apos;s localStorage until rejected or forgotten.</span></div>
           </div>
         </section>
 
@@ -347,6 +466,112 @@ export default function Home() {
         </aside>
       </div>
     </main>
+
+    {showCaptchaPopup && savedCreds && (
+      <div
+        className="at-captcha-modal-backdrop"
+        onClick={event => {
+          if (event.target === event.currentTarget && !busy) {
+            setStage('initial');
+            setError('');
+            setCaptcha('');
+          }
+        }}>
+        <div
+          className="at-captcha-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="at-captcha-modal-title">
+          <div className="at-captcha-modal-head">
+            <div className="at-login-heading">
+              <div className="at-login-icon"><ShieldCheck size={20}/></div>
+              <div>
+                <h2 id="at-captcha-modal-title">Enter verification code</h2>
+                <p>Saved account ••••{savedCreds.studentId.slice(-4)} · Personal authorized session</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="at-icon-button at-captcha-modal-close"
+              aria-label="Close verification popup"
+              disabled={busy}
+              onClick={() => { setStage('initial'); setError(''); setCaptcha(''); }}>
+              <X size={18}/>
+            </button>
+          </div>
+
+          {error && <div className="at-message at-message-error" role="alert">
+            <span>{error}</span>
+            {errorCode && <small>Reference: {errorCode}</small>}
+          </div>}
+
+          <form className="at-captcha-modal-form" onSubmit={e => void login(e, true)}>
+            <div className="at-captcha-row">
+              <label htmlFor="at-popup-captcha">Security verification</label>
+              <button type="button" className="at-text-button" disabled={busy}
+                onClick={() => void startChallenge()}>
+                <RefreshCw size={14}/> New code
+              </button>
+            </div>
+            <div className="at-captcha-image">
+              {captchaImage
+                ? <img src={captchaImage} alt="Official KL ERP verification image"/>
+                : <span role="status">Loading a new code…</span>}
+            </div>
+            <input
+              ref={popupCaptchaRef}
+              id="at-popup-captcha"
+              autoFocus
+              autoCapitalize="none"
+              spellCheck={false}
+              enterKeyHint="go"
+              placeholder="Type the code shown above"
+              autoComplete="off"
+              value={captcha}
+              onChange={e => setCaptcha(e.target.value)}
+              disabled={busy}
+              required
+            />
+
+            <button
+              className="at-btn at-btn-primary at-btn-wide"
+              type="submit"
+              disabled={busy || !captchaImage || !captcha.trim()}>
+              {busy
+                ? <><span className="at-spinner at-spinner-white"/> Verifying…</>
+                : <>Sign in with CAPTCHA <ArrowRight size={18}/></>}
+            </button>
+          </form>
+
+          <div className="at-captcha-modal-links">
+            <button
+              type="button"
+              className="at-text-button"
+              disabled={busy}
+              onClick={() => {
+                setStudentId(savedCreds.studentId);
+                setRememberDevice(true);
+                setConsent(true);
+                setForceCredentialForm(true);
+                setError('');
+              }}>
+              Change credentials
+            </button>
+            <button
+              type="button"
+              className="at-text-button"
+              disabled={busy}
+              onClick={() => {
+                forgetSavedCredentials(true);
+                setForceCredentialForm(true);
+                setConsent(false);
+              }}>
+              Forget saved login
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
 
     <footer className="at-auth-footer">
       <span>© {new Date().getFullYear()} Attendly</span>
