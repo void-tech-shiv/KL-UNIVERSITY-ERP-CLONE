@@ -59,7 +59,9 @@ test('Overview, Attendance, CGPA, Exam Seating, Timetable and Settings remain in
   assert.match(sidebar,/>Timetable<\/span>/);
   assert.match(sidebar,/>Settings<\/span>/);
   assert.doesNotMatch(sidebar,/My subjects|Attendance planner|Stay in the know/);
-  assert.equal((sidebar.match(/at-nav-item/g)||[]).length,6);
+  // The optional Android download link shares the tab style.
+  assert.equal((sidebar.match(/<button\b[^>]*\bat-nav-item\b/g)||[]).length,6);
+  assert.equal((sidebar.match(/<a\b[^>]*data-attendly-download="true"/g)||[]).length,1);
 });
 test('dashboard does not show crossed-out metric cards or secondary screens', () => {
   assert.doesNotMatch(attendance,/<Metrics\s*\/>|at-metrics|at-metric-value/);
