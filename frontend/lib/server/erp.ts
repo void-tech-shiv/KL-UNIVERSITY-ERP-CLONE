@@ -169,7 +169,7 @@ export function findLogin(html:string) {
 }
 
 export function termOptions(html:string) {
-  const $=load(html);
+  const $=load(html, { xml: { xmlMode: false } });
   function options(name:string) {
     const select = $('select').filter((_,e)=> $(e).attr('name')===name).first();
     if(!select.length) throw new Error('ERP term selection changed');
@@ -186,14 +186,14 @@ export function termOptions(html:string) {
 export type Counts = { attended:number, conducted:number };
 export type Course = { code:string, name:string, components:Partial<Record<'L'|'T'|'P'|'S',Counts>> };
 export function parseAttendance(html:string): Course[] {
-  const $=load(html), required=['coursecode','coursedesc','ltps','total conducted','total attended'];
+  const $=load(html, { xml: { xmlMode: false } }), required=['coursecode','coursedesc','ltps','total conducted','total attended'];
   let result: Course[] | null=null;
   $('table').each((_,table)=>{
     const head=$(table).find('thead th').toArray().map(th=>$(th).text().trim().toLowerCase().replace(/\s+/g,' '));
     if(!required.every(x=>head.includes(x))) return;
     const idx=(name:string)=>head.indexOf(name);
     const groups=new Map<string,Course>();const seen=new Set<string>();
-    $(table).find('tbody tr').each((_,tr)=>{
+    $(table).find('tbody tr, :scope > tr').each((_,tr)=>{
       const cells=$(tr).children('td').toArray().map(td=>$(td).text().trim());
       if(cells.length<Math.max(...required.map(idx))+1) return;
       const code=cells[idx('coursecode')], name=cells[idx('coursedesc')];
