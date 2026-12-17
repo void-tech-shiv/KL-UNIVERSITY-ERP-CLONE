@@ -126,7 +126,7 @@ export default function Home() {
     });
   }, [stage, busy, studentId]);
 
-  async function startChallenge() {
+  async function startChallenge(retryMessage = '') {
     setBusy(true);
     setError('');
     setErrorCode('');
@@ -139,6 +139,7 @@ export default function Home() {
       }
       setCsrf(result.csrfToken);
       setCaptchaImage(result.image);
+      setError(retryMessage);
       setStage('challenge');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load the verification image.');
@@ -176,7 +177,13 @@ export default function Home() {
       setShowPassword(false);
       setStage('authenticated');
     } catch (err) {
-      // Every failed attempt consumes the upstream CAPTCHA session.
+      // Replace only the used challenge. The user must submit the new code.
+      if (err instanceof ApiError && (err.code === 'CAPTCHA_REJECTED' ||
+          (err.status === 401 && /captcha session expired/i.test(err.message)))) {
+        setShowPassword(false);
+        await startChallenge('Enter the new code below. The previous code was rejected or expired.');
+        return;
+      }
       setCaptcha('');
       setCaptchaImage('');
       setStage('initial');
@@ -289,7 +296,7 @@ export default function Home() {
                 <button type="button" className="at-text-button" disabled={busy}
                   onClick={() => void startChallenge()}><RefreshCw size={14}/> New code</button>
               </div>
-              <div className="at-captcha-image"><img src={captchaImage} alt="Official KL ERP verification image"/></div>
+              <div className="at-captcha-image">{captchaImage ? <img src={captchaImage} alt="Official KL ERP verification image"/> : <span role="status">Loading a new code…</span>}</div>
               <input id="at-captcha" autoCapitalize="none" spellCheck={false} enterKeyHint="go" placeholder="Type the code shown above" autoComplete="off"
                 value={captcha} onChange={e => setCaptcha(e.target.value)} disabled={busy} required/>
 
@@ -303,7 +310,7 @@ export default function Home() {
               </label>
 
               <button className="at-btn at-btn-primary at-btn-wide" type="submit"
-                disabled={busy || !consent || !captcha.trim()}>
+                disabled={busy || !captchaImage || !consent || !captcha.trim()}>
                 {busy ? <><span className="at-spinner at-spinner-white"/> Verifying…</>
                   : <>Sign in securely <ArrowRight size={18}/></>}
               </button>
