@@ -1,11 +1,12 @@
 export const MAIN_WORKSPACE_TABS = [
   'overview',
+  'timetable',
   'attendance',
+  'internals',
   'cgpa',
   'seating',
-  'timetable',
-  'profile',
   'payments',
+  'profile',
   'settings',
 ];
 

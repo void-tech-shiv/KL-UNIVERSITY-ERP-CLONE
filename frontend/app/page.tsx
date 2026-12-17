@@ -43,11 +43,27 @@ class ApiError extends Error {
 }
 
 async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    ...options,
-  });
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      ...options,
+    });
+  } catch (err) {
+    if (err instanceof Error && /failed to fetch|load failed|networkerror|network request failed/i.test(err.message)) {
+      throw new ApiError(
+        'Could not reach the KLAttendly server. Check your internet connection and try again.',
+        0,
+        'NETWORK_ERROR',
+      );
+    }
+    throw new ApiError(
+      'Unable to connect right now. Please try again.',
+      0,
+      'NETWORK_ERROR',
+    );
+  }
   const body: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = body as ApiErrorDetails & { error?: string };

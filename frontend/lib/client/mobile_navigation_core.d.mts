@@ -1,11 +1,12 @@
 export type MainWorkspaceTabId =
   | 'overview'
+  | 'timetable'
   | 'attendance'
+  | 'internals'
   | 'cgpa'
   | 'seating'
-  | 'timetable'
-  | 'profile'
   | 'payments'
+  | 'profile'
   | 'settings';
 
 export type ProfileSubTabId = 'overview' | 'discipline' | 'courses';

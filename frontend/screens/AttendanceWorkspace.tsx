@@ -24,6 +24,7 @@ import { fetchPaymentsHistory, PaymentsApiError } from '../lib/client/payments_a
 import { fetchProfileOverview, ProfileApiError } from '../lib/client/profile_api';
 import {
   MAIN_WORKSPACE_TABS,
+  WORKSPACE_NAV_GROUPS,
   WORKSPACE_NAV_ITEMS,
   createInitialNavHistory,
   popNavHistory,
@@ -50,6 +51,9 @@ import OverviewScreen, { type OverviewTimetableCache } from './OverviewScreen';
 
 const CGPAScreen = dynamic(() => import('./CGPAScreen'), {
   loading: () => <LoadingSkeleton rows={4} label="Loading CGPA analytics" />,
+});
+const InternalMarksScreen = dynamic(() => import('./InternalMarksScreen'), {
+  loading: () => <LoadingSkeleton rows={4} label="Loading internal marks" />,
 });
 const ExamSeatingScreen = dynamic(() => import('./ExamSeatingScreen'), {
   loading: () => <LoadingSkeleton rows={4} label="Loading exam seating" />,
@@ -213,7 +217,8 @@ export default function AttendanceWorkspace({
   const { perfMode } = useTheme();
   const maxKeepAliveViews = perfMode === 'battery' ? 3 : perfMode === 'high' ? 6 : 5;
 
-  const [view, setView] = useState<'overview'|'attendance'|'cgpa'|'seating'|'timetable'|'profile'|'payments'|'settings'>('overview');
+  const [view, setView] = useState<WorkspaceTab>('overview');
+  const [internalMarksNonce, setInternalMarksNonce] = useState(0);
   const [profileSubTab, setProfileSubTab] = useState<ProfileSubTabId>('overview');
   const [keptViewsOrder, setKeptViewsOrder] = useState<WorkspaceTab[]>(() => ['overview']);
   const visitedViews = useMemo(() => new Set(keptViewsOrder), [keptViewsOrder]);
@@ -282,6 +287,7 @@ export default function AttendanceWorkspace({
     setYear(restored.currentYear);
     setSemester(restored.currentSemester);
     setTarget(readTarget(studentId));
+    setInternalMarksNonce(0);
     setProfileData(null);
     setProfileError('');
     setProfileErrorCode('');
@@ -822,6 +828,10 @@ export default function AttendanceWorkspace({
     if (view === 'profile') {
       return;
     }
+    if (view === 'internals') {
+      setInternalMarksNonce((n) => n + 1);
+      return;
+    }
     if (view === 'payments') {
       refreshPayments();
       return;
@@ -850,35 +860,43 @@ export default function AttendanceWorkspace({
             termLabel={termBadge}
           />
           <nav className="at-side-nav" aria-label="Main navigation">
-            {WORKSPACE_NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = view === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={'at-nav-item ' + (isActive ? 'active' : '')}
-                  aria-current={isActive ? 'page' : undefined}
-                  title={item.label}
-                  onClick={() => navigateTo(item.id)}>
-                  <Icon size={18} />
-                  <span>{item.label}</span>
-                  {isActive && <span className="at-nav-active-dot" />}
-                </button>
-              );
-            })}
-            {showAppDownload && (
-              <a
-                className="at-nav-item"
-                data-attendly-download="true"
-                href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Download Android App">
-                <Download size={18} />
-                <span>Download Android App</span>
-              </a>
-            )}
+            {WORKSPACE_NAV_GROUPS.map(({ group, items }) => (
+              <div key={group} className="at-nav-group">
+                {!sidebarCollapsed && <span className="at-nav-group-label">{group}</span>}
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = view === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={'at-nav-item ' + (isActive ? 'active' : '')}
+                      aria-current={isActive ? 'page' : undefined}
+                      title={item.label}
+                      onClick={() => navigateTo(item.id)}>
+                      <Icon size={18} />
+                      <span>{item.label}</span>
+                      {item.badge && !sidebarCollapsed && (
+                        <span className="at-beta-badge">{item.badge}</span>
+                      )}
+                      {isActive && <span className="at-nav-active-dot" />}
+                    </button>
+                  );
+                })}
+                {group === 'ACCOUNT' && showAppDownload && (
+                  <a
+                    className="at-nav-item"
+                    data-attendly-download="true"
+                    href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Download Android App">
+                    <Download size={18} />
+                    <span>Download Android App</span>
+                  </a>
+                )}
+              </div>
+            ))}
           </nav>
           <AppSidebarFooter
             collapsed={sidebarCollapsed}
@@ -967,6 +985,18 @@ export default function AttendanceWorkspace({
               </div>
             )}
 
+            {visitedViews.has('internals') && (
+              <div className="at-view-pane" hidden={view !== 'internals'} aria-hidden={view !== 'internals'}>
+                <InternalMarksScreen
+                  key={studentId}
+                  studentId={studentId}
+                  preferredYear={activePreferences.currentYear}
+                  preferredSemester={activePreferences.currentSemester}
+                  refreshTrigger={internalMarksNonce}
+                />
+              </div>
+            )}
+
             {visitedViews.has('seating') && (
               <div className="at-view-pane" hidden={view !== 'seating'} aria-hidden={view !== 'seating'}>
                 <ExamSeatingScreen key={studentId} courseNames={courseNames}/>
@@ -1006,6 +1036,7 @@ export default function AttendanceWorkspace({
               <div className="at-view-pane" hidden={view !== 'payments'} aria-hidden={view !== 'payments'}>
                 <FeePaymentsScreen
                   key={studentId}
+                  studentId={studentId}
                   preferredYear={activePreferences.currentYear}
                   data={paymentsOwnerId === studentId ? paymentsData : null}
                   loading={paymentsLoading}

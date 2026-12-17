@@ -50,11 +50,11 @@ test('academic year and semester appear immediately and terms load after verifie
   assert.equal((attendance.match(/onClick=\{\(\)=>void syncAttendance\(\)\}/g)||[]).length,1,
     'attendance must sync only from the explicit button');
 });
-test('Overview, Attendance, CGPA, Exam Seating, Timetable, Profile, Fee Payments and Settings remain in the sidebar', () => {
+test('Overview, Timetable, Attendance, Internal Marks, CGPA, Exam Seating, Fee Payments, Profile and Settings remain in the sidebar', () => {
   const sidebar=attendance.match(/<aside className="at-sidebar">([\s\S]*?)<\/aside>/)?.[1]||'';
   const navConfig=readFileSync(new URL('../lib/client/mobile_navigation.ts',import.meta.url),'utf8');
-  assert.match(sidebar,/WORKSPACE_NAV_ITEMS\.map/);
-  for (const label of ['Overview','Attendance','CGPA','Exam Seating','Timetable','Profile','Fee Payments','Settings']) {
+  assert.match(sidebar,/WORKSPACE_NAV_GROUPS\.map/);
+  for (const label of ['Overview','Timetable','Attendance','Internal Marks','CGPA','Exam Seating','Fee Payments','Profile','Settings']) {
     assert.match(navConfig, new RegExp(`label:\\s*'${label}'`));
   }
   assert.doesNotMatch(sidebar,/My subjects|Attendance planner|Stay in the know/);

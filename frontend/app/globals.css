@@ -515,6 +515,14 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
   flex: 1; display: flex; flex-direction: column; gap: 4px;
   padding: 4px 0; overflow-y: auto; overflow-x: hidden;
 }
+.at-nav-group { display: contents; }
+.at-nav-group-label {
+  padding: 10px 14px 3px;
+  font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em;
+  color: rgba(189, 233, 221, 0.72);
+  user-select: none;
+}
+.at-nav-group:first-child .at-nav-group-label { padding-top: 2px; }
 .at-nav-item {
   position: relative; height: 42px; width: 100%; border: 0;
   border-radius: 999px 0 0 999px;
@@ -1446,6 +1454,108 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
    MY FEE PAYMENTS MODULE
    ============================================================================ */
 .at-pay-page { display: flex; flex-direction: column; gap: 16px; }
+.at-pay-tabs {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px;
+  background: var(--card-bg); border: 1px solid var(--border);
+  border-radius: var(--radius-md); width: fit-content; max-width: 100%;
+}
+.at-pay-tab {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 8px 14px; border-radius: calc(var(--radius-md) - 4px);
+  border: 0; background: transparent; color: var(--text-secondary);
+  font-size: 13.5px; font-weight: 700; cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.at-pay-tab:hover:not(.is-active) { color: var(--text-primary); background: var(--card-subtle); }
+.at-pay-tab.is-active {
+  background: var(--accent); color: #FFFFFF; box-shadow: 0 2px 6px rgba(24, 55, 70, 0.14);
+}
+.at-fee-structure-wrap { display: flex; flex-direction: column; gap: 14px; }
+.at-pay-subtabs-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  background: var(--card-bg); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: 10px 12px;
+}
+.at-pay-subtabs {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.at-pay-subtab {
+  border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+  border-radius: 999px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.at-pay-subtab:hover:not(.is-active) { color: var(--text-primary); background: var(--card-subtle); }
+.at-pay-subtab.is-active {
+  background: var(--accent-soft); color: var(--accent); border-color: rgba(57, 141, 165, 0.35);
+}
+.at-fee-filter-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.at-fee-summary-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+}
+.at-fee-summary-grid .at-stat-card-value {
+  font-size: clamp(18px, 1.4vw, 22px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.at-fee-section-stack { display: flex; flex-direction: column; gap: 14px; }
+.at-fee-dues-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+}
+.at-fee-due-item {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 11px 13px; background: var(--card-subtle);
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+}
+.at-fee-due-item.is-zero { border-color: rgba(41, 157, 130, 0.3); }
+.at-fee-due-item.is-due { border-color: rgba(220, 98, 98, 0.42); background: var(--danger-soft); }
+.at-fee-due-label { font-size: 12px; font-weight: 700; color: var(--text-secondary); }
+.at-fee-due-val { font-size: 15px; font-weight: 800; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.at-fee-due-item.is-due .at-fee-due-val { color: var(--danger); }
+.at-fee-due-status { font-size: 11px; color: var(--text-secondary); }
+.at-fee-due-item.is-zero .at-fee-due-status { color: var(--success); font-weight: 700; }
+.at-fee-sem-list { display: flex; flex-direction: column; gap: 10px; }
+.at-fee-sem-card {
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--card-subtle); overflow: hidden;
+}
+.at-fee-sem-head {
+  width: 100%; border: 0; background: transparent; padding: 13px 16px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; color: inherit;
+}
+.at-fee-sem-title { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.at-fee-sem-submetrics {
+  display: flex; flex-wrap: wrap; gap: 10px; font-size: 12.5px; color: var(--text-secondary); font-weight: 600;
+}
+.at-fee-sem-right { display: flex; align-items: center; gap: 10px; flex: none; }
+.at-fee-sem-pct { font-size: 15px; font-weight: 800; color: var(--text-primary); }
+.at-fee-sem-body {
+  border-top: 1px solid var(--border-subtle); padding: 10px 14px;
+  display: flex; flex-direction: column; gap: 8px; background: var(--card-bg);
+}
+.at-fee-line-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 9px 11px; border: 1px solid var(--border-subtle); border-radius: var(--radius-xs);
+  background: var(--card-subtle);
+}
+.at-fee-line-item strong { display: block; font-size: 13px; color: var(--text-primary); }
+.at-fee-line-item small { display: block; font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+.at-fee-line-right { text-align: right; }
+.at-fee-mobile-list { display: none; flex-direction: column; gap: 10px; }
+.at-fee-mobile-card {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 12px; background: var(--card-subtle); display: flex; flex-direction: column; gap: 8px;
+}
+.at-fee-mobile-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px;
+}
+.at-fee-mobile-card-head span { font-size: 12px; color: var(--text-secondary); }
+.at-fee-mobile-kv {
+  display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; font-size: 12.5px;
+}
+.at-fee-mobile-kv > span { color: var(--text-secondary); }
+.at-fee-mobile-kv > strong { text-align: right; color: var(--text-primary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 1120px) {
+  .at-fee-summary-grid,
+  .at-fee-dues-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .at-pay-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .at-pay-header-actions .at-btn { white-space: nowrap; }
 .at-pay-summary-wrap { display: flex; flex-direction: column; gap: 10px; }
@@ -1711,17 +1821,20 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
     transition: max-width 190ms cubic-bezier(0.22, 0.8, 0.2, 1), opacity 140ms ease, margin-left 180ms ease;
   }
   .at-mobile-dock-btn.is-active {
-    flex: 2.35 1 0; background: #FFFFFF; color: #183746; padding: 0 12px;
+    flex: 2.55 1 0; background: #FFFFFF; color: #183746; padding: 0 10px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
   }
   .at-mobile-dock-btn.is-active .at-mobile-dock-label {
-    max-width: 110px; opacity: 1; margin-left: 6px;
+    max-width: 112px; opacity: 1; margin-left: 5px;
   }
 }
 
 .at-mobile-only-cards { display: none; }
 
 @media(max-width:720px){
+  .at-page-intro { flex-direction: column; align-items: stretch; gap: 12px; }
+  .at-marks-toolbar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .at-marks-toolbar-actions .at-btn { white-space: nowrap; }
   .at-time-day-grid,.at-time-day-grid--single{grid-template-columns:1fr}
   .at-desktop-only-grid { display: none; }
   .at-time-view-toggle { display: none; }
@@ -1777,16 +1890,32 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
   .at-topbar-greeting span { display: none; }
   .at-mobile-dock { padding: 0 6px calc(8px + env(safe-area-inset-bottom, 0px)); }
   .at-mobile-dock-inner { padding: 4px; gap: 1px; }
-  .at-mobile-dock-btn { height: 40px; font-size: 11px; padding: 0 2px; }
-  .at-mobile-dock-btn svg { width: 15px; height: 15px; }
-  .at-mobile-dock-btn.is-active { flex: 3.15 1 0; padding: 0 8px; }
-  .at-mobile-dock-btn.is-active .at-mobile-dock-label { max-width: 82px; margin-left: 4px; text-overflow: ellipsis; }
+  .at-mobile-dock-btn { height: 40px; font-size: 11px; padding: 0 1px; }
+  .at-mobile-dock-btn svg { width: 14px; height: 14px; }
+  .at-mobile-dock-btn.is-active { flex: 3.35 1 0; padding: 0 7px; }
+  .at-mobile-dock-btn.is-active .at-mobile-dock-label { max-width: 92px; margin-left: 4px; text-overflow: ellipsis; }
+  .at-beta-badge-dock { padding: 2px 5px; font-size: 8.5px; }
+  .at-marks-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .at-marks-toolbar-actions { width: 100%; justify-content: flex-start; }
+  .at-marks-comp-row { flex-direction: column; align-items: stretch; }
+  .at-marks-comp-score { align-items: flex-start; }
   .at-pay-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .at-pay-stats-grid > :nth-child(1),
   .at-pay-stats-grid > :nth-child(2),
   .at-pay-stats-grid > :last-child { grid-column: 1 / -1; }
   .at-pay-stats-grid .at-stat-card-value { font-size: 21px; }
   .at-pay-details-grid { grid-template-columns: 1fr; }
+  .at-pay-tabs { width: 100%; }
+  .at-pay-tab { flex: 1; justify-content: center; padding: 8px 10px; font-size: 12.5px; }
+  .at-fee-summary-grid,
+  .at-fee-dues-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .at-fee-summary-grid .at-stat-card { padding: 12px; }
+  .at-fee-summary-grid .at-stat-card-top { gap: 8px; }
+  .at-fee-summary-grid .at-stat-icon { width: 34px; height: 34px; border-radius: 9px; }
+  .at-fee-summary-grid .at-stat-card-value { font-size: clamp(13.5px, 3.8vw, 17px); line-height: 1.2; }
+  .at-fee-desktop-table { display: none; }
+  .at-fee-mobile-list { display: flex; }
+  .at-fee-line-right { text-align: left; }
   .at-appearance-options { grid-template-columns: 1fr; }
   .at-captcha-modal { padding: 18px 16px; border-radius: var(--radius-md); }
   .at-profile-info-grid { grid-template-columns: 1fr; }
@@ -1798,12 +1927,130 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
   .at-profile-tab-btn { flex: 1 1 auto; justify-content: center; padding: 8px 10px; font-size: 12px; }
   .at-profile-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }
+@media (max-width: 360px) {
+  .at-beta-badge-dock { display: none; }
+}
 
 .at-swipe-stage {
   touch-action: pan-y;
   min-width: 0;
 }
 .at-view-pane { min-width: 0; }
+
+/* ============================================================================
+   INTERNAL MARKS MODULE
+   ============================================================================ */
+.at-marks-page { display: flex; flex-direction: column; gap: 14px; }
+.at-marks-heading-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.at-beta-badge {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  padding: 3px 7px; border-radius: 999px;
+  font-size: 10px; font-weight: 800; letter-spacing: 0.05em; line-height: 1;
+  text-transform: uppercase;
+  background: rgba(229, 165, 71, 0.16);
+  color: #9A5B0C;
+  border: 1px solid rgba(229, 165, 71, 0.45);
+}
+.at-nav-item:not(.active) .at-beta-badge {
+  background: rgba(245, 184, 65, 0.18);
+  color: #F9CA6B;
+  border-color: rgba(245, 184, 65, 0.45);
+}
+.at-nav-item .at-beta-badge {
+  margin-left: auto;
+  margin-right: 4px;
+}
+.at-beta-badge-dock {
+  margin-left: 4px;
+  padding: 2px 5px;
+  font-size: 8.5px;
+  background: rgba(229, 165, 71, 0.18);
+  color: #9A5B0C;
+  border-color: rgba(229, 165, 71, 0.45);
+}
+:root[data-theme="dark"] .at-beta-badge {
+  background: rgba(245, 184, 65, 0.18);
+  color: #F9CA6B;
+  border-color: rgba(245, 184, 65, 0.42);
+}
+.at-marks-beta-notice {
+  display: flex; align-items: center; gap: 9px;
+  padding: 10px 14px; border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  border: 1px solid rgba(229, 165, 71, 0.34);
+  color: var(--text-primary);
+  font-size: 13px; line-height: 1.45;
+}
+.at-marks-beta-notice svg { color: var(--warning); flex: none; }
+.at-marks-toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.at-marks-controls { display: flex; flex-direction: column; gap: 14px; }
+.at-marks-session-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.at-marks-filter-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding-top: 12px; border-top: 1px solid var(--border-subtle);
+}
+.at-marks-filter-bar .at-search-box { flex: 1 1 220px; min-width: 180px; }
+.at-marks-select {
+  min-height: 36px; border: 1px solid var(--border); background: var(--card-subtle);
+  border-radius: var(--radius-sm); padding: 0 10px; font-size: 13px; color: var(--text-primary);
+}
+.at-marks-summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1120px) { .at-marks-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.at-marks-courses-list { display: flex; flex-direction: column; gap: 12px; }
+.at-marks-course-card { padding: 0; overflow: hidden; }
+.at-marks-course-head {
+  width: 100%; border: 0; background: transparent; padding: 15px 18px; text-align: left;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; color: inherit;
+}
+.at-marks-course-head:hover { background: var(--card-subtle); }
+.at-marks-course-title { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.at-marks-course-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.at-marks-course-title h3 { font-size: 15.5px; font-weight: 700; color: var(--text-primary); }
+.at-marks-course-right { display: flex; align-items: center; gap: 12px; flex: none; }
+.at-marks-course-metrics { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.at-marks-course-metrics small { font-size: 12px; color: var(--text-secondary); }
+.at-marks-pct { font-size: 17px; font-weight: 800; }
+.at-marks-status-summary { font-size: 12.5px; font-weight: 700; color: var(--accent); }
+.at-marks-course-progress { height: 4px; background: var(--border-subtle); width: 100%; overflow: hidden; }
+.at-marks-course-body { padding: 0 18px 16px; border-top: 1px solid var(--border-subtle); }
+.at-marks-comp-list { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
+.at-marks-comp-wrap {
+  border-radius: var(--radius-sm);
+  background: var(--card-subtle);
+  border: 1px solid var(--border);
+}
+.at-marks-comp-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 11px 13px;
+}
+.at-marks-comp-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
+.at-marks-comp-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.at-marks-comp-title-row strong { font-size: 13.5px; font-weight: 700; color: var(--text-primary); }
+.at-marks-comp-sub { font-size: 12px; color: var(--text-secondary); }
+.at-marks-comp-bar { height: 5px; background: var(--border); border-radius: 999px; overflow: hidden; max-width: 280px; }
+.at-marks-comp-bar-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.at-marks-comp-bar-fill.is-good { background: var(--success); }
+.at-marks-comp-bar-fill.is-mid { background: var(--warning); }
+.at-marks-comp-bar-fill.is-low { background: var(--danger); }
+.at-marks-comp-score { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.at-marks-num { font-size: 14.5px; font-weight: 800; color: var(--text-primary); }
+.at-marks-max { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+.at-marks-status-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 8px;
+}
+.at-marks-status-pill.is-published, .at-marks-status-pill.is-good { background: var(--success-soft); color: var(--success); }
+.at-marks-status-pill.is-mid { background: var(--warning-soft); color: var(--warning); }
+.at-marks-status-pill.is-low { background: var(--danger-soft); color: var(--danger); }
+.at-marks-status-pill.is-unpublished { background: var(--warning-soft); color: var(--warning); }
+.at-marks-status-pill.is-unavailable { background: var(--border-subtle); color: var(--text-secondary); }
+.at-marks-empty-comp { font-size: 13px; color: var(--text-secondary); padding-top: 12px; }
+.at-marks-state-card { display: flex; flex-direction: column; gap: 12px; }
+.at-marks-state-head { display: flex; align-items: flex-start; gap: 11px; color: var(--danger); }
+.at-marks-state-head strong { display: block; font-size: 14.5px; color: var(--text-primary); }
+.at-marks-state-head p { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
+.at-marks-state-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.at-marks-skeletons { display: flex; flex-direction: column; gap: 14px; }
 .at-view-pane[hidden] { display: none !important; }
 .at-swipe-enter-next {
   animation: at-slide-from-right 200ms cubic-bezier(0.22, 0.8, 0.2, 1);

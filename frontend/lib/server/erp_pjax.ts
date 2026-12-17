@@ -75,6 +75,34 @@ export function usesPaymentsDocumentGet(method: string, targetUrl: string): bool
   );
 }
 
+export function usesInternalMarksDocumentGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'studentinfo/studentendexamresult/getstudentinternalmarks',
+  );
+}
+
+export function usesInternalMarksSubRouteGet(method: string, targetUrl: string): boolean {
+  try {
+    const target = new URL(targetUrl);
+    const route = target.searchParams.get('r') || '';
+    return (
+      method.toUpperCase() === 'GET' &&
+      target.protocol === 'https:' &&
+      target.hostname === 'newerp.kluniversity.in' &&
+      target.pathname === '/index.php' &&
+      route.startsWith('studentinfo/') &&
+      route !== 'studentinfo/studentendexamresult/getstudentinternalmarks' &&
+      route !== 'studentinfo/studentprofileinfo/viewprofileindi' &&
+      route !== 'studentinfo/studentdisciplineinfo/tab_index_personal' &&
+      route !== 'studentinfo/studentcoursemappingmasterinfoview/tab_index_personal'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function usesPaymentsSubRouteGet(method: string, targetUrl: string): boolean {
   try {
     const target = new URL(targetUrl);

@@ -14,15 +14,16 @@ import {
   resolveAdjacentSwipeTarget,
 } from '../lib/client/mobile_navigation_core.mjs';
 
-test('single source of truth main navigation tabs match exact 8-tab order', () => {
+test('single source of truth main navigation tabs match exact 9-tab grouped order', () => {
   assert.deepEqual(MAIN_WORKSPACE_TABS, [
     'overview',
+    'timetable',
     'attendance',
+    'internals',
     'cgpa',
     'seating',
-    'timetable',
-    'profile',
     'payments',
+    'profile',
     'settings',
   ]);
 });
@@ -59,7 +60,7 @@ test('adjacent swipe steps through nested Profile sub-tabs cleanly and never wra
     null,
   );
 
-  // Forward inside Profile moves Overview -> Discipline -> Courses -> Fee Payments cleanly
+  // Forward inside Profile moves Overview -> Discipline -> Courses -> Settings cleanly
   assert.deepEqual(
     resolveAdjacentSwipeTarget({ currentView: 'profile', currentSubTab: 'overview', direction: 'next' }),
     { view: 'profile', subTab: 'discipline', isInternalTransition: true },
@@ -70,17 +71,17 @@ test('adjacent swipe steps through nested Profile sub-tabs cleanly and never wra
   );
   assert.deepEqual(
     resolveAdjacentSwipeTarget({ currentView: 'profile', currentSubTab: 'courses', direction: 'next' }),
-    { view: 'payments', isInternalTransition: false },
+    { view: 'settings', isInternalTransition: false },
   );
 
-  // Backward inside Profile moves Courses -> Discipline -> Overview -> Timetable cleanly
+  // Backward inside Profile moves Courses -> Discipline -> Overview -> Fee Payments cleanly
   assert.deepEqual(
     resolveAdjacentSwipeTarget({ currentView: 'profile', currentSubTab: 'courses', direction: 'prev' }),
     { view: 'profile', subTab: 'discipline', isInternalTransition: true },
   );
   assert.deepEqual(
     resolveAdjacentSwipeTarget({ currentView: 'profile', currentSubTab: 'overview', direction: 'prev' }),
-    { view: 'timetable', isInternalTransition: false },
+    { view: 'payments', isInternalTransition: false },
   );
 
   // Dynamic enabled tab list excludes unavailable tabs without hardcoding

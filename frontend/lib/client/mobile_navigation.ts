@@ -1,6 +1,7 @@
 import {
   BookOpen,
   CalendarDays,
+  ClipboardList,
   Clock3,
   GraduationCap,
   LayoutDashboard,
@@ -35,55 +36,74 @@ export {
   type ProfileSubTabId,
 } from './mobile_navigation_core.mjs';
 
+export type WorkspaceNavGroupId = 'MAIN' | 'FINANCIAL' | 'ACCOUNT';
+
 export type WorkspaceNavItem = {
   id: MainWorkspaceTabId;
   label: string;
   hint: string;
+  group: WorkspaceNavGroupId;
   icon: typeof LayoutDashboard;
+  badge?: string;
 };
 
 const NAV_METADATA: Record<
   MainWorkspaceTabId,
-  { label: string; hint: string; icon: typeof LayoutDashboard }
+  { label: string; hint: string; group: WorkspaceNavGroupId; icon: typeof LayoutDashboard; badge?: string }
 > = {
   overview: {
     label: 'Overview',
     hint: 'Dashboard summary & today',
+    group: 'MAIN',
     icon: LayoutDashboard,
+  },
+  timetable: {
+    label: 'Timetable',
+    hint: 'Weekly schedule & rooms',
+    group: 'MAIN',
+    icon: Clock3,
   },
   attendance: {
     label: 'Attendance',
     hint: 'LTPS counts & target planner',
+    group: 'MAIN',
     icon: BookOpen,
+  },
+  internals: {
+    label: 'Internal Marks',
+    hint: 'Course internals & components',
+    group: 'MAIN',
+    icon: ClipboardList,
+    badge: 'BETA',
   },
   cgpa: {
     label: 'CGPA',
     hint: 'Grades & credit progress',
+    group: 'MAIN',
     icon: GraduationCap,
   },
   seating: {
     label: 'Exam Seating',
     hint: 'Exam dates, slots & rooms',
+    group: 'MAIN',
     icon: CalendarDays,
-  },
-  timetable: {
-    label: 'Timetable',
-    hint: 'Weekly schedule & rooms',
-    icon: Clock3,
-  },
-  profile: {
-    label: 'Profile',
-    hint: 'Student details, discipline & courses',
-    icon: UserRound,
   },
   payments: {
     label: 'Fee Payments',
     hint: 'Fee orders, status & receipts',
+    group: 'FINANCIAL',
     icon: Wallet,
+  },
+  profile: {
+    label: 'Profile',
+    hint: 'Student details, discipline & courses',
+    group: 'ACCOUNT',
+    icon: UserRound,
   },
   settings: {
     label: 'Settings',
     hint: 'Profile, semester & theme',
+    group: 'ACCOUNT',
     icon: Settings2,
   },
 };
@@ -94,3 +114,11 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = MAIN_WORKSPACE_T
     ...NAV_METADATA[id],
   }),
 );
+
+export const WORKSPACE_NAV_GROUPS: ReadonlyArray<{
+  group: WorkspaceNavGroupId;
+  items: readonly WorkspaceNavItem[];
+}> = (['MAIN', 'FINANCIAL', 'ACCOUNT'] as const).map((group) => ({
+  group,
+  items: WORKSPACE_NAV_ITEMS.filter((item) => item.group === group),
+}));
