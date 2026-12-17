@@ -1,4 +1,4 @@
-import { load } from 'cheerio';
+import { load } from 'cheerio/slim';
 
 /** Return only academic results; do not forward student names, IDs, CSRF or HTML. */
 export type CGPACourse = {
@@ -45,7 +45,7 @@ export function parseCGPA(html:string,authenticatedStudentId:string):CGPAReport 
   const headers=table.find('thead th').map((_,th)=>clean($(th).text()).toLowerCase()).get();
   const col=(label:string)=>headers.indexOf(label);
   const courses:CGPACourse[]=[];
-  table.find('tbody tr').each((_,tr)=>{
+  table.children('tbody').children('tr').add(table.children('tr')).each((_,tr)=>{
     const cells=$(tr).children('td').map((_,td)=>clean($(td).text())).get();
     if(!cells.length||cells.every(cell=>!cell))return;
     if(cells.length<headers.length)throw new Error('Incomplete CGPA grade row');
