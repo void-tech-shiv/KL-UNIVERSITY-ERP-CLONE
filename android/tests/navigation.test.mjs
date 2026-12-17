@@ -31,6 +31,7 @@ function fixture(origin = 'https://klcampus.codedev.co.in') {
     dataset: {}, querySelectorAll: () => buttons,
     removeAttribute(key) { if (key === 'data-kl-dock') delete this.dataset.klDock; },
     querySelector(key) {
+      if (key === '.at-workspace') return { set scrollTop(value) { assert.equal(value, 0); state.scrolls++; } };
       if (key.includes('aria-modal')) return state.modal;
       if (key.includes('data-kl-tab="Overview"')) return buttons[0];
       if (key === '.at-home-stat--attendance') return state.index === 0 ? stat : null;
@@ -42,7 +43,7 @@ function fixture(origin = 'https://klcampus.codedev.co.in') {
     querySelector: () => state.signedIn ? app : null,
     createElementNS: () => ({ setAttribute() {}, appendChild() {} })
   };
-  const window = { matchMedia: () => ({ matches:false }), scrollTo: () => state.scrolls++ };
+  const window = { matchMedia: () => ({ matches:false }), scrollTo: () => assert.fail("Scrolled outer document") };
   const context = vm.createContext({
     document, window, location: { origin }, requestAnimationFrame: callback => callback(),
     MutationObserver: class { constructor(callback) { state.update = callback; } observe() {} },

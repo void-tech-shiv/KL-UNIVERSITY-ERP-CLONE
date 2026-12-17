@@ -95,6 +95,12 @@ public class MainActivity extends Activity {
 
         WebView.setWebContentsDebuggingEnabled(false);
         WebSettings options = browser.getSettings();
+        options.setSupportZoom(false);
+        options.setBuiltInZoomControls(false);
+        options.setDisplayZoomControls(false);
+        options.setUseWideViewPort(false);
+        options.setLoadWithOverviewMode(false);
+        browser.setHorizontalScrollBarEnabled(false);
         options.setJavaScriptEnabled(true);
         options.setDomStorageEnabled(true);
         options.setAllowFileAccess(false);

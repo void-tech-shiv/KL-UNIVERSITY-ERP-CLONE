@@ -95,7 +95,11 @@
     });
     const current = active.dataset.klTab;
     if (app.dataset.klDock !== current) app.dataset.klDock = current;
-    if (lastActive && lastActive !== active) window.scrollTo(0, 0);
+    if (lastActive && lastActive !== active) {
+      const pane = app.querySelector('.at-workspace');
+      if (pane) pane.scrollTop = 0;
+      else window.scrollTo(0, 0);
+    }
     lastActive = active;
 
     // Only reuse a percentage which the authenticated page has actually rendered.

@@ -10,12 +10,12 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId = glassPreview ? 'in.voidtech.attendly.preview' : 'in.voidtech.attendly'
+        applicationId = glassPreview ? 'in.voidtech.attendly.preview071' : 'in.voidtech.attendly'
         minSdk 26
         targetSdk 35
-        versionCode 8
-        versionName = glassPreview ? '0.7.0-preview' : '0.7.0'
-        manifestPlaceholders = [launcherLabel: glassPreview ? "KLAttendly Preview" : "KLAttendly"]
+        versionCode 9
+        versionName = glassPreview ? '0.7.1-preview' : '0.7.1'
+        manifestPlaceholders = [launcherLabel: glassPreview ? "KLAttendly Preview 2" : "KLAttendly"]
     }
 
     compileOptions {
