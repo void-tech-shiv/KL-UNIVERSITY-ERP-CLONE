@@ -1,4 +1,5 @@
 import { dashboardFetch } from './sessionExpiry';
+import { clearErpMemoryCache, fetchWithErpCache } from './erp_memory_cache';
 import type {
   DisciplineResponse,
   ProfileCoursesQuery,
@@ -98,25 +99,44 @@ function isValidCoursesPayload(v: unknown): v is ProfileCoursesResponse {
   );
 }
 
-export async function fetchProfileOverview(signal?: AbortSignal): Promise<ProfileResponse> {
-  const data = await fetchProfileJson<unknown>('/api/profile', signal);
-  if (!isValidProfilePayload(data)) {
-    throw new ProfileApiError('Unexpected profile response format.', 502);
-  }
-  return data;
+export async function fetchProfileOverview(
+  signal?: AbortSignal,
+  forceRefresh = false,
+): Promise<ProfileResponse> {
+  return fetchWithErpCache<ProfileResponse>(
+    'profile:overview',
+    async (internalSignal) => {
+      const data = await fetchProfileJson<unknown>('/api/profile', internalSignal);
+      if (!isValidProfilePayload(data)) {
+        throw new ProfileApiError('Unexpected profile response format.', 502);
+      }
+      return data;
+    },
+    { forceRefresh, staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000, signal },
+  );
 }
 
-export async function fetchProfileDiscipline(signal?: AbortSignal): Promise<DisciplineResponse> {
-  const data = await fetchProfileJson<unknown>('/api/profile/discipline', signal);
-  if (!isValidDisciplinePayload(data)) {
-    throw new ProfileApiError('Unexpected discipline response format.', 502);
-  }
-  return data;
+export async function fetchProfileDiscipline(
+  signal?: AbortSignal,
+  forceRefresh = false,
+): Promise<DisciplineResponse> {
+  return fetchWithErpCache<DisciplineResponse>(
+    'profile:discipline',
+    async (internalSignal) => {
+      const data = await fetchProfileJson<unknown>('/api/profile/discipline', internalSignal);
+      if (!isValidDisciplinePayload(data)) {
+        throw new ProfileApiError('Unexpected discipline response format.', 502);
+      }
+      return data;
+    },
+    { forceRefresh, staleTimeMs: 2 * 60_000, maxAgeMs: 10 * 60_000, signal },
+  );
 }
 
 export async function fetchProfileCourses(
   query: ProfileCoursesQuery = {},
   signal?: AbortSignal,
+  forceRefresh = false,
 ): Promise<ProfileCoursesResponse> {
   const params = new URLSearchParams();
   if (query.search?.trim()) params.set('search', query.search.trim());
@@ -126,14 +146,24 @@ export async function fetchProfileCourses(
   if (query.page && query.page >= 1) params.set('page', String(query.page));
   if (query.pageSize && query.pageSize >= 1) params.set('pageSize', String(query.pageSize));
   const qs = params.toString();
-  const data = await fetchProfileJson<unknown>('/api/profile/courses' + (qs ? '?' + qs : ''), signal);
-  if (!isValidCoursesPayload(data)) {
-    throw new ProfileApiError('Unexpected profile courses response format.', 502);
-  }
-  return data;
+  return fetchWithErpCache<ProfileCoursesResponse>(
+    `profile:courses:${qs}`,
+    async (internalSignal) => {
+      const data = await fetchProfileJson<unknown>(
+        '/api/profile/courses' + (qs ? '?' + qs : ''),
+        internalSignal,
+      );
+      if (!isValidCoursesPayload(data)) {
+        throw new ProfileApiError('Unexpected profile courses response format.', 502);
+      }
+      return data;
+    },
+    { forceRefresh, staleTimeMs: 3 * 60_000, maxAgeMs: 10 * 60_000, signal },
+  );
 }
 
 export function clearProfileSessionMemory() {
-  // Profile, discipline and registered course state lives strictly in mounted component state
-  // (never persisted in localStorage, sessionStorage or IndexedDB) and is wiped on unmount.
+  // Profile, discipline and registered course state lives strictly in memory
+  // and is wiped immediately on logout, session expiration, or account switching.
+  clearErpMemoryCache();
 }

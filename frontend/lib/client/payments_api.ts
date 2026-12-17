@@ -1,4 +1,5 @@
 import { dashboardFetch } from './sessionExpiry';
+import { fetchWithErpCache } from './erp_memory_cache';
 import type {
   PaymentDetailsResponse,
   PaymentLiveStatusResponse,
@@ -60,15 +61,21 @@ function isValidPaymentsPayload(v: unknown): v is PaymentsResponse {
 export async function fetchPaymentsHistory(
   preferredYear = '',
   signal?: AbortSignal,
+  forceRefresh = false,
 ): Promise<PaymentsResponse> {
-  const qs = preferredYear.trim()
-    ? `?preferredYear=${encodeURIComponent(preferredYear.trim())}`
-    : '';
-  const data = await fetchPaymentJson<unknown>(`/api/erp/payments${qs}`, signal);
-  if (!isValidPaymentsPayload(data)) {
-    throw new PaymentsApiError('Unable to load payment history. Please try again.', 502);
-  }
-  return data;
+  const normalizedYear = preferredYear.trim();
+  const qs = normalizedYear ? `?preferredYear=${encodeURIComponent(normalizedYear)}` : '';
+  return fetchWithErpCache<PaymentsResponse>(
+    `payments:history:${normalizedYear}`,
+    async (internalSignal) => {
+      const data = await fetchPaymentJson<unknown>(`/api/erp/payments${qs}`, internalSignal);
+      if (!isValidPaymentsPayload(data)) {
+        throw new PaymentsApiError('Unable to load payment history. Please try again.', 502);
+      }
+      return data;
+    },
+    { forceRefresh, staleTimeMs: 2 * 60_000, maxAgeMs: 10 * 60_000, signal },
+  );
 }
 
 export async function fetchPaymentDetails(

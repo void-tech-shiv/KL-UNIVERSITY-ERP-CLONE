@@ -69,8 +69,8 @@ test('Settings is wired into sidebar and Overview via shared props',()=>{
   const shell=readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.meta.url),'utf8');
   const overview=readFileSync(new URL('../screens/OverviewScreen.tsx',import.meta.url),'utf8');
   const timetable=readFileSync(new URL('../screens/TimetableScreen.tsx',import.meta.url),'utf8');
-  assert.match(shell,/view==='settings' \? <SettingsScreen/);
-  assert.match(shell,/>Settings<\/span>/);
+  assert.match(shell,/visitedViews\.has\('settings'\)[\s\S]*<SettingsScreen/);
+  assert.match(shell,/WORKSPACE_NAV_ITEMS\.map/);
   assert.match(shell,/preferences=\{activePreferences\}/);
   assert.match(shell,/onSave=\{savePreferences\}/);
   assert.match(shell,/nickname=\{activePreferences\.nickname\}/);
@@ -78,7 +78,7 @@ test('Settings is wired into sidebar and Overview via shared props',()=>{
   assert.doesNotMatch(shell,/onNicknameChange=\{nickname=>savePreferences/);
   assert.match(overview,/nickname \|\| studentName \|\| 'Student'/);
   assert.doesNotMatch(overview,/editingNickname|onNicknameChange/);
-  assert.match(shell,/onCgpaVisibilityChange=\{showCgpa=>savePreferences/);
+  assert.match(shell,/onCgpaVisibilityChange=\{handleCgpaVisibilityChange\}/);
   assert.match(timetable,/currentYear=''/);
   assert.match(timetable,/data\.years\.find\(x=>x\.label===currentYear\)/);
   assert.match(overview,/if\(!cgpaVisible\|\|!readyForCGPA\)return;/);

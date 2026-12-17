@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { BookOpen, CalendarDays, Clock3, MapPin } from 'lucide-react';
 
 export type ExamSeatItem = {
@@ -23,7 +24,7 @@ export function formatExamDateParts(date: string) {
   };
 }
 
-export function ExamCard({
+export const ExamCard = memo(function ExamCard({
   seat,
   courseName,
   isUpcoming,
@@ -68,4 +69,4 @@ export function ExamCard({
       </div>
     </article>
   );
-}
+});

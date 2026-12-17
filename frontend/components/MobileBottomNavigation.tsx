@@ -1,32 +1,19 @@
 'use client';
 
-import {
-  BookOpen, CalendarDays, Clock3, GraduationCap, LayoutDashboard, Settings2, UserRound, Wallet,
-} from 'lucide-react';
-import type { WorkspaceTab } from './TopNavbar';
+import { memo } from 'react';
+import { WORKSPACE_NAV_ITEMS, type MainWorkspaceTabId } from '../lib/client/mobile_navigation';
 
-const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string; icon: typeof LayoutDashboard }> = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'attendance', label: 'Attendance', icon: BookOpen },
-  { id: 'cgpa', label: 'CGPA', icon: GraduationCap },
-  { id: 'seating', label: 'Exam Seating', icon: CalendarDays },
-  { id: 'timetable', label: 'Timetable', icon: Clock3 },
-  { id: 'profile', label: 'Profile', icon: UserRound },
-  { id: 'payments', label: 'Fee Payments', icon: Wallet },
-  { id: 'settings', label: 'Settings', icon: Settings2 },
-];
-
-export function MobileBottomNavigation({
+export const MobileBottomNavigation = memo(function MobileBottomNavigation({
   active,
   onChange,
 }: {
-  active: WorkspaceTab;
-  onChange: (next: WorkspaceTab) => void;
+  active: MainWorkspaceTabId;
+  onChange: (next: MainWorkspaceTabId) => void;
 }) {
   return (
     <nav className="at-mobile-dock" aria-label="Mobile bottom navigation">
       <div className="at-mobile-dock-inner">
-        {NAV_ITEMS.map((item) => {
+        {WORKSPACE_NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = active === item.id;
           return (
@@ -46,4 +33,4 @@ export function MobileBottomNavigation({
       </div>
     </nav>
   );
-}
+});

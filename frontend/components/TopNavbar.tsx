@@ -1,36 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen, CalendarDays, Clock3, GraduationCap, LayoutDashboard,
-  Moon, RefreshCw, Search, Settings2, Sun, UserRound, Wallet, X,
+  BookOpen, Moon, RefreshCw, Search, Sun, X,
 } from 'lucide-react';
 import type { Course } from '../lib/calculator';
+import {
+  WORKSPACE_NAV_ITEMS,
+  type MainWorkspaceTabId,
+} from '../lib/client/mobile_navigation';
 import { AvatarMedia } from './profile/ProfileAvatar';
 import { useTheme } from './ThemeProvider';
 
-export type WorkspaceTab =
-  | 'overview'
-  | 'attendance'
-  | 'cgpa'
-  | 'seating'
-  | 'timetable'
-  | 'profile'
-  | 'payments'
-  | 'settings';
+export type WorkspaceTab = MainWorkspaceTabId;
 
-const SECTION_LINKS: Array<{ id: WorkspaceTab; label: string; hint: string }> = [
-  { id: 'overview', label: 'Overview', hint: 'Dashboard summary & today' },
-  { id: 'attendance', label: 'Attendance', hint: 'LTPS counts & target planner' },
-  { id: 'cgpa', label: 'CGPA', hint: 'Grades & credit progress' },
-  { id: 'seating', label: 'Exam Seating', hint: 'Exam dates, slots & rooms' },
-  { id: 'timetable', label: 'Timetable', hint: 'Weekly schedule & rooms' },
-  { id: 'profile', label: 'Profile', hint: 'Student details, discipline & courses' },
-  { id: 'payments', label: 'Fee Payments', hint: 'Fee orders, status & receipts' },
-  { id: 'settings', label: 'Settings', hint: 'Profile, semester & theme' },
-];
-
-export function TopNavbar({
+export const TopNavbar = memo(function TopNavbar({
   greeting,
   dateLabel,
   displayName,
@@ -64,14 +48,19 @@ export function TopNavbar({
         setOpen(false);
       }
     };
+    const onCloseDropdown = () => setOpen(false);
     document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
+    window.addEventListener('attendly:close-dropdown', onCloseDropdown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('attendly:close-dropdown', onCloseDropdown);
+    };
   }, []);
 
   const results = useMemo(() => {
     const term = query.trim().toLowerCase();
-    if (!term) return { sections: SECTION_LINKS.slice(0, 4), courses: [] as Course[] };
-    const sections = SECTION_LINKS.filter(
+    if (!term) return { sections: WORKSPACE_NAV_ITEMS.slice(0, 4), courses: [] as Course[] };
+    const sections = WORKSPACE_NAV_ITEMS.filter(
       (s) => s.label.toLowerCase().includes(term) || s.hint.toLowerCase().includes(term),
     );
     const matchingCourses = courses
@@ -92,7 +81,10 @@ export function TopNavbar({
       </div>
 
       <div className="at-topbar-right">
-        <div className="at-quick-search" ref={searchRef}>
+        <div
+          className="at-quick-search"
+          ref={searchRef}
+          data-dropdown-open={open ? 'true' : 'false'}>
           <Search size={15} className="at-quick-search-icon" aria-hidden="true" />
           <input
             type="search"
@@ -128,30 +120,26 @@ export function TopNavbar({
               {results.sections.length > 0 && (
                 <div className="at-quick-search-group">
                   <span>Sections</span>
-                  {results.sections.map((section) => (
-                    <button
-                      key={section.id}
-                      type="button"
-                      className="at-quick-search-item"
-                      onClick={() => {
-                        onNavigate(section.id);
-                        setOpen(false);
-                        setQuery('');
-                      }}>
-                      {section.id === 'overview' && <LayoutDashboard size={15} />}
-                      {section.id === 'attendance' && <BookOpen size={15} />}
-                      {section.id === 'cgpa' && <GraduationCap size={15} />}
-                      {section.id === 'seating' && <CalendarDays size={15} />}
-                      {section.id === 'timetable' && <Clock3 size={15} />}
-                      {section.id === 'profile' && <UserRound size={15} />}
-                      {section.id === 'payments' && <Wallet size={15} />}
-                      {section.id === 'settings' && <Settings2 size={15} />}
-                      <div>
-                        <strong>{section.label}</strong>
-                        <small>{section.hint}</small>
-                      </div>
-                    </button>
-                  ))}
+                  {results.sections.map((section) => {
+                    const SectionIcon = section.icon;
+                    return (
+                      <button
+                        key={section.id}
+                        type="button"
+                        className="at-quick-search-item"
+                        onClick={() => {
+                          onNavigate(section.id);
+                          setOpen(false);
+                          setQuery('');
+                        }}>
+                        <SectionIcon size={15} />
+                        <div>
+                          <strong>{section.label}</strong>
+                          <small>{section.hint}</small>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
               {results.courses.length > 0 && (
@@ -228,4 +216,4 @@ export function TopNavbar({
       </div>
     </header>
   );
-}
+});

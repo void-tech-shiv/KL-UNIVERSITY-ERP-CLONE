@@ -15,7 +15,7 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
 };
 
-const themeInitScript = `(function(){try{var m=localStorage.getItem('klattendly.appearance.v1');var r=(m==='dark'||m==='light')?m:(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.theme=r;document.documentElement.style.colorScheme=r;}catch(e){}})();`;
+const themeInitScript = `(function(){try{var m=localStorage.getItem('klattendly.appearance.v1');var r=(m==='dark'||m==='light')?m:(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.theme=r;document.documentElement.style.colorScheme=r;var p=localStorage.getItem('klattendly.performance.v1');if(p==='high'||p==='battery'||p==='auto'){document.documentElement.dataset.perf=p;}}catch(e){}})();`;
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (

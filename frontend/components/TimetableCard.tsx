@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { Clock3, MapPin } from 'lucide-react';
 import {
   LTPS_LABELS, sessionReferenceTime, sessionSlotLabel, type ClassSession,
@@ -7,7 +8,7 @@ import {
 
 export type ClassLiveStatus = 'ongoing' | 'next' | 'upcoming' | 'completed' | null;
 
-export function TimetableCard({
+export const TimetableCard = memo(function TimetableCard({
   session,
   subjectName,
   periodsInferred,
@@ -72,4 +73,4 @@ export function TimetableCard({
       </div>
     </article>
   );
-}
+});

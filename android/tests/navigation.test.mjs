@@ -142,3 +142,26 @@ test('Back dismisses CAPTCHA modal on login screen and remembers credentials acr
   assert.match(themeCss, /\.at-captcha-modal-backdrop/);
   assert.match(themeCss, /\.at-captcha-modal\b/);
 });
+
+test('MainActivity integrates AndroidX OnBackPressedDispatcher, keyboard check, and double-back toast', () => {
+  const java = readFileSync(
+    new URL('../app/src/main/java/in/voidtech/attendly/MainActivity.java', import.meta.url),
+    'utf8',
+  );
+  const manifest = readFileSync(new URL('../app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  assert.match(java, /extends ComponentActivity/);
+  assert.match(java, /getOnBackPressedDispatcher\(\)\.addCallback/);
+  assert.match(java, /dismissSoftKeyboardIfVisible/);
+  assert.match(java, /Press back again to exit/);
+  assert.match(java, /DOUBLE_BACK_EXIT_MS = 2000L/);
+  assert.match(java, /__attendlyHandleBack/);
+  assert.match(java, /clearHistory\(\)/);
+  assert.match(java, /FLAG_HARDWARE_ACCELERATED/);
+  assert.match(java, /preferredDisplayModeId/);
+  assert.match(java, /setPerformanceMode/);
+  assert.match(java, /performHaptic/);
+  assert.match(java, /onTrimMemory/);
+  assert.match(manifest, /android:enableOnBackInvokedCallback="true"/);
+  assert.match(manifest, /android:hardwareAccelerated="true"/);
+  assert.match(manifest, /android:configChanges=/);
+});

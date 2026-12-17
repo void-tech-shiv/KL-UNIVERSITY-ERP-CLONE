@@ -99,9 +99,12 @@
     const current = active.dataset.klTab;
     if (app.dataset.klDock !== current) app.dataset.klDock = current;
     if (lastActive && lastActive !== active) {
-      const pane = app.querySelector('.at-workspace');
-      if (pane) pane.scrollTop = 0;
-      else window.scrollTo(0, 0);
+      // Preserve scroll positions when the React workspace manages chronological history itself.
+      if (typeof window.__attendlyHandleBack !== 'function') {
+        const pane = app.querySelector('.at-workspace');
+        if (pane) pane.scrollTop = 0;
+        else window.scrollTo(0, 0);
+      }
     }
     lastActive = active;
 
@@ -118,9 +121,11 @@
     addAppearance(app.querySelector('.at-settings'));
   }
 
-  // MainActivity invokes this on Android Back. Let the normal WebView back
-  // stack handle sign-in, open dialogs and the top-level Overview screen.
+  // Fallback chronological drawer back helper for older hosted builds without __attendlyHandleBack.
   window.__attendlyCloseDrawer = function () {
+    if (typeof window.__attendlyHandleBack === 'function') {
+      return window.__attendlyHandleBack() === 'HANDLED';
+    }
     const app = document.querySelector('.at-app[data-kl-dock]');
     if (!app) {
       const closeModal = document.querySelector('.at-captcha-modal-close');
@@ -139,9 +144,14 @@
 
   let queued = false;
   function schedule() {
-    if (queued) return;
+    if (queued || document.hidden) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; refresh(); });
+  }
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) schedule();
+    }, { passive: true });
   }
   new MutationObserver(schedule).observe(document.body, {
     childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current', 'style', 'class']

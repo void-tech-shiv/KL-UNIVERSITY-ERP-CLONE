@@ -1,9 +1,12 @@
 'use client';
 
 import { dashboardFetch } from '../lib/client/sessionExpiry';
+import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
+import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildCourseNames } from '../lib/course_catalog';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import {
   ArrowRight, BookOpen, CalendarDays, Clock3, Eye, EyeOff,
   GraduationCap, RefreshCw, ShieldCheck, Target, Ticket,
@@ -189,7 +192,7 @@ function classifySessionStatus(
   return 'upcoming';
 }
 
-export default function OverviewScreen({
+export default memo(function OverviewScreen({
   studentId,
   terms,
   year,
@@ -211,7 +214,7 @@ export default function OverviewScreen({
   onRefreshAttendance,
   onNavigate,
 }: Props) {
-  const [now, setNow] = useState<Date | null>(null);
+  const now = useVisibleMinuteClock(studentId);
   const [timetable, setTimetable] = useState<{ key: string; value: TimetablePayload } | null>(null);
   const [loadingTimetable, setLoadingTimetable] = useState(false);
   const [timetableError, setTimetableError] = useState('');
@@ -231,45 +234,41 @@ export default function OverviewScreen({
     setLocalTarget(target);
   }, [target]);
 
-  useEffect(() => {
-    setNow(new Date());
-    const clock = window.setInterval(() => setNow(new Date()), 60_000);
-    return () => window.clearInterval(clock);
-  }, [studentId]);
-
   const currentKey = year + '|' + semester;
   const shownAttendance=attendance&&attendance.academicYear===year&&
     attendance.semester===semester?attendance:null;
 
+  const courseTotalsList = useMemo(() => {
+    if (!shownAttendance) return [];
+    return shownAttendance.courses.map((course) => ({ course, summary: totals(course) }));
+  }, [shownAttendance]);
+
   const attendanceTotals = useMemo(() => {
     if (!shownAttendance) return null;
-    const rows = shownAttendance.courses.map(totals);
-    const attended = rows.reduce((sum, row) => sum + row.a, 0);
-    const conducted = rows.reduce((sum, row) => sum + row.t, 0);
+    const attended = courseTotalsList.reduce((sum, item) => sum + item.summary.a, 0);
+    const conducted = courseTotalsList.reduce((sum, item) => sum + item.summary.t, 0);
     return {
       percent: conducted ? (attended / conducted) * 100 : null,
-      subjects: shownAttendance.courses.length,
+      subjects: courseTotalsList.length,
       attended,
       conducted,
     };
-  }, [shownAttendance]);
+  }, [shownAttendance, courseTotalsList]);
 
   const sortedCourses = useMemo(() => {
-    if (!shownAttendance) return [];
-    return [...shownAttendance.courses].sort((a, b) => {
-      const pa = totals(a).percentage ?? -1;
-      const pb = totals(b).percentage ?? -1;
-      return pa - pb;
-    });
-  }, [shownAttendance]);
+    if (!courseTotalsList.length) return [];
+    return [...courseTotalsList]
+      .sort((a, b) => (a.summary.percentage ?? -1) - (b.summary.percentage ?? -1))
+      .map((item) => item.course);
+  }, [courseTotalsList]);
 
   const coursesBelowTarget = useMemo(
     () =>
-      sortedCourses.filter((c) => {
-        const pct = totals(c).percentage;
-        return pct !== null && pct < localTarget;
-      }),
-    [sortedCourses, localTarget],
+      courseTotalsList
+        .filter((item) => item.summary.percentage !== null && item.summary.percentage < localTarget)
+        .sort((a, b) => (a.summary.percentage ?? -1) - (b.summary.percentage ?? -1))
+        .map((item) => item.course),
+    [courseTotalsList, localTarget],
   );
 
   const courseNames = useMemo(
@@ -326,7 +325,11 @@ export default function OverviewScreen({
       // Sequential requests avoid concurrent upstream ERP session/cookie rotations.
       // A failed attendance request does not prevent the timetable being loaded.
       await onRefreshAttendance();
-      const rawOptions = await getJson('/api/erp/timetable/terms');
+      const rawOptions = await fetchWithErpCache<unknown>(
+        'timetable:terms',
+        (innerSignal) => getJson('/api/erp/timetable/terms', innerSignal),
+        { staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000 },
+      );
       if (!isOptions(rawOptions)) throw new Error('ERP returned invalid timetable session options.');
       const y = rawOptions.years.find((x) => x.label === year);
       const s = rawOptions.semesters.find((x) => x.label === semester);
@@ -370,15 +373,22 @@ export default function OverviewScreen({
     refreshOverview,
   ]);
 
+  const awaitingTerms = attendanceBusy && !terms;
+
   useEffect(() => {
     if(!cgpaVisible||!readyForCGPA)return;
+    if (awaitingTerms) return;
     const controller = new AbortController();
     async function fetchCGPA() {
       setCgpa(null);
       setCgpaError('');
       setCgpaLoading(true);
       try {
-        const raw = await getJson('/api/erp/cgpa',controller.signal);
+        const raw = await fetchWithErpCache<unknown>(
+          'erp:cgpa',
+          (innerSignal) => getJson('/api/erp/cgpa', innerSignal),
+          { staleTimeMs: 3 * 60_000, maxAgeMs: 12 * 60_000, signal: controller.signal },
+        );
         const v =
           raw && typeof raw === 'object' && 'source' in raw && 'cgpa' in raw
             ? (raw as { source: unknown; cgpa: unknown })
@@ -401,25 +411,32 @@ export default function OverviewScreen({
     }
     void fetchCGPA();
     return () => controller.abort();
-  }, [cgpaVisible, readyForCGPA, studentId]);
+  }, [cgpaVisible, readyForCGPA, studentId, awaitingTerms]);
+
+  const onSeatingLoadedRef = useRef(onSeatingLoaded);
+  onSeatingLoadedRef.current = onSeatingLoaded;
 
   useEffect(() => {
     if (!readyForCGPA || cgpaLoading || seatingLoaded) return;
     const controller = new AbortController();
-    void getJson('/api/erp/seating', controller.signal)
+    void fetchWithErpCache<unknown>(
+      'erp:seating',
+      (innerSignal) => getJson('/api/erp/seating', innerSignal),
+      { staleTimeMs: 3 * 60_000, maxAgeMs: 12 * 60_000, signal: controller.signal },
+    )
       .then((raw) => {
         if (controller.signal.aborted) return;
         if (isSeatingRecords(raw)) {
           setSeating(raw.records);
           setSeatingLoaded(true);
-          onSeatingLoaded?.(raw.records);
+          onSeatingLoadedRef.current?.(raw.records);
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) setSeatingLoaded(true);
       });
     return () => controller.abort();
-  }, [readyForCGPA, cgpaLoading, seatingLoaded, onSeatingLoaded]);
+  }, [readyForCGPA, cgpaLoading, seatingLoaded]);
 
   function toggleCGPA() {
     if (cgpaVisible) {
@@ -877,4 +894,4 @@ export default function OverviewScreen({
       </div>
     </div>
   );
-}
+});

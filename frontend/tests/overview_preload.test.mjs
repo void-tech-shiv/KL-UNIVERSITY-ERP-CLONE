@@ -13,7 +13,7 @@ test('saved current semester triggers real Overview preloading without button cl
   assert.match(overview,/autoStarted\.current\.add\(currentKey\)/);
   assert.match(overview,/void refreshOverview\(\)/);
   assert.match(overview,/await onRefreshAttendance\(\)/);
-  assert.match(overview,/getJson\('\/api\/erp\/timetable\/terms'\)/);
+  assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/timetable\/terms/);
   assert.match(overview,/getJson\('\/api\/erp\/timetable\?'\+params\.toString\(\)\)/);
   assert.match(overview,/onClick=\{\(\)=>void refreshOverview\(\)\}/);
 });
@@ -28,7 +28,7 @@ test('does not preload a missing, invalid, or unsaved academic term',()=>{
 });
 
 test('Overview shows only the saved nickname, year and semester; Settings owns editing',()=>{
-  assert.match(workspace,/writeStudentPreferences\(window\.localStorage,studentId,clean\)/);
+  assert.match(workspace,/writeStudentPreferences\(window\.localStorage,\s*studentId,\s*clean\)/);
   assert.match(overview,/nickname \|\| studentName \|\| 'Student'/);
   assert.match(overview,/\{year\|\|'Not configured'\}/);
   assert.match(overview,/\{semester\|\|'Not configured'\}/);
@@ -54,7 +54,7 @@ test('CGPA remains masked by default, reveals only when opted in, and fetch is s
   assert.match(overview,/const cgpaVisible=showCgpa/);
   assert.match(overview,/const readyForCGPA=!autoLoadCurrentSession\|\|!canSync\|\|autoCompleteKey===currentKey/);
   assert.match(overview,/if\(!cgpaVisible\|\|!readyForCGPA\)return;/);
-  assert.match(overview,/getJson\('\/api\/erp\/cgpa',controller\.signal\)/);
+  assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/cgpa'[\s\S]*signal:\s*controller\.signal/);
   assert.match(overview,/onCgpaVisibilityChange\(!cgpaVisible\)/);
   assert.match(overview,/\{!cgpaVisible\?'••••'/);
 });
@@ -64,7 +64,7 @@ test('today classes and attendance are filtered by saved semester and local week
   assert.match(overview,/attendance\.semester===semester\?attendance:null/);
   assert.match(overview,/groupTimetableSessions\(liveTimetable\.classes,localDay\)/);
   assert.match(overview,/const localDay=now\?todayKey\(now\):null/);
-  assert.match(overview,/shownAttendance\.courses\.map\(totals\)/);
+  assert.match(overview,/shownAttendance\.courses\.map\(\(course\)\s*=>\s*\(\{\s*course,\s*summary:\s*totals\(course\)\s*\}\)\)/);
   assert.match(workspace,/selectedDisplay=display&&display\.academicYear===year&&display\.semester===semester/);
 });
 

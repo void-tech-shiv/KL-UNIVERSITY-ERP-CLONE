@@ -1,7 +1,9 @@
 'use client';
 
 import { dashboardFetch } from '../lib/client/sessionExpiry';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
+import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Clock3, MapPin, RefreshCw, ShieldCheck } from 'lucide-react';
 import {
   DAY_NAMES, groupTimetableSessions, LTPS_LABELS, REFERENCE_SLOT_TIMES,
@@ -101,7 +103,7 @@ function parseMinutes(label: string): number {
   return hours * 60 + mins;
 }
 
-export default function TimetableScreen({
+export default memo(function TimetableScreen({
   currentYear='',
   currentSemester='',
   courseNames,
@@ -118,20 +120,18 @@ export default function TimetableScreen({
   const [error, setError] = useState('');
   const [activeDay, setActiveDay] = useState('all');
   const [desktopMode, setDesktopMode] = useState<'grid' | 'cards'>('grid');
-  const [now, setNow] = useState<Date | null>(null);
-
-  useEffect(() => {
-    setNow(new Date());
-    const timer = window.setInterval(() => setNow(new Date()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const now = useVisibleMinuteClock();
 
   const loadTerms = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, forceRefresh = false) => {
       setLoading('terms');
       setError('');
       try {
-        const data = await get<unknown>('/api/erp/timetable/terms', signal);
+        const data = await fetchWithErpCache<unknown>(
+          'timetable:terms',
+          (innerSignal) => get<unknown>('/api/erp/timetable/terms', innerSignal),
+          { forceRefresh, staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000, signal },
+        );
         if (!isTerms(data)) throw new Error('Invalid timetable session options from ERP.');
         if (signal?.aborted) return;
         setTerms(data);
@@ -326,7 +326,7 @@ export default function TimetableScreen({
             aria-label="Reload timetable terms"
             title="Reload timetable terms"
             disabled={busy}
-            onClick={() => void loadTerms()}>
+            onClick={() => void loadTerms(undefined, true)}>
             <RefreshCw size={17} />
           </button>
         </div>
@@ -552,4 +552,4 @@ export default function TimetableScreen({
       )}
     </div>
   );
-}
+});
