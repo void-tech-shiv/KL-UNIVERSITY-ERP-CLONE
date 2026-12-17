@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../components/ThemeProvider';
 import { onSessionExpiry } from '../lib/client/sessionExpiry';
+import { clearProfileSessionMemory } from '../lib/client/profile_api';
 import {
   clearSavedCredentials, readRememberedStudentId, readSavedCredentials,
   saveRememberedStudentId, writeSavedCredentials, type SavedCredentials,
@@ -130,7 +131,11 @@ export default function Home() {
       })
       .catch((err) => {
         if (!active) return;
-        setStage(err instanceof ApiError && err.status === 503 ? 'unavailable' : 'initial');
+        const isPrivatePreviewGate =
+          err instanceof ApiError &&
+          err.status === 503 &&
+          err.message === 'Private ERP testing is unavailable';
+        setStage(isPrivatePreviewGate ? 'unavailable' : 'initial');
         setError(err instanceof Error ? err.message : 'Could not check your session.');
       });
     return () => {
@@ -150,6 +155,7 @@ export default function Home() {
       setConsent(false);
       setShowPassword(false);
       setCsrf('');
+      clearProfileSessionMemory();
       setStage('initial');
       if (creds) {
         void startChallenge('Your ERP session expired. Enter the verification code to continue.');
@@ -196,7 +202,11 @@ export default function Home() {
       setStage('challenge');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load the verification image.');
-      setStage(err instanceof ApiError && err.status === 503 ? 'unavailable' : 'initial');
+      const isPrivatePreviewGate =
+        err instanceof ApiError &&
+        err.status === 503 &&
+        err.message === 'Private ERP testing is unavailable';
+      setStage(isPrivatePreviewGate ? 'unavailable' : 'initial');
     } finally {
       setBusy(false);
     }
@@ -323,6 +333,7 @@ export default function Home() {
       // Import only after successful logout to avoid storing any ERP tokens in the browser.
       const { clearERP } = await import('../lib/client/erp_cache');
       await clearERP().catch(() => {});
+      clearProfileSessionMemory();
       const creds = readSavedCredentials();
       const savedId = creds?.studentId || readRememberedStudentId();
       setSavedCreds(creds);

@@ -22,14 +22,72 @@ export function usesPjaxLogin(method: string, targetUrl: string): boolean {
  * university may return a different fragment when X-PJAX is present.
  * Restrict this special request context to the exact first-party route.
  */
-export function usesTimetableDocumentGet(method:string,targetUrl:string):boolean {
+function matchesErpGetRoute(method: string, targetUrl: string, route: string): boolean {
   try {
-    const target=new URL(targetUrl);
-    return method.toUpperCase()==='GET'&&
-      target.protocol==='https:'&&
-      target.hostname==='newerp.kluniversity.in'&&
-      target.pathname==='/index.php'&&
-      target.searchParams.get('r')===
-        'timetables/universitymasteracademictimetableview/individualstudenttimetableget';
-  }catch{return false;}
+    const target = new URL(targetUrl);
+    return method.toUpperCase() === 'GET' &&
+      target.protocol === 'https:' &&
+      target.hostname === 'newerp.kluniversity.in' &&
+      target.pathname === '/index.php' &&
+      target.searchParams.get('r') === route;
+  } catch {
+    return false;
+  }
+}
+
+export function usesTimetableDocumentGet(method:string,targetUrl:string):boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'timetables/universitymasteracademictimetableview/individualstudenttimetableget',
+  );
+}
+
+export function usesCoursesDocumentGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'studentinfo/studentcoursemappingmasterinfoview/tab_index_personal',
+  );
+}
+
+export function usesProfileDocumentGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'studentinfo/studentprofileinfo/viewprofileindi',
+  );
+}
+
+export function usesDisciplineDocumentGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'studentinfo/studentdisciplineinfo/tab_index_personal',
+  );
+}
+
+export function usesPaymentsDocumentGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'feepayments/studentfeeorderdetailsinfo/my_fee_orders',
+  );
+}
+
+export function usesPaymentsSubRouteGet(method: string, targetUrl: string): boolean {
+  try {
+    const target = new URL(targetUrl);
+    const route = target.searchParams.get('r') || '';
+    return (
+      method.toUpperCase() === 'GET' &&
+      target.protocol === 'https:' &&
+      target.hostname === 'newerp.kluniversity.in' &&
+      target.pathname === '/index.php' &&
+      route.startsWith('feepayments/') &&
+      route !== 'feepayments/studentfeeorderdetailsinfo/my_fee_orders'
+    );
+  } catch {
+    return false;
+  }
 }

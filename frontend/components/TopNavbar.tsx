@@ -3,12 +3,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen, CalendarDays, Clock3, GraduationCap, LayoutDashboard,
-  Moon, RefreshCw, Search, Settings2, Sun, X,
+  Moon, RefreshCw, Search, Settings2, Sun, UserRound, Wallet, X,
 } from 'lucide-react';
 import type { Course } from '../lib/calculator';
+import { AvatarMedia } from './profile/ProfileAvatar';
 import { useTheme } from './ThemeProvider';
 
-export type WorkspaceTab = 'overview' | 'attendance' | 'cgpa' | 'seating' | 'timetable' | 'settings';
+export type WorkspaceTab =
+  | 'overview'
+  | 'attendance'
+  | 'cgpa'
+  | 'seating'
+  | 'timetable'
+  | 'profile'
+  | 'payments'
+  | 'settings';
 
 const SECTION_LINKS: Array<{ id: WorkspaceTab; label: string; hint: string }> = [
   { id: 'overview', label: 'Overview', hint: 'Dashboard summary & today' },
@@ -16,6 +25,8 @@ const SECTION_LINKS: Array<{ id: WorkspaceTab; label: string; hint: string }> = 
   { id: 'cgpa', label: 'CGPA', hint: 'Grades & credit progress' },
   { id: 'seating', label: 'Exam Seating', hint: 'Exam dates, slots & rooms' },
   { id: 'timetable', label: 'Timetable', hint: 'Weekly schedule & rooms' },
+  { id: 'profile', label: 'Profile', hint: 'Student details, discipline & courses' },
+  { id: 'payments', label: 'Fee Payments', hint: 'Fee orders, status & receipts' },
   { id: 'settings', label: 'Settings', hint: 'Profile, semester & theme' },
 ];
 
@@ -23,6 +34,7 @@ export function TopNavbar({
   greeting,
   dateLabel,
   displayName,
+  photoUrl,
   studentId,
   courses,
   busy,
@@ -33,6 +45,7 @@ export function TopNavbar({
   greeting: string;
   dateLabel: string;
   displayName: string;
+  photoUrl?: string | null;
   studentId: string;
   courses: readonly Course[];
   busy: boolean;
@@ -68,13 +81,6 @@ export function TopNavbar({
       .slice(0, 6);
     return { sections, courses: matchingCourses };
   }, [query, courses]);
-
-  const initials = displayName
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part.charAt(0).toUpperCase())
-    .join('') || studentId.slice(-2);
 
   return (
     <header className="at-topbar">
@@ -137,6 +143,8 @@ export function TopNavbar({
                       {section.id === 'cgpa' && <GraduationCap size={15} />}
                       {section.id === 'seating' && <CalendarDays size={15} />}
                       {section.id === 'timetable' && <Clock3 size={15} />}
+                      {section.id === 'profile' && <UserRound size={15} />}
+                      {section.id === 'payments' && <Wallet size={15} />}
                       {section.id === 'settings' && <Settings2 size={15} />}
                       <div>
                         <strong>{section.label}</strong>
@@ -205,10 +213,17 @@ export function TopNavbar({
         <button
           type="button"
           className="at-top-avatar"
-          onClick={() => onNavigate('settings')}
-          title={`Student ••••${studentId.slice(-4)} · Open Settings`}
-          aria-label="Open student settings">
-          <span>{initials}</span>
+          onClick={() => onNavigate('profile')}
+          title={`${displayName} · Student ••••${studentId.slice(-4)} · Open Student Profile`}
+          aria-label="Open student profile">
+          <AvatarMedia
+            photoUrl={photoUrl}
+            displayName={displayName}
+            universityId={studentId}
+            alt={displayName ? `${displayName} profile photo` : 'Student profile photo'}
+            imgClassName="at-avatar-img"
+            fallbackClassName=""
+          />
         </button>
       </div>
     </header>

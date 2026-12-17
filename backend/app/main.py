@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .calculator import CalculationRequest, calculate
 from .demo_sessions import DemoSessions, DemoRateLimited, DemoCapacityReached
+from .profile_service import get_profile_courses, get_profile_discipline, get_profile_overview
 
 DEV_ORIGINS = {
     "http://localhost:3000", "http://127.0.0.1:3000",
@@ -47,7 +48,7 @@ SAMPLE_COURSES = [
 @app.middleware("http")
 async def prevent_sensitive_response_caching(request: Request, call_next):
     result = await call_next(request)
-    if request.url.path.startswith(("/api/demo/", "/api/auth/", "/api/attendance")):
+    if request.url.path.startswith(("/api/demo/", "/api/auth/", "/api/attendance", "/api/profile")):
         result.headers["Cache-Control"] = "no-store"
         result.headers["Pragma"] = "no-cache"
         result.headers["X-Content-Type-Options"] = "nosniff"
@@ -179,3 +180,44 @@ def login_disabled():
 @app.get("/api/attendance")
 def attendance_disabled():
     raise HTTPException(status_code=401, detail="ERP login integration not configured")
+
+
+def _require_profile_session(request: Request) -> None:
+    if not demo_record(request):
+        raise HTTPException(status_code=401, detail="ERP session expired")
+    for param in ("studentId", "universityId", "id", "userId"):
+        if param in request.query_params:
+            raise HTTPException(status_code=400, detail="Arbitrary student identifiers are not permitted")
+
+
+@app.get("/api/profile")
+def profile_overview(request: Request):
+    _require_profile_session(request)
+    return get_profile_overview("DEMO")
+
+
+@app.get("/api/profile/discipline")
+def profile_discipline(request: Request):
+    _require_profile_session(request)
+    return get_profile_discipline()
+
+
+@app.get("/api/profile/courses")
+def profile_courses(
+    request: Request,
+    search: str = "",
+    academicYear: str | None = None,
+    semester: str | None = None,
+    ltps: str = "ALL",
+    page: int = 1,
+    pageSize: int = 6,
+):
+    _require_profile_session(request)
+    return get_profile_courses(
+        search=search,
+        academic_year=academicYear,
+        semester=semester,
+        ltps=ltps,
+        page=page,
+        page_size=pageSize,
+    )

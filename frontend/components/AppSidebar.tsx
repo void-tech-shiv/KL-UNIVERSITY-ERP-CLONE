@@ -3,25 +3,23 @@
 import type { ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, GraduationCap, LogOut } from 'lucide-react';
 
+import { AvatarMedia } from './profile/ProfileAvatar';
+
 export function AppSidebarHeader({
   collapsed,
   onToggleCollapse,
   displayName,
+  photoUrl,
   studentId,
   termLabel,
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
   displayName: string;
+  photoUrl?: string | null;
   studentId: string;
   termLabel: string;
 }) {
-  const initials = displayName
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part.charAt(0).toUpperCase())
-    .join('') || studentId.slice(-2);
 
   return (
     <div className="at-sidebar-top">
@@ -47,8 +45,15 @@ export function AppSidebarHeader({
       </div>
 
       <div className={'at-sidebar-profile ' + (collapsed ? 'is-collapsed' : '')}>
-        <div className="at-sidebar-avatar" aria-hidden="true">
-          {initials}
+        <div className="at-sidebar-avatar" aria-label={displayName ? `${displayName} avatar` : 'Student avatar'}>
+          <AvatarMedia
+            photoUrl={photoUrl}
+            displayName={displayName}
+            universityId={studentId}
+            alt={displayName ? `${displayName} profile photo` : 'Student profile photo'}
+            imgClassName="at-avatar-img"
+            fallbackClassName=""
+          />
         </div>
         {!collapsed && (
           <div className="at-sidebar-profile-meta">
@@ -91,6 +96,7 @@ export function AppSidebar({
   collapsed,
   onToggleCollapse,
   displayName,
+  photoUrl,
   studentId,
   termLabel,
   loggingOut,
@@ -100,6 +106,7 @@ export function AppSidebar({
   collapsed: boolean;
   onToggleCollapse: () => void;
   displayName: string;
+  photoUrl?: string | null;
   studentId: string;
   termLabel: string;
   loggingOut: boolean;
@@ -112,6 +119,7 @@ export function AppSidebar({
         collapsed={collapsed}
         onToggleCollapse={onToggleCollapse}
         displayName={displayName}
+        photoUrl={photoUrl}
         studentId={studentId}
         termLabel={termLabel}
       />

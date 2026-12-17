@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
 const script = readFileSync(new URL('../app/src/main/assets/attendly-drawer.js', import.meta.url), 'utf8');
-const names = ['Overview', 'Attendance', 'CGPA', 'Exam Seating', 'Timetable', 'Settings'];
+const names = ['Overview', 'Attendance', 'CGPA', 'Exam Seating', 'Timetable', 'Profile', 'Fee Payments', 'Settings'];
 
 function fixture(origin = 'https://klcampus.codedev.co.in') {
   const state = { signedIn: false, index: 0, scrolls: 0, modal: false };
@@ -72,8 +72,8 @@ test('no dock at sign-in, six accessible actions after mount, exactly one expand
     assert.equal(app.dataset.klDock, names[i]);
     assert.deepEqual(buttons.filter(b => b.hasAttribute('data-kl-selected')), [button]);
   }
-  assert.equal(state.scrolls, 5);
-  assert.deepEqual(buttons.map(b => b.icons.length), [1,1,0,0,0,0]);
+  assert.equal(state.scrolls, 7);
+  assert.deepEqual(buttons.map(b => b.icons.length), [1,1,0,0,0,0,0,0]);
   state.signedIn = false;
   state.update();
   assert.equal(window.__attendlyCloseDrawer(), false);

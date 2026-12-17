@@ -3,13 +3,18 @@
 import { dashboardFetch } from '../lib/client/sessionExpiry';
 import { buildCourseNames } from '../lib/course_catalog';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen, CalendarDays, ChartNoAxesCombined, Clock3, Download,
-  GraduationCap, LayoutDashboard, RefreshCw, Search, Settings2, ShieldCheck, Target,
+  GraduationCap, LayoutDashboard, RefreshCw, Search, Settings2, ShieldCheck, Target, UserRound, Wallet,
 } from 'lucide-react';
 import { fmt, PARTS, projection, totals, type Course, type Part } from '../lib/calculator';
 import { readERP, writeERP } from '../lib/client/erp_cache';
+import { normalizeProfileFieldValue } from '../lib/profile_helpers';
+import { fetchPaymentsHistory, PaymentsApiError } from '../lib/client/payments_api';
+import { fetchProfileOverview, ProfileApiError } from '../lib/client/profile_api';
+import type { PaymentsResponse } from '../lib/payments_types';
+import type { ProfileResponse } from '../lib/profile_types';
 import { AppSidebarFooter, AppSidebarHeader } from '../components/AppSidebar';
 import { AttendanceDonut } from '../components/AttendanceDonut';
 import { EmptyState } from '../components/EmptyState';
@@ -21,7 +26,9 @@ import { attendanceTone, SubjectProgressCard } from '../components/SubjectProgre
 import { TopNavbar, type WorkspaceTab } from '../components/TopNavbar';
 import CGPAScreen from './CGPAScreen';
 import ExamSeatingScreen from './ExamSeatingScreen';
+import FeePaymentsScreen from './FeePaymentsScreen';
 import OverviewScreen, { type OverviewTimetableCache } from './OverviewScreen';
+import ProfileScreen from './ProfileScreen';
 import SettingsScreen from './SettingsScreen';
 import TimetableScreen from './TimetableScreen';
 import {
@@ -168,7 +175,7 @@ export default function AttendanceWorkspace({
     );
   }, []);
 
-  const [view, setView] = useState<'overview'|'attendance'|'cgpa'|'seating'|'timetable'|'settings'>('overview');
+  const [view, setView] = useState<'overview'|'attendance'|'cgpa'|'seating'|'timetable'|'profile'|'payments'|'settings'>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [terms, setTerms] = useState<Terms | null>(null);
   const [year, setYear] = useState('');
@@ -190,9 +197,24 @@ export default function AttendanceWorkspace({
   const [preferences, setPreferences] = useState<StudentPreferences>(DEFAULT_STUDENT_PREFERENCES);
   const [preferencesForStudent, setPreferencesForStudent] = useState('');
   const [clock, setClock] = useState<Date | null>(null);
+  const [profileData, setProfileData] = useState<ProfileResponse | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileErrorCode, setProfileErrorCode] = useState('');
+  const [profileNonce, setProfileNonce] = useState(0);
+
+  const [paymentsData, setPaymentsData] = useState<PaymentsResponse | null>(null);
+  const [paymentsOwnerId, setPaymentsOwnerId] = useState('');
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
+  const [paymentsError, setPaymentsError] = useState('');
+  const [paymentsErrorCode, setPaymentsErrorCode] = useState('');
+  const [paymentsNonce, setPaymentsNonce] = useState(0);
+  const paymentsLoadedKeyRef = useRef('');
 
   const activePreferences =
     preferencesForStudent === studentId ? preferences : DEFAULT_STUDENT_PREFERENCES;
+  const preferredYearRef = useRef(activePreferences.currentYear);
+  preferredYearRef.current = activePreferences.currentYear;
 
   useEffect(() => {
     setClock(new Date());
@@ -213,7 +235,88 @@ export default function AttendanceWorkspace({
     setYear(restored.currentYear);
     setSemester(restored.currentSemester);
     setTarget(readTarget(studentId));
+    setProfileData(null);
+    setProfileError('');
+    setProfileErrorCode('');
+    setProfileNonce(0);
+    paymentsLoadedKeyRef.current = '';
+    setPaymentsData(null);
+    setPaymentsOwnerId('');
+    setPaymentsLoading(false);
+    setPaymentsError('');
+    setPaymentsErrorCode('');
+    setPaymentsNonce(0);
   }, [studentId]);
+
+  useEffect(() => {
+    if (!studentId) return;
+    const controller = new AbortController();
+    setProfileLoading(true);
+    setProfileError('');
+    setProfileErrorCode('');
+    void fetchProfileOverview(controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setProfileData(res);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setProfileError(
+            e instanceof Error ? e.message : 'Unable to load personal information.',
+          );
+          setProfileErrorCode(
+            e instanceof ProfileApiError ? e.code || String(e.status) : '',
+          );
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setProfileLoading(false);
+      });
+    return () => controller.abort();
+  }, [studentId, profileNonce]);
+
+  const refreshProfile = useCallback(() => {
+    setProfileNonce((n) => n + 1);
+  }, []);
+
+  const refreshPayments = useCallback(() => {
+    paymentsLoadedKeyRef.current = '';
+    setPaymentsNonce((n) => n + 1);
+  }, []);
+
+  // Load fee payments lazily only when the user opens Fee Payments; cancel if navigating away mid-flight.
+  useEffect(() => {
+    if (!studentId || view !== 'payments') return;
+    const requestKey = `${studentId}:${paymentsNonce}`;
+    if (paymentsLoadedKeyRef.current === requestKey) return;
+
+    const controller = new AbortController();
+    setPaymentsLoading(true);
+    setPaymentsError('');
+    setPaymentsErrorCode('');
+    void fetchPaymentsHistory(preferredYearRef.current, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          paymentsLoadedKeyRef.current = requestKey;
+          setPaymentsData(res);
+          setPaymentsOwnerId(studentId);
+        }
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          paymentsLoadedKeyRef.current = requestKey;
+          setPaymentsError(
+            e instanceof Error ? e.message : 'Unable to load payment history. Please try again.',
+          );
+          setPaymentsErrorCode(
+            e instanceof PaymentsApiError ? e.code || String(e.status) : '',
+          );
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPaymentsLoading(false);
+      });
+    return () => controller.abort();
+  }, [studentId, view, paymentsNonce]);
 
   function updateTarget(next: number) {
     const clamped = Math.min(95, Math.max(50, Math.round(next)));
@@ -411,7 +514,12 @@ export default function AttendanceWorkspace({
   const dateLabel = selectedDisplay
     ? new Date(selectedDisplay.savedAt).toLocaleString('en-IN')
     : 'Not synced yet';
-  const displayName = activePreferences.nickname || 'Student';
+  const erpProfile =
+    profileData?.profile.universityId === studentId ? profileData.profile : null;
+  const profileFullName = normalizeProfileFieldValue(erpProfile?.fullName);
+  const profilePhotoUrl = erpProfile?.photoUrl || null;
+  const sidebarDisplayName = activePreferences.nickname || profileFullName || 'Student';
+  const greetingName = activePreferences.nickname || profileFullName || 'Student';
   const termBadge =
     activePreferences.currentYear && activePreferences.currentSemester
       ? `${activePreferences.currentYear} · ${activePreferences.currentSemester}`
@@ -420,7 +528,7 @@ export default function AttendanceWorkspace({
         : 'Select term';
 
   const topGreeting =
-    (clock ? greetingForHour(clock.getHours()) : 'Welcome back') + ', ' + displayName + '!';
+    (clock ? greetingForHour(clock.getHours()) : 'Welcome back') + ', ' + greetingName + '!';
   const topDate = clock
     ? new Intl.DateTimeFormat('en-IN', {
         weekday: 'long',
@@ -431,6 +539,14 @@ export default function AttendanceWorkspace({
     : 'Academic Workspace';
 
   const handleGlobalRefresh = () => {
+    refreshProfile();
+    if (view === 'profile') {
+      return;
+    }
+    if (view === 'payments') {
+      refreshPayments();
+      return;
+    }
     if (view === 'attendance' && terms && year && semester) {
       void syncAttendance();
     } else {
@@ -445,7 +561,8 @@ export default function AttendanceWorkspace({
           <AppSidebarHeader
             collapsed={sidebarCollapsed}
             onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
-            displayName={displayName}
+            displayName={sidebarDisplayName}
+            photoUrl={profilePhotoUrl}
             studentId={studentId}
             termLabel={termBadge}
           />
@@ -502,6 +619,26 @@ export default function AttendanceWorkspace({
             </button>
             <button
               type="button"
+              className={'at-nav-item ' + (view === 'profile' ? 'active' : '')}
+              aria-current={view === 'profile' ? 'page' : undefined}
+              title="Profile"
+              onClick={()=>setView('profile')}>
+              <UserRound size={18} />
+              <span>Profile</span>
+              {view === 'profile' && <span className="at-nav-active-dot" />}
+            </button>
+            <button
+              type="button"
+              className={'at-nav-item ' + (view === 'payments' ? 'active' : '')}
+              aria-current={view === 'payments' ? 'page' : undefined}
+              title="Fee Payments"
+              onClick={()=>setView('payments')}>
+              <Wallet size={18} />
+              <span>Fee Payments</span>
+              {view === 'payments' && <span className="at-nav-active-dot" />}
+            </button>
+            <button
+              type="button"
               className={'at-nav-item ' + (view === 'settings' ? 'active' : '')}
               aria-current={view === 'settings' ? 'page' : undefined}
               title="Settings"
@@ -535,10 +672,11 @@ export default function AttendanceWorkspace({
         <TopNavbar
           greeting={topGreeting}
           dateLabel={topDate}
-          displayName={displayName}
+          displayName={sidebarDisplayName}
+          photoUrl={profilePhotoUrl}
           studentId={studentId}
           courses={selectedDisplay?.courses || []}
-          busy={busy}
+          busy={busy || (view === 'profile' && profileLoading) || (view === 'payments' && paymentsLoading)}
           onNavigate={(next: WorkspaceTab) => setView(next)}
           onRefresh={handleGlobalRefresh}
           onSelectCourse={(code) => {
@@ -560,6 +698,9 @@ export default function AttendanceWorkspace({
               terms={terms}
               busy={busy}
               target={target}
+              photoUrl={profilePhotoUrl}
+              displayName={sidebarDisplayName}
+              studentId={studentId}
               onTargetChange={updateTarget}
               onRefreshTerms={() => void loadTerms()}
               onLogout={onLogout}
@@ -582,6 +723,7 @@ export default function AttendanceWorkspace({
               cachedSeating={seatingSnapshot?.studentId===studentId?seatingSnapshot.records:null}
               onSeatingLoaded={(records) => setSeatingSnapshot({ studentId, records })}
               nickname={activePreferences.nickname}
+              studentName={profileFullName}
               showCgpa={activePreferences.showCgpa}
               onCgpaVisibilityChange={showCgpa=>savePreferences({...activePreferences,showCgpa})}
               attendance={display}
@@ -593,6 +735,24 @@ export default function AttendanceWorkspace({
               courseNames={courseNames}
               currentYear={activePreferences.currentYear}
               currentSemester={activePreferences.currentSemester}
+            /> : view==='profile' ? <ProfileScreen
+              key={studentId}
+              studentId={studentId}
+              preferredYear={activePreferences.currentYear}
+              preferredSemester={activePreferences.currentSemester}
+              sharedOverview={profileData}
+              sharedOverviewLoading={profileLoading}
+              sharedOverviewError={profileError}
+              sharedOverviewErrorCode={profileErrorCode}
+              onRefreshOverview={refreshProfile}
+            /> : view==='payments' ? <FeePaymentsScreen
+              key={studentId}
+              preferredYear={activePreferences.currentYear}
+              data={paymentsOwnerId === studentId ? paymentsData : null}
+              loading={paymentsLoading}
+              error={paymentsError}
+              errorCode={paymentsErrorCode}
+              onRefresh={refreshPayments}
             /> : (
             <>
               <div className="at-page-intro">

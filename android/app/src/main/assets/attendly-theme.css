@@ -114,10 +114,12 @@
 }
 @media(max-width:380px) {
   [data-kl-dock] .at-sidebar-shell { padding:4px 6px calc(8px + var(--kl-safe)); }
-  [data-kl-dock] .at-sidebar { padding:5px; }
-  [data-kl-dock] .at-side-nav button.at-nav-item { height:42px; font-size:11px; }
-  [data-kl-dock] .at-side-nav button.at-nav-item[data-kl-selected] { flex:3.0 1 0; padding:0 8px; }
-  [data-kl-dock] .at-side-nav .at-nav-item svg { width:17px; height:17px; }
+  [data-kl-dock] .at-sidebar { padding:4px; }
+  [data-kl-dock] .at-side-nav { gap:1px; }
+  [data-kl-dock] .at-side-nav button.at-nav-item { height:40px; font-size:11px; padding:0 2px; }
+  [data-kl-dock] .at-side-nav button.at-nav-item[data-kl-selected] { flex:3.1 1 0; padding:0 8px; }
+  [data-kl-dock] .at-side-nav .at-nav-item svg { width:15px; height:15px; }
+  [data-kl-dock] .at-nav-item[data-kl-selected]>span:not(.at-nav-active-dot) { max-width:82px; }
 }
 @media(prefers-reduced-motion:reduce) {
   [data-kl-dock] .at-side-nav .at-nav-item,

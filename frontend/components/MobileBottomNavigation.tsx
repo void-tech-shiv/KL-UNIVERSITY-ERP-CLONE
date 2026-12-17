@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  BookOpen, CalendarDays, Clock3, GraduationCap, LayoutDashboard, Settings2,
+  BookOpen, CalendarDays, Clock3, GraduationCap, LayoutDashboard, Settings2, UserRound, Wallet,
 } from 'lucide-react';
 import type { WorkspaceTab } from './TopNavbar';
 
@@ -11,6 +11,8 @@ const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string; icon: typeof LayoutDas
   { id: 'cgpa', label: 'CGPA', icon: GraduationCap },
   { id: 'seating', label: 'Exam Seating', icon: CalendarDays },
   { id: 'timetable', label: 'Timetable', icon: Clock3 },
+  { id: 'profile', label: 'Profile', icon: UserRound },
+  { id: 'payments', label: 'Fee Payments', icon: Wallet },
   { id: 'settings', label: 'Settings', icon: Settings2 },
 ];
 

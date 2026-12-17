@@ -6,7 +6,7 @@
   window.__attendlyMobileDrawer = true;
 
   const root = document.documentElement;
-  const tabs = ['Overview', 'Attendance', 'CGPA', 'Exam Seating', 'Timetable', 'Settings'];
+  const tabs = ['Overview', 'Attendance', 'CGPA', 'Exam Seating', 'Timetable', 'Profile', 'Fee Payments', 'Settings'];
   const appearanceKey = 'klattendly.appearance.v1';
   const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
   const byName = name => '.at-side-nav button[data-kl-tab="' + name + '"]';
