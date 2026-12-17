@@ -6,340 +6,873 @@ import { buildCourseNames } from '../lib/course_catalog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight, BookOpen, CalendarDays, Clock3, Eye, EyeOff,
-  GraduationCap, MapPin, RefreshCw, ShieldCheck, Sparkles,
+  GraduationCap, RefreshCw, ShieldCheck, Target, Ticket,
 } from 'lucide-react';
-import { fmt, totals, type Course } from '../lib/calculator';
+import { fmt, PARTS, projection, totals, type Course, type Part } from '../lib/calculator';
 import {
-  DAY_NAMES, groupTimetableSessions, LTPS_LABELS, sessionReferenceTime,
-  sessionSlotLabel, type TimetableSlot,
+  DAY_NAMES, groupTimetableSessions, REFERENCE_SLOT_TIMES,
+  sessionReferenceTime, type ClassSession, type TimetableSlot,
 } from '../lib/timetable_display';
+import { AttendanceDonut } from '../components/AttendanceDonut';
+import { EmptyState } from '../components/EmptyState';
+import type { ExamSeatItem } from '../components/ExamCard';
+import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { StatCard } from '../components/StatCard';
+import { SubjectProgressCard } from '../components/SubjectProgressCard';
+import { TimetableCard, type ClassLiveStatus } from '../components/TimetableCard';
 
-type Terms={years:string[];semesters:string[]};
-type Snapshot={
-  academicYear:string;semester:string;courses:Course[];
-  savedAt:string;cached:boolean;
+type Terms = { years: string[]; semesters: string[] };
+type Snapshot = {
+  academicYear: string;
+  semester: string;
+  courses: Course[];
+  savedAt: string;
+  cached: boolean;
 };
-export type TimetablePayload={
-  source:'erp';academicYear:string;semester:string;
-  periods:number[];days:string[];classes:TimetableSlot[];periodsInferred:boolean;
+export type TimetablePayload = {
+  source: 'erp';
+  academicYear: string;
+  semester: string;
+  periods: number[];
+  days: string[];
+  classes: TimetableSlot[];
+  periodsInferred: boolean;
 };
-export type OverviewTimetableCache={key:string;value:TimetablePayload;loadedAt:number};
-type TimetableOptions={years:{value:string;label:string}[];semesters:{value:string;label:string}[]};
-type View='attendance'|'cgpa'|'seating'|'timetable'|'settings';
-type Props={
-  studentId:string;
-  nickname:string;
-  showCgpa:boolean;
-  onCgpaVisibilityChange:(value:boolean)=>void;
-  terms:Terms|null;
-  year:string;
-  semester:string;
-  autoLoadCurrentSession:boolean;
-  cachedTimetable:OverviewTimetableCache|null;
-  onTimetableLoaded:(next:OverviewTimetableCache)=>void;
-  attendance:Snapshot|null;
-  attendanceBusy:boolean;
-  attendanceError:string;
-  onRefreshAttendance:()=>Promise<void>;
-  onNavigate:(view:View)=>void;
+export type OverviewTimetableCache = { key: string; value: TimetablePayload; loadedAt: number };
+type TimetableOptions = {
+  years: { value: string; label: string }[];
+  semesters: { value: string; label: string }[];
+};
+type View = 'attendance' | 'cgpa' | 'seating' | 'timetable' | 'settings';
+type Props = {
+  studentId: string;
+  nickname: string;
+  showCgpa: boolean;
+  onCgpaVisibilityChange: (value: boolean) => void;
+  terms: Terms | null;
+  year: string;
+  semester: string;
+  target?: number;
+  onTargetChange?: (next: number) => void;
+  autoLoadCurrentSession: boolean;
+  cachedTimetable: OverviewTimetableCache | null;
+  onTimetableLoaded: (next: OverviewTimetableCache) => void;
+  cachedSeating?: ExamSeatItem[] | null;
+  onSeatingLoaded?: (records: ExamSeatItem[]) => void;
+  attendance: Snapshot | null;
+  attendanceBusy: boolean;
+  attendanceError: string;
+  onRefreshAttendance: () => Promise<void>;
+  onNavigate: (view: View) => void;
 };
 
-async function getJson(path:string,signal?:AbortSignal):Promise<unknown>{
-  const response=await dashboardFetch(path,{credentials:'same-origin',cache:'no-store',signal});
-  const value:unknown=await response.json().catch(()=>null);
-  if(!response.ok){
-    const error=value&&typeof value==='object'&&'error' in value&&
-      typeof value.error==='string'?value.error:'ERP request failed.';
-    throw new Error(response.status===401?'ERP session expired. Sign in again.':error);
+async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
+  const response = await dashboardFetch(path,{credentials:'same-origin',cache:'no-store',signal});
+  const value: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error =
+      value && typeof value === 'object' && 'error' in value && typeof value.error === 'string'
+        ? value.error
+        : 'ERP request failed.';
+    throw new Error(response.status === 401 ? 'ERP session expired. Sign in again.' : error);
   }
   return value;
 }
-function isOptions(v:unknown):v is TimetableOptions{
-  if(!v||typeof v!=='object')return false;
-  const o=v as Partial<TimetableOptions>;
-  return [o.years,o.semesters].every(list=>Array.isArray(list)&&list.length>0&&list.length<=60&&
-    list.every(item=>item&&typeof item.value==='string'&&/^\d{1,3}$/.test(item.value)&&
-      typeof item.label==='string'&&item.label.length<=60));
+
+function isOptions(v: unknown): v is TimetableOptions {
+  if (!v || typeof v !== 'object') return false;
+  const o = v as Partial<TimetableOptions>;
+  return [o.years, o.semesters].every(
+    (list) =>
+      Array.isArray(list) &&
+      list.length > 0 &&
+      list.length <= 60 &&
+      list.every(
+        (item) =>
+          item &&
+          typeof item.value === 'string' &&
+          /^\d{1,3}$/.test(item.value) &&
+          typeof item.label === 'string' &&
+          item.label.length <= 60,
+      ),
+  );
 }
-function isTimetable(v:unknown,year:string,semester:string):v is TimetablePayload{
-  if(!v||typeof v!=='object')return false;
-  const t=v as Partial<TimetablePayload>;
-  return t.source==='erp'&&t.academicYear===year&&t.semester===semester&&
-    Array.isArray(t.days)&&t.days.length<=7&&
-    t.days.every(d=>typeof d==='string'&&Object.hasOwn(DAY_NAMES,d))&&
-    Array.isArray(t.periods)&&t.periods.length>=3&&t.periods.length<=32&&
-    t.periods.every(p=>Number.isSafeInteger(p)&&p>=1&&p<=32)&&
-    typeof t.periodsInferred==='boolean'&&
-    Array.isArray(t.classes)&&t.classes.length<=220&&
-    t.classes.every(slot=>slot&&typeof slot.day==='string'&&t.days!.includes(slot.day)&&
-      Number.isSafeInteger(slot.period)&&t.periods!.includes(slot.period)&&
-      typeof slot.raw==='string'&&slot.raw.length<=280);
+
+function isTimetable(v: unknown, year: string, semester: string): v is TimetablePayload {
+  if (!v || typeof v !== 'object') return false;
+  const t = v as Partial<TimetablePayload>;
+  return (
+    t.source === 'erp' &&
+    t.academicYear === year &&
+    t.semester === semester &&
+    Array.isArray(t.days) &&
+    t.days.length <= 7 &&
+    t.days.every((d) => typeof d === 'string' && Object.hasOwn(DAY_NAMES, d)) &&
+    Array.isArray(t.periods) &&
+    t.periods.length >= 3 &&
+    t.periods.length <= 32 &&
+    t.periods.every((p) => Number.isSafeInteger(p) && p >= 1 && p <= 32) &&
+    typeof t.periodsInferred === 'boolean' &&
+    Array.isArray(t.classes) &&
+    t.classes.length <= 220 &&
+    t.classes.every(
+      (slot) =>
+        slot &&
+        typeof slot.day === 'string' &&
+        t.days!.includes(slot.day) &&
+        Number.isSafeInteger(slot.period) &&
+        t.periods!.includes(slot.period) &&
+        typeof slot.raw === 'string' &&
+        slot.raw.length <= 280,
+    )
+  );
 }
-function greeting(hour:number):string{
-  return hour<12?'Good morning':hour<17?'Good afternoon':'Good evening';
+
+function isSeatingRecords(v: unknown): v is { source: 'erp'; records: ExamSeatItem[] } {
+  if (!v || typeof v !== 'object') return false;
+  const r = v as { source?: unknown; records?: unknown };
+  if (r.source !== 'erp' || !Array.isArray(r.records) || r.records.length > 300) return false;
+  return r.records.every((item: unknown) => {
+    if (!item || typeof item !== 'object') return false;
+    const s = item as Record<string, unknown>;
+    return (
+      ['refId', 'examDate', 'examType', 'examSlot', 'courseCode', 'roomNo'].every(
+        (k) => typeof s[k] === 'string' && Boolean(s[k]) && (s[k] as string).length <= 100,
+      ) && /^\d{4}-\d{2}-\d{2}$/.test(s.examDate as string)
+    );
+  });
 }
-const todayKey=(value:Date)=>['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][value.getDay()];
+
+function greeting(hour: number): string {
+  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+const todayKey = (value: Date) =>
+  ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][value.getDay()];
+
+function localTodayIso(now: Date): string {
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-');
+}
+
+function parseClockMinutes(label: string): number {
+  const match = label.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!match) return -1;
+  let hours = Number(match[1]);
+  const mins = Number(match[2]);
+  const period = match[3].toUpperCase();
+  if (period === 'PM' && hours !== 12) hours += 12;
+  if (period === 'AM' && hours === 12) hours = 0;
+  return hours * 60 + mins;
+}
+
+function classifySessionStatus(
+  session: ClassSession,
+  now: Date | null,
+  periodsInferred: boolean,
+  nextTargetPeriod: number | null,
+): ClassLiveStatus {
+  if (!now || periodsInferred) return null;
+  const startRef = REFERENCE_SLOT_TIMES.find((x) => x.slot === session.startPeriod);
+  const endRef = REFERENCE_SLOT_TIMES.find((x) => x.slot === session.endPeriod);
+  if (!startRef || !endRef) return null;
+  const startMins = parseClockMinutes(startRef.start);
+  const endMins = parseClockMinutes(endRef.end);
+  const currentMins = now.getHours() * 60 + now.getMinutes();
+  if (currentMins >= startMins && currentMins <= endMins) return 'ongoing';
+  if (currentMins > endMins) return 'completed';
+  if (nextTargetPeriod !== null && session.startPeriod === nextTargetPeriod) return 'next';
+  return 'upcoming';
+}
 
 export default function OverviewScreen({
-  studentId,terms,year,semester,
-  nickname,showCgpa,onCgpaVisibilityChange,
-  autoLoadCurrentSession,cachedTimetable,onTimetableLoaded,
-  attendance,attendanceBusy,attendanceError,onRefreshAttendance,onNavigate,
-}:Props){
-  const [now,setNow]=useState<Date|null>(null);
-  const [timetable,setTimetable]=useState<{key:string;value:TimetablePayload}|null>(null);
-  const [loadingTimetable,setLoadingTimetable]=useState(false);
-  const [timetableError,setTimetableError]=useState('');
-  const [autoCompleteKey,setAutoCompleteKey]=useState('');
-  const autoStarted=useRef(new Set<string>());
-  const refreshInFlight=useRef(false);
+  studentId,
+  terms,
+  year,
+  semester,
+  nickname,
+  showCgpa,
+  onCgpaVisibilityChange,
+  target = 75,
+  onTargetChange,
+  autoLoadCurrentSession,
+  cachedTimetable,
+  onTimetableLoaded,
+  cachedSeating = null,
+  onSeatingLoaded,
+  attendance,
+  attendanceBusy,
+  attendanceError,
+  onRefreshAttendance,
+  onNavigate,
+}: Props) {
+  const [now, setNow] = useState<Date | null>(null);
+  const [timetable, setTimetable] = useState<{ key: string; value: TimetablePayload } | null>(null);
+  const [loadingTimetable, setLoadingTimetable] = useState(false);
+  const [timetableError, setTimetableError] = useState('');
+  const [autoCompleteKey, setAutoCompleteKey] = useState('');
+  const autoStarted = useRef(new Set<string>());
+  const refreshInFlight = useRef(false);
   const cgpaVisible=showCgpa;
-  const [cgpa,setCgpa]=useState<number|null>(null);
-  const [cgpaLoading,setCgpaLoading]=useState(false);
-  const [cgpaError,setCgpaError]=useState('');
+  const [cgpa, setCgpa] = useState<number | null>(null);
+  const [cgpaLoading, setCgpaLoading] = useState(false);
+  const [cgpaError, setCgpaError] = useState('');
+  const [seating, setSeating] = useState<ExamSeatItem[] | null>(cachedSeating);
+  const [seatingLoaded, setSeatingLoaded] = useState(Boolean(cachedSeating));
+  const [plannerPart, setPlannerPart] = useState<Part>('L');
+  const [localTarget, setLocalTarget] = useState(target);
 
-  // Preferences are owned by the authenticated workspace and shared with Settings.
-  useEffect(()=>{
+  useEffect(() => {
+    setLocalTarget(target);
+  }, [target]);
+
+  useEffect(() => {
     setNow(new Date());
-    const clock=window.setInterval(()=>setNow(new Date()),60_000);
-    return ()=>window.clearInterval(clock);
-  },[studentId]);
-  const currentKey=year+'|'+semester;
+    const clock = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(clock);
+  }, [studentId]);
+
+  const currentKey = year + '|' + semester;
   const shownAttendance=attendance&&attendance.academicYear===year&&
     attendance.semester===semester?attendance:null;
-  const attendanceTotals=useMemo(()=>{
-    if(!shownAttendance)return null;
-    const rows=shownAttendance.courses.map(totals);
-    const attended=rows.reduce((sum,row)=>sum+row.a,0);
-    const conducted=rows.reduce((sum,row)=>sum+row.t,0);
+
+  const attendanceTotals = useMemo(() => {
+    if (!shownAttendance) return null;
+    const rows = shownAttendance.courses.map(totals);
+    const attended = rows.reduce((sum, row) => sum + row.a, 0);
+    const conducted = rows.reduce((sum, row) => sum + row.t, 0);
     return {
-      percent:conducted?attended/conducted*100:null,
-      subjects:shownAttendance.courses.length,
-      attended,conducted,
+      percent: conducted ? (attended / conducted) * 100 : null,
+      subjects: shownAttendance.courses.length,
+      attended,
+      conducted,
     };
-  },[shownAttendance]);
-  const courseNames=useMemo(()=>buildCourseNames(shownAttendance?.courses||[]),[shownAttendance]);
+  }, [shownAttendance]);
+
+  const sortedCourses = useMemo(() => {
+    if (!shownAttendance) return [];
+    return [...shownAttendance.courses].sort((a, b) => {
+      const pa = totals(a).percentage ?? -1;
+      const pb = totals(b).percentage ?? -1;
+      return pa - pb;
+    });
+  }, [shownAttendance]);
+
+  const coursesBelowTarget = useMemo(
+    () =>
+      sortedCourses.filter((c) => {
+        const pct = totals(c).percentage;
+        return pct !== null && pct < localTarget;
+      }),
+    [sortedCourses, localTarget],
+  );
+
+  const courseNames = useMemo(
+    () => buildCourseNames(shownAttendance?.courses || []),
+    [shownAttendance],
+  );
 
   const localDay=now?todayKey(now):null;
-  const liveTimetable=timetable?.key===currentKey?timetable.value:
-    cachedTimetable?.key===currentKey?cachedTimetable.value:null;
-  const todaySessions=useMemo(()=>
-    localDay&&liveTimetable?groupTimetableSessions(liveTimetable.classes,localDay):[],
-    [localDay,liveTimetable]
+  const liveTimetable =
+    timetable?.key === currentKey
+      ? timetable.value
+      : cachedTimetable?.key === currentKey
+        ? cachedTimetable.value
+        : null;
+  const todaySessions = useMemo(
+    () => (localDay && liveTimetable ? groupTimetableSessions(liveTimetable.classes,localDay) : []),
+    [localDay, liveTimetable],
   );
+
+  const nextClass = useMemo(() => {
+    if (!now || !liveTimetable || liveTimetable.periodsInferred || !todaySessions.length)
+      return null;
+    const currentMins = now.getHours() * 60 + now.getMinutes();
+    for (const s of todaySessions) {
+      const ref = REFERENCE_SLOT_TIMES.find((x) => x.slot === s.startPeriod);
+      if (!ref) continue;
+      const mins = parseClockMinutes(ref.start);
+      if (mins >= currentMins) {
+        return { session: s, timeLabel: sessionReferenceTime(s, false) || ref.start };
+      }
+    }
+    return null;
+  }, [now, liveTimetable, todaySessions]);
+
+  const upcomingExams = useMemo(() => {
+    const list = seating || [];
+    const todayIso = now ? localTodayIso(now) : '';
+    const future = todayIso ? list.filter((e) => e.examDate >= todayIso) : list;
+    return [...future].sort((a, b) => a.examDate.localeCompare(b.examDate));
+  }, [seating, now]);
+
   const canSync=Boolean(year&&semester&&terms?.years.includes(year)&&
     terms?.semesters.includes(semester));
-  const overviewBusy=attendanceBusy||loadingTimetable||cgpaLoading;
+  const overviewBusy = attendanceBusy || loadingTimetable || cgpaLoading;
   const readyForCGPA=!autoLoadCurrentSession||!canSync||autoCompleteKey===currentKey;
 
-  const refreshOverview=useCallback(async()=>{
-    if(!canSync||refreshInFlight.current||attendanceBusy)return;
-    refreshInFlight.current=true;
-    const requestedKey=currentKey;
+  const refreshOverview = useCallback(async () => {
+    if (!canSync || refreshInFlight.current || attendanceBusy) return;
+    refreshInFlight.current = true;
+    const requestedKey = currentKey;
     setTimetableError('');
     setLoadingTimetable(true);
-    try{
+    try {
       // Sequential requests avoid concurrent upstream ERP session/cookie rotations.
       // A failed attendance request does not prevent the timetable being loaded.
       await onRefreshAttendance();
-      const rawOptions=await getJson('/api/erp/timetable/terms');
-      if(!isOptions(rawOptions))throw new Error('ERP returned invalid timetable session options.');
-      const y=rawOptions.years.find(x=>x.label===year);
-      const s=rawOptions.semesters.find(x=>x.label===semester);
-      if(!y||!s)throw new Error('This academic session is not available in ERP timetable.');
-      const params=new URLSearchParams({year:y.value,semester:s.value});
-      const result=await getJson('/api/erp/timetable?'+params.toString());
-      if(!isTimetable(result,year,semester))
+      const rawOptions = await getJson('/api/erp/timetable/terms');
+      if (!isOptions(rawOptions)) throw new Error('ERP returned invalid timetable session options.');
+      const y = rawOptions.years.find((x) => x.label === year);
+      const s = rawOptions.semesters.find((x) => x.label === semester);
+      if (!y || !s) throw new Error('This academic session is not available in ERP timetable.');
+      const params = new URLSearchParams({ year: y.value, semester: s.value });
+      const result = await getJson('/api/erp/timetable?'+params.toString());
+      if (!isTimetable(result, year, semester))
         throw new Error('ERP returned an invalid timetable for the selected semester.');
-      const nextCache={key:requestedKey,value:result,loadedAt:Date.now()};
+      const nextCache = { key: requestedKey, value: result, loadedAt: Date.now() };
       setTimetable(nextCache);
       onTimetableLoaded(nextCache);
-    }catch(error){
-      setTimetableError(error instanceof Error?error.message:'Unable to retrieve timetable.');
-    }finally{
-      refreshInFlight.current=false;
+    } catch (error) {
+      setTimetableError(error instanceof Error ? error.message : 'Unable to retrieve timetable.');
+    } finally {
+      refreshInFlight.current = false;
       setAutoCompleteKey(requestedKey);
       setLoadingTimetable(false);
     }
-  },[canSync,attendanceBusy,currentKey,year,semester,onRefreshAttendance,onTimetableLoaded]);
+  }, [canSync, attendanceBusy, currentKey, year, semester, onRefreshAttendance, onTimetableLoaded]);
 
-  // When Settings has a valid current semester, preload the authenticated
-  // attendance and today's timetable once per selected term on entry.
-  // The in-flight guard also prevents React StrictMode from duplicating requests.
-  useEffect(()=>{
+  useEffect(() => {
     if(!autoLoadCurrentSession||!canSync||attendanceBusy||
       refreshInFlight.current||autoStarted.current.has(currentKey))return;
     autoStarted.current.add(currentKey);
-    // Reuse an authenticated in-memory snapshot only while it is fresh.
     const freshTimetable=cachedTimetable?.key===currentKey&&
       Date.now()-cachedTimetable.loadedAt<5*60*1000;
     const freshAttendance=shownAttendance&&!shownAttendance.cached&&
       Date.now()-new Date(shownAttendance.savedAt).getTime()<5*60*1000;
-    if(freshTimetable&&freshAttendance){
+    if (freshTimetable && freshAttendance) {
       setAutoCompleteKey(currentKey);
       return;
     }
     void refreshOverview();
-  },[autoLoadCurrentSession,canSync,attendanceBusy,currentKey,
-    cachedTimetable,shownAttendance,refreshOverview]);
+  }, [
+    autoLoadCurrentSession,
+    canSync,
+    attendanceBusy,
+    currentKey,
+    cachedTimetable,
+    shownAttendance,
+    refreshOverview,
+  ]);
 
-  // The sensitive CGPA is requested only if the student enabled Show.
-  // Hide immediately removes it from the overview state and aborts pending fetch.
-  useEffect(()=>{
+  useEffect(() => {
     if(!cgpaVisible||!readyForCGPA)return;
-    const controller=new AbortController();
-    async function fetchCGPA(){
-      setCgpa(null);setCgpaError('');setCgpaLoading(true);
-      try{
-        const raw=await getJson('/api/erp/cgpa',controller.signal);
-        const v=raw&&typeof raw==='object'&&'source' in raw&&'cgpa' in raw?
-          raw as {source:unknown;cgpa:unknown}:null;
-        if(v?.source!=='erp'||typeof v.cgpa!=='number'||
-          !Number.isFinite(v.cgpa)||v.cgpa<0||v.cgpa>10)
+    const controller = new AbortController();
+    async function fetchCGPA() {
+      setCgpa(null);
+      setCgpaError('');
+      setCgpaLoading(true);
+      try {
+        const raw = await getJson('/api/erp/cgpa',controller.signal);
+        const v =
+          raw && typeof raw === 'object' && 'source' in raw && 'cgpa' in raw
+            ? (raw as { source: unknown; cgpa: unknown })
+            : null;
+        if (
+          v?.source !== 'erp' ||
+          typeof v.cgpa !== 'number' ||
+          !Number.isFinite(v.cgpa) ||
+          v.cgpa < 0 ||
+          v.cgpa > 10
+        )
           throw new Error('ERP returned an invalid CGPA.');
-        if(!controller.signal.aborted)setCgpa(v.cgpa);
-      }catch(error){
-        if(!controller.signal.aborted)
-          setCgpaError(error instanceof Error?error.message:'Unable to load CGPA.');
-      }finally{if(!controller.signal.aborted)setCgpaLoading(false);}
+        if (!controller.signal.aborted) setCgpa(v.cgpa);
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setCgpaError(error instanceof Error ? error.message : 'Unable to load CGPA.');
+      } finally {
+        if (!controller.signal.aborted) setCgpaLoading(false);
+      }
     }
     void fetchCGPA();
-    return ()=>controller.abort();
-  },[cgpaVisible,readyForCGPA,studentId]);
-  function toggleCGPA(){
-    if(cgpaVisible){setCgpa(null);setCgpaError('');setCgpaLoading(false);}
+    return () => controller.abort();
+  }, [cgpaVisible, readyForCGPA, studentId]);
+
+  useEffect(() => {
+    if (!readyForCGPA || cgpaLoading || seatingLoaded) return;
+    const controller = new AbortController();
+    void getJson('/api/erp/seating', controller.signal)
+      .then((raw) => {
+        if (controller.signal.aborted) return;
+        if (isSeatingRecords(raw)) {
+          setSeating(raw.records);
+          setSeatingLoaded(true);
+          onSeatingLoaded?.(raw.records);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSeatingLoaded(true);
+      });
+    return () => controller.abort();
+  }, [readyForCGPA, cgpaLoading, seatingLoaded, onSeatingLoaded]);
+
+  function toggleCGPA() {
+    if (cgpaVisible) {
+      setCgpa(null);
+      setCgpaError('');
+      setCgpaLoading(false);
+    }
     onCgpaVisibilityChange(!cgpaVisible);
   }
 
-  return <div className="at-home-overview">
-    <section className="at-home-hero">
-      <div className="at-home-eyebrow"><Sparkles size={15}/> YOUR STUDENT OVERVIEW</div>
-      <h1>{now?greeting(now.getHours()):'Welcome back'}, {nickname||'Student'}.</h1>
-      <p>Today&apos;s classes, semester progress and academic results in one place.</p>
-      <div className="at-home-hero-foot">
-        <span><CalendarDays size={15}/>
-          {now?new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(now):'Today'}
-        </span>
-      </div>
-    </section>
+  const attendancePct = attendanceTotals?.percent ?? null;
+  const attendanceStatusLabel =
+    attendancePct === null
+      ? 'Not synced'
+      : attendancePct >= localTarget
+        ? 'On track'
+        : attendancePct >= localTarget - 10
+          ? 'Borderline'
+          : 'Needs focus';
+  const attendanceStatusTone =
+    attendancePct === null
+      ? 'neutral'
+      : attendancePct >= localTarget
+        ? 'success'
+        : attendancePct >= localTarget - 10
+          ? 'warning'
+          : 'danger';
 
-    <section className="at-home-session at-panel" aria-label="Current academic session">
-      <div className="at-home-session-heading"><div>
-        <div className="at-section-label">CURRENT SEMESTER</div>
-        <h2>Your current academic session</h2>
-        <p>Your saved semester from Settings. Attendance and today's timetable load automatically.</p>
-      </div><div className="at-home-session-actions">
-        <span className="at-home-authenticated"><ShieldCheck size={15}/> Secure ERP session</span>
-        <button type="button" className="at-home-edit-settings"
-          onClick={()=>onNavigate('settings')}>Edit Settings <ArrowRight size={14}/></button>
-      </div></div>
-      <div className="at-home-session-fields at-home-session-readonly">
-        <div className="at-home-session-value">
-          <span>Academic year</span>
-          <strong>{year||'Not configured'}</strong>
-        </div>
-        <div className="at-home-session-value">
-          <span>Current semester</span>
-          <strong>{semester||'Not configured'}</strong>
-        </div>
-        <button type="button" className="at-btn at-btn-primary" disabled={!canSync||overviewBusy}
-          onClick={()=>void refreshOverview()}><RefreshCw size={17}/>
-          {overviewBusy?'Loading…':'Refresh overview'}</button>
-      </div>
-      {!canSync&&<p className="at-home-help">Choose your current year and semester in Settings to load your academic data.</p>}
-      {autoLoadCurrentSession&&loadingTimetable&&
-        <p className="at-home-help" role="status">Loading your current-semester data from ERP automatically…</p>}
-    </section>
+  const plan = projection(
+    attendanceTotals?.attended || 0,
+    attendanceTotals?.conducted || 0,
+    localTarget,
+    plannerPart,
+  );
 
-    <div className="at-home-stat-grid">
-      <section className="at-home-stat at-home-stat--classes">
-        <div className="at-home-stat-heading"><span><CalendarDays size={19}/></span>Today&apos;s classes</div>
-        <strong className="at-home-stat-number">{liveTimetable&&localDay?todaySessions.length:'—'}</strong>
-        <p>{localDay?DAY_NAMES[localDay]:'Today'} · {liveTimetable?'From your ERP timetable':
-          loadingTimetable?'Loading from ERP…':'Current-semester timetable'}</p>
-        <button type="button" onClick={()=>onNavigate('timetable')}>Full timetable <ArrowRight size={15}/></button>
-      </section>
-      <section className="at-home-stat at-home-stat--attendance">
-        <div className="at-home-stat-heading"><span><BookOpen size={19}/></span>Semester attendance</div>
-        <strong className="at-home-stat-number">{attendanceTotals?fmt(attendanceTotals.percent):'—'}</strong>
-        <p>{shownAttendance?shownAttendance.academicYear+' · '+shownAttendance.semester:
-          loadingTimetable?'Loading current-semester attendance…':'Select your current semester'}</p>
-        {attendanceTotals&&<div className="at-home-attendance-track">
-          <div style={{width:Math.min(100,Math.max(0,attendanceTotals.percent||0))+'%'}}/>
-        </div>}
-        <small>{shownAttendance?shownAttendance.cached?'Saved snapshot · refresh for latest data':
-          'Updated '+new Date(shownAttendance.savedAt).toLocaleString('en-IN'):
-          'Attendance uses your LTPS weights'}</small>
-        <button type="button" onClick={()=>onNavigate('attendance')}>Attendance details <ArrowRight size={15}/></button>
-      </section>
-      <section className="at-home-stat at-home-stat--cgpa">
-        <div className="at-home-stat-heading"><span><GraduationCap size={19}/></span>Current CGPA</div>
-        <strong className="at-home-stat-number" aria-live="polite">
-          {!cgpaVisible?'••••':cgpaLoading?'Loading…':cgpa!==null?cgpa.toFixed(2):'—'}
-        </strong>
-        <p>{!cgpaVisible?'Hidden for privacy':cgpaLoading||!readyForCGPA?
-          'Loading CGPA from ERP…':cgpa!==null?'Out of 10.00 · University ERP':
-          cgpaError?'Could not load CGPA':'No CGPA available yet'}</p>
-        <button type="button" className="at-home-visibility" aria-label={cgpaVisible?'Hide CGPA':'Show CGPA'}
-          disabled={!cgpaVisible&&overviewBusy} aria-pressed={cgpaVisible} onClick={toggleCGPA}>
-          {cgpaVisible?<><EyeOff size={16}/> Hide CGPA</>:<><Eye size={16}/> Show CGPA</>}
-        </button>
-        {cgpaVisible&&cgpaError&&<small role="alert" className="at-home-inline-error">{cgpaError}</small>}
-        {cgpaVisible&&<button type="button" onClick={()=>onNavigate('cgpa')}>
-          My CGPA details <ArrowRight size={15}/></button>}
-      </section>
+  const handleTargetSlider = (val: number) => {
+    setLocalTarget(val);
+    onTargetChange?.(val);
+  };
+
+  return (
+    <div className="at-ov-container">
+      <div className="at-ov-shell">
+        <div className="at-ov-shell-head">
+          <div>
+            <div className="at-section-label">
+              <span className="at-label-dot" />
+              {now ? greeting(now.getHours()) : 'Welcome back'}, {nickname||'Student'}
+            </div>
+            <h1>Over View</h1>
+          </div>
+          <div className="at-ov-shell-head-actions">
+            <span className="at-session-badge">
+              <ShieldCheck size={14} /> Secure ERP session
+            </span>
+            <button
+              type="button"
+              className="at-btn at-btn-primary"
+              disabled={!canSync||overviewBusy}
+              onClick={()=>void refreshOverview()}>
+              <RefreshCw size={15} className={overviewBusy ? 'at-spin-icon' : ''} />
+              {overviewBusy ? 'Refreshing…' : 'Refresh overview'}
+            </button>
+          </div>
+        </div>
+
+        {/* ROW 1: Four compact statistic cards */}
+        <div className="at-ov-stat-grid">
+          <StatCard
+            tone="mint"
+            extraClass="at-home-stat--attendance"
+            icon={<BookOpen size={20} />}
+            value={attendanceTotals ? fmt(attendanceTotals.percent) : '—'}
+            label="Overall Attendance"
+            alertBorder={attendanceStatusTone === 'danger'}
+            meta={
+              <>
+                <span className={'at-pill at-pill--' + attendanceStatusTone}>
+                  {attendanceStatusLabel}
+                </span>
+                <span>
+                  {shownAttendance?shownAttendance.cached?'Saved snapshot':'Live ERP':'Awaiting sync'}
+                </span>
+              </>
+            }
+            action={
+              <button
+                type="button"
+                className="at-stat-link"
+                onClick={() => onNavigate('attendance')}>
+                Attendance details <ArrowRight size={14} />
+              </button>
+            }>
+            <div className="at-home-attendance-track">
+              <div
+                style={{
+                  width: Math.min(100, Math.max(0, attendanceTotals?.percent || 0)) + '%',
+                }}
+              />
+            </div>
+          </StatCard>
+
+          <StatCard
+            tone="lavender"
+            icon={<GraduationCap size={20} />}
+            value={
+              <span aria-live="polite">
+                {!cgpaVisible?'••••':cgpaLoading?'…':cgpa!==null?cgpa.toFixed(2):'—'}
+              </span>
+            }
+            label="Current CGPA"
+            meta={
+              <>
+                <span>
+                  {!cgpaVisible
+                    ? 'Hidden for privacy'
+                    : cgpaLoading || !readyForCGPA
+                      ? 'Fetching from ERP…'
+                      : cgpa !== null
+                        ? 'Out of 10.00'
+                        : cgpaError
+                          ? 'Unavailable'
+                          : 'No CGPA listed'}
+                </span>
+                {cgpaVisible && cgpaError && (
+                  <small role="alert" className="at-home-inline-error">
+                    {cgpaError}
+                  </small>
+                )}
+              </>
+            }
+            action={
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  className="at-home-visibility"
+                  aria-label={cgpaVisible?'Hide CGPA':'Show CGPA'}
+                  disabled={!cgpaVisible && overviewBusy}
+                  aria-pressed={cgpaVisible}
+                  onClick={toggleCGPA}>
+                  {cgpaVisible ? (
+                    <>
+                      <EyeOff size={14} /> Hide
+                    </>
+                  ) : (
+                    <>
+                      <Eye size={14} /> Show
+                    </>
+                  )}
+                </button>
+                {cgpaVisible && (
+                  <button
+                    type="button"
+                    className="at-stat-link"
+                    onClick={() => onNavigate('cgpa')}>
+                    Details <ArrowRight size={14} />
+                  </button>
+                )}
+              </div>
+            }
+          />
+
+          <StatCard
+            tone="sky"
+            icon={<Clock3 size={20} />}
+            value={liveTimetable && localDay ? todaySessions.length : '—'}
+            label="Today's Classes"
+            meta={
+              <span>
+                {nextClass
+                  ? `Next: ${nextClass.timeLabel}`
+                  : liveTimetable
+                    ? localDay
+                      ? `${DAY_NAMES[localDay]} schedule`
+                      : 'Today'
+                    : loadingTimetable
+                      ? 'Loading timetable…'
+                      : 'Current semester'}
+              </span>
+            }
+            action={
+              <button
+                type="button"
+                className="at-stat-link"
+                onClick={() => onNavigate('timetable')}>
+                Full timetable <ArrowRight size={14} />
+              </button>
+            }
+          />
+
+          <StatCard
+            tone="peach"
+            icon={<Ticket size={20} />}
+            value={seating !== null ? upcomingExams.length : '—'}
+            label="Upcoming Exams"
+            alertBorder={upcomingExams.length > 0}
+            meta={
+              <span>
+                {upcomingExams[0]
+                  ? `Next: ${upcomingExams[0].examDate}`
+                  : seating !== null
+                    ? 'No upcoming exams'
+                    : 'Loading seating…'}
+              </span>
+            }
+            action={
+              <button
+                type="button"
+                className="at-stat-link"
+                onClick={() => onNavigate('seating')}>
+                Exam seating <ArrowRight size={14} />
+              </button>
+            }
+          />
+        </div>
+      </div>
+
+      {/* ROW 2: Academic session, Interactive Donut, Subject Progress */}
+      <div className="at-ov-row2">
+        <section className="at-panel at-session-card" aria-label="Current academic session">
+          <div className="at-panel-head">
+            <div>
+              <div className="at-section-label">CURRENT SEMESTER</div>
+              <h2>Academic session</h2>
+              <p>Your saved semester from Settings</p>
+            </div>
+            <button
+              type="button"
+              className="at-stat-link"
+              onClick={() => onNavigate('settings')}>
+              Edit Settings <ArrowRight size={14} />
+            </button>
+          </div>
+          <div className="at-home-session-fields">
+            <div className="at-home-session-value">
+              <span>Academic year</span>
+              <strong>{year||'Not configured'}</strong>
+            </div>
+            <div className="at-home-session-value">
+              <span>Current semester</span>
+              <strong>{semester||'Not configured'}</strong>
+            </div>
+          </div>
+          {!canSync && (
+            <p className="at-home-help">
+              Choose your current year and semester in Settings to preload attendance and timetable.
+            </p>
+          )}
+          {autoLoadCurrentSession && loadingTimetable && (
+            <p className="at-home-help" role="status">
+              Syncing current-semester data from ERP…
+            </p>
+          )}
+        </section>
+
+        <section className="at-panel">
+          <div className="at-panel-head">
+            <div>
+              <h2>Attendance Breakdown</h2>
+              <p>Weighted attended vs missed units</p>
+            </div>
+          </div>
+          <AttendanceDonut
+            attended={attendanceTotals?.attended || 0}
+            conducted={attendanceTotals?.conducted || 0}
+            target={localTarget}
+          />
+        </section>
+
+        <section className="at-panel">
+          <div className="at-panel-head">
+            <div>
+              <h2>Subject-wise Attendance</h2>
+              <p>Sorted lowest percentage first</p>
+            </div>
+            <button
+              type="button"
+              className="at-stat-link"
+              onClick={() => onNavigate('attendance')}>
+              Open Analytics <ArrowRight size={14} />
+            </button>
+          </div>
+          {attendanceBusy && !sortedCourses.length ? (
+            <LoadingSkeleton rows={3} label="Loading subject attendance" />
+          ) : sortedCourses.length > 0 ? (
+            <div className="at-subj-list">
+              {sortedCourses.map((course) => (
+                <SubjectProgressCard key={course.code} course={course} target={localTarget} />
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              compact
+              icon={<BookOpen size={20} />}
+              title="No subjects synced"
+              description="Sync your current semester attendance to view subject progress."
+            />
+          )}
+        </section>
+      </div>
+
+      {/* ROW 3: Today's Timetable & Goal Planner */}
+      <div className="at-ov-row3">
+        <section className="at-panel">
+          <div className="at-panel-head">
+            <div>
+              <div className="at-section-label">TODAY&apos;S TIMETABLE</div>
+              <h2>{localDay ? DAY_NAMES[localDay] : 'Today'}&apos;s classes</h2>
+              <p>
+                {liveTimetable
+                  ? `${year} · ${semester} · ${todaySessions.length} class sessions`
+                  : 'Real classes and rooms from your authenticated ERP timetable.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="at-stat-link"
+              onClick={() => onNavigate('timetable')}>
+              Full week <ArrowRight size={14} />
+            </button>
+          </div>
+
+          {timetableError && (
+            <div className="at-message at-message-error" role="alert">
+              Timetable: {timetableError}
+            </div>
+          )}
+          {attendanceError && (
+            <div className="at-message at-message-error" role="alert">
+              Attendance: {attendanceError}
+            </div>
+          )}
+
+          {loadingTimetable ? (
+            <LoadingSkeleton rows={3} label="Loading today's timetable" />
+          ) : liveTimetable && todaySessions.length > 0 ? (
+            <div className="at-ov-timeline">
+              {todaySessions.map((item) => {
+                const name = item.courseCode
+                  ? courseNames.get(item.courseCode.trim().toUpperCase())
+                  : undefined;
+                const status = classifySessionStatus(
+                  item,
+                  now,
+                  liveTimetable.periodsInferred,
+                  nextClass?.session.startPeriod ?? null,
+                );
+                return (
+                    <TimetableCard
+                    key={item.day + '-' + item.startPeriod + '-' + item.endPeriod + '-' + item.raw}
+                    session={item}
+                    subjectName={name}
+                    periodsInferred={liveTimetable.periodsInferred}
+                    referenceLabel={sessionReferenceTime(item,liveTimetable.periodsInferred)}
+                    liveStatus={status}
+                  />
+                );
+              })}
+            </div>
+          ) : liveTimetable ? (
+            <EmptyState
+              compact
+              icon={<CalendarDays size={20} />}
+              title="No classes today"
+              description="No classes are listed for today in this timetable."
+            />
+          ) : (
+            <EmptyState
+              compact
+              icon={<Clock3 size={20} />}
+              title="Today's timetable not loaded"
+              description={
+                canSync
+                  ? timetableError
+                    ? 'Could not load today’s classes. Use Refresh overview to retry.'
+                    : 'Your current-semester timetable will load automatically.'
+                  : 'Set your current semester in Settings to see today’s classes.'
+              }
+            />
+          )}
+
+          {liveTimetable?.periodsInferred && (
+            <p className="at-home-timing-note" style={{ marginTop: 10, fontSize: 12 }}>
+              ERP did not provide readable period headers. Slot positions are inferred and time
+              ranges are not verified.
+            </p>
+          )}
+        </section>
+
+        <section className="at-panel at-goal-planner">
+          <div className="at-panel-head">
+            <div>
+              <div className="at-section-label">PLANNER</div>
+              <h2>Attendance Goal Planner</h2>
+              <p>Based on real weighted attended &amp; conducted units</p>
+            </div>
+            <Target size={19} />
+          </div>
+
+          <div className="at-goal-controls">
+            <div className="at-goal-slider-wrap">
+              <div className="at-goal-row">
+                <span>Target percentage</span>
+                <strong>{localTarget}%</strong>
+              </div>
+              <input
+                type="range"
+                min="50"
+                max="95"
+                value={localTarget}
+                aria-label="Overview attendance target"
+                onChange={(e) => handleTargetSlider(Number(e.target.value))}
+              />
+            </div>
+
+            <div className="at-goal-part-pills" role="group" aria-label="Future class type">
+              {PARTS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={plannerPart === p ? 'active' : ''}
+                  onClick={() => setPlannerPart(p)}>
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="at-goal-tiles">
+            <div className="at-goal-tile">
+              <span>Can safely miss</span>
+              <strong>{shownAttendance ? plan.canMiss : '—'}</strong>
+            </div>
+            <div className="at-goal-tile">
+              <span>Must attend</span>
+              <strong>{shownAttendance ? (plan.mustAttend ?? 0) : '—'}</strong>
+            </div>
+            <div className="at-goal-tile">
+              <span>Below {localTarget}%</span>
+              <strong>{shownAttendance ? coursesBelowTarget.length : '—'}</strong>
+            </div>
+          </div>
+
+          {coursesBelowTarget.length > 0 && (
+            <div className="at-goal-attention-list">
+              {coursesBelowTarget.slice(0, 4).map((course) => (
+                <div key={course.code} className="at-goal-attention-item">
+                  <strong>{course.name}</strong>
+                  <span>{fmt(totals(course).percentage)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
-
-    <section className="at-home-today at-panel">
-      <div className="at-home-today-heading">
-        <div><div className="at-section-label">TODAY&apos;S TIMETABLE</div>
-          <h2>{localDay?DAY_NAMES[localDay]:'Today'}&apos;s classes</h2>
-          <p>{liveTimetable?year+' · '+semester+' · '+todaySessions.length+' class sessions':
-            'Real classes and rooms from your authenticated ERP timetable.'}</p></div>
-        <button type="button" onClick={()=>onNavigate('timetable')}>
-          View full week <ArrowRight size={15}/>
-        </button>
-      </div>
-      {timetableError&&<div className="at-message at-message-error" role="alert">
-        Timetable: {timetableError}</div>}
-      {attendanceError&&<div className="at-message at-message-error" role="alert">
-        Attendance: {attendanceError}</div>}
-      {loadingTimetable&&<p className="at-home-loading"><span className="at-spinner"/> Loading timetable from ERP…</p>}
-      {liveTimetable&&!loadingTimetable&&todaySessions.length>0&&
-        <div className="at-home-today-list">
-          {todaySessions.map(item=>{
-            const reference=sessionReferenceTime(item,liveTimetable.periodsInferred);
-            const kind=item.component||'unknown';
-            return <article className={'at-home-class at-home-class--'+kind}
-              key={item.day+'-'+item.startPeriod+'-'+item.endPeriod+'-'+item.raw}>
-              <div className="at-home-class-slot">
-                <strong>{sessionSlotLabel(item)}</strong>
-                <small>{reference||'Time unverified'}</small>
-              </div>
-              <div className="at-home-class-details">
-                <strong>{item.courseCode?(courseNames.get(item.courseCode.trim().toUpperCase())||item.courseCode):item.raw}</strong>
-                {item.courseCode&&courseNames.has(item.courseCode.trim().toUpperCase())&&<small>{item.courseCode}</small>}
-                <span>{item.component?LTPS_LABELS[item.component].name:'ERP class'}
-                  {item.section?' · '+item.section:''}</span>
-              </div>
-              <div className="at-home-class-room"><MapPin size={15}/>{item.room||'Room not listed'}</div>
-            </article>;
-          })}
-        </div>}
-      {liveTimetable&&!loadingTimetable&&!todaySessions.length&&
-        <div className="at-home-today-empty">
-          <CalendarDays size={27}/> No classes are listed for today in this timetable.
-        </div>}
-      {!liveTimetable&&!loadingTimetable&&
-        <div className="at-home-today-empty">
-          <Clock3 size={27}/> {canSync?
-            (timetableError?'Could not load today’s classes. Use Refresh overview to retry.':
-              'Your current-semester timetable will load automatically.'):
-            'Set your current semester in Settings to see today’s classes.'}
-        </div>}
-      {liveTimetable?.periodsInferred&&<p className="at-home-timing-note">
-        ERP did not provide readable period headers. Slot positions are inferred and time ranges are not verified.
-      </p>}
-    </section>
-  </div>;
+  );
 }

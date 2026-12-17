@@ -69,7 +69,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        int chrome = Color.rgb(20, 69, 66);
+        int nightMode = getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        int chrome = nightMode == android.content.res.Configuration.UI_MODE_NIGHT_YES
+                ? Color.rgb(16, 44, 58)
+                : Color.rgb(36, 79, 99);
         getWindow().setStatusBarColor(chrome);
         getWindow().setNavigationBarColor(chrome);
         getWindow().getDecorView().setSystemUiVisibility(0);
@@ -163,6 +167,7 @@ public class MainActivity extends Activity {
         browser.evaluateJavascript(
             "(typeof window.__attendlyCloseDrawer==='function' && window.__attendlyCloseDrawer())",
             result -> {
+                if (isFinishing() || isDestroyed()) return;
                 if ("true".equals(result)) return;
                 if (browser != null && browser.canGoBack()) browser.goBack();
                 else MainActivity.super.onBackPressed();

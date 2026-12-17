@@ -19,14 +19,17 @@
   } catch (_) { /* Storage may be disabled. */ }
 
   function applyTheme() {
-    root.dataset.klGlass = theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : theme;
+    const resolved = theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : theme;
+    root.dataset.klGlass = resolved;
+    root.dataset.theme = resolved;
+    if (root.style) root.style.colorScheme = resolved;
   }
   applyTheme();
   if (systemDark.addEventListener) systemDark.addEventListener('change', applyTheme);
   else if (systemDark.addListener) systemDark.addListener(applyTheme);
 
   function addAppearance(settings) {
-    if (!settings || settings.querySelector('.kl-appearance')) return;
+    if (!settings || settings.querySelector('.kl-appearance') || settings.querySelector('.at-appearance-group')) return;
     const label = document.createElement('label');
     label.className = 'kl-appearance';
     label.textContent = 'Appearance';
