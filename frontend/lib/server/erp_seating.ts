@@ -1,4 +1,4 @@
-import { load } from 'cheerio';
+import { load } from 'cheerio/slim';
 
 export const SEATING_ROUTE='examsection/exam-invigilator-student-room-allotment-info/stud_my_seating_plan';
 export const SEATING_PATH='/index.php?r=examsection%2Fexam-invigilator-student-room-allotment-info%2Fstud_my_seating_plan';
@@ -55,7 +55,7 @@ export function parseSeatingPage(html:string,studentId:string,expectedPage=1):Se
   const range=summary.match(/showing\s+(\d+)\s*[-–]\s*(\d+)\s+of\s+(\d+)\s+items?/i);
   // Yii GridView may render an empty-state row instead of normal pagination.
   if(!range && /no results found/i.test(norm(grid.text())) &&
-     !table.find('tbody tr td').filter((_,td)=>!$(td).attr('colspan')).length)
+     !table.find('tbody tr td, :scope > tr > td').filter((_,td)=>!$(td).attr('colspan')).length)
     return {records:[],first:0,last:0,total:0,nextPage:null};
   if(!range)throw new Error('ERP seating pagination summary changed');
   const first=Number(range[1]),last=Number(range[2]),total=Number(range[3]);
@@ -63,7 +63,7 @@ export function parseSeatingPage(html:string,studentId:string,expectedPage=1):Se
      first!==(expectedPage-1)*20+1||last-first+1>20)
     throw new Error('Invalid ERP seating page range');
   const records:SeatRecord[]=[];
-  table.find('tbody tr').each((_,tr)=>{
+  table.children('tbody').children('tr').add(table.children('tr')).each((_,tr)=>{
     const values=$(tr).children('td').map((_,td)=>norm($(td).text())).get();
     if(!values.length)return;
     if(values.length<labels.length)throw new Error('Incomplete ERP seating row');
