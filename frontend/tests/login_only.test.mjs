@@ -28,7 +28,7 @@ test('login route retains its strict authenticated dashboard verification', () =
   assert.match(login,/verified:true,stage:'login-only'/);
 });
 test('academic terms and attendance are explicitly loaded only in the authenticated dashboard', () => {
-  assert.match(attendance,/async function loadTerms\(/);
+  assert.match(attendance,/const loadTerms=useCallback\(async/);
   assert.match(attendance,/async function syncAttendance\(/);
   assert.match(attendance,/api\/erp\/terms/);
   assert.match(attendance,/api\/erp\/attendance/);
