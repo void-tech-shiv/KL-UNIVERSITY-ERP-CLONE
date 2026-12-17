@@ -2,7 +2,15 @@ import 'server-only';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
 import { load } from 'cheerio';
-import { usesPjaxLogin, usesTimetableDocumentGet } from './erp_pjax';
+import {
+  usesCoursesDocumentGet,
+  usesDisciplineDocumentGet,
+  usesPaymentsDocumentGet,
+  usesPaymentsSubRouteGet,
+  usesPjaxLogin,
+  usesProfileDocumentGet,
+  usesTimetableDocumentGet,
+} from './erp_pjax';
 import { erpRequestTimeoutMs } from './erp_transport';
 
 const ROOT = 'https://newerp.kluniversity.in';
@@ -69,6 +77,11 @@ function mergeCookies(out: Record<string,string>, res: Response) {
 export async function upstream(path: string, state: ERPState | {upstream: Record<string,string>}, method = 'GET', body?: URLSearchParams | FormData) {
   const target=url(path);
   const timetableDocumentGet=usesTimetableDocumentGet(method,target);
+  const coursesDocumentGet=usesCoursesDocumentGet(method,target);
+  const profileDocumentGet=usesProfileDocumentGet(method,target);
+  const disciplineDocumentGet=usesDisciplineDocumentGet(method,target);
+  const paymentsDocumentGet=usesPaymentsDocumentGet(method,target);
+  const paymentsSubRouteGet=usesPaymentsSubRouteGet(method,target);
   const officialLoginPost=usesPjaxLogin(method,target);
   const response = await fetch(target, {
     method, redirect: 'manual', cache: 'no-store',
@@ -95,9 +108,19 @@ export async function upstream(path: string, state: ERPState | {upstream: Record
         // Leave all other GET routes (attendance, CGPA, seating, CAPTCHA) untouched.
         'Referer':timetableDocumentGet
           ?ROOT+'/index.php?r=timetables%2Funiversitymasteracademictimetableview%2Findexstudentindisearch'
-          :ROOT+'/',
+          :coursesDocumentGet||disciplineDocumentGet
+            ?ROOT+'/index.php?r=studentinfo%2Fstudentprofileinfo%2Fviewprofileindi'
+            :paymentsSubRouteGet
+              ?ROOT+'/index.php?r=feepayments%2Fstudentfeeorderdetailsinfo%2Fmy_fee_orders'
+              :profileDocumentGet||paymentsDocumentGet
+                ?ROOT+'/index.php'
+                :ROOT+'/',
         ...(timetableDocumentGet?{
           'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        }:coursesDocumentGet||profileDocumentGet||disciplineDocumentGet||paymentsDocumentGet?{
+          'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        }:paymentsSubRouteGet?{
+          'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,image/webp,*/*;q=0.8',
         }:{})
       }),
     }, body,
@@ -106,7 +129,8 @@ export async function upstream(path: string, state: ERPState | {upstream: Record
   mergeCookies(state.upstream, response);
   if (response.status >= 300 && response.status < 400) return response;
   const length = Number(response.headers.get('content-length') || '0');
-  if (length > 2_000_000) throw new Error('Unexpected ERP response size');
+  const maxContentLength = profileDocumentGet ? 16_000_000 : paymentsSubRouteGet ? 6_000_000 : 2_000_000;
+  if (length > maxContentLength) throw new Error('Unexpected ERP response size');
   return response;
 }
 
@@ -140,11 +164,13 @@ export async function setERPState(state: ERPState) {
   if (sealed.length > 3800) throw new Error('ERP session exceeds cookie limit');
   cookieStore.set(NAME, sealed, {
     httpOnly: true, secure: process.env.NODE_ENV === 'production',
-    sameSite:'strict', path:'/api/erp', maxAge: Math.max(1,Math.floor((state.expires-Date.now())/1000)),
+    sameSite:'strict', path:'/api', maxAge: Math.max(1,Math.floor((state.expires-Date.now())/1000)),
   });
 }
 export async function clearERPState() {
-  (await cookies()).delete(NAME);
+  const cookieStore = await cookies();
+  cookieStore.delete({ name: NAME, path: '/api' });
+  cookieStore.delete({ name: NAME, path: '/api/erp' });
 }
 export function freshCSRF() { return randomBytes(24).toString('base64url'); }
 export function validateCSRF(actual:string, expected:string | null) {

@@ -47,6 +47,7 @@ type View = 'attendance' | 'cgpa' | 'seating' | 'timetable' | 'settings';
 type Props = {
   studentId: string;
   nickname: string;
+  studentName?: string;
   showCgpa: boolean;
   onCgpaVisibilityChange: (value: boolean) => void;
   terms: Terms | null;
@@ -194,6 +195,7 @@ export default function OverviewScreen({
   year,
   semester,
   nickname,
+  studentName = '',
   showCgpa,
   onCgpaVisibilityChange,
   target = 75,
@@ -465,7 +467,7 @@ export default function OverviewScreen({
           <div>
             <div className="at-section-label">
               <span className="at-label-dot" />
-              {now ? greeting(now.getHours()) : 'Welcome back'}, {nickname||'Student'}
+              {now ? greeting(now.getHours()) : 'Welcome back'}, {nickname || studentName || 'Student'}
             </div>
             <h1>Over View</h1>
           </div>

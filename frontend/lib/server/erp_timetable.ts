@@ -64,7 +64,8 @@ export type TimetableFailure=
 
 export function classifyTimetableFailure(html:string):TimetableFailure {
   const $=load(html);
-  const visible=$('body').text().replace(/\s+/g,' ').trim().slice(0,100_000);
+  const body=$('body');
+  const visible=(body.length?body.text():$.root().text()).replace(/\s+/g,' ').trim().slice(0,100_000);
   if($('.site-error').length&&/forbidden|not allowed to perform this action/i.test($('.site-error').text())||
      $('h1,h2,h3,h4,h5').toArray().some(el=>/^\s*Forbidden\s*$/i.test($(el).text()))||
      /You are not allowed to perform this action/i.test(visible))

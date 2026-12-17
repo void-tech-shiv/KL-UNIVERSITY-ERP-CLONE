@@ -50,17 +50,19 @@ test('academic year and semester appear immediately and terms load after verifie
   assert.equal((attendance.match(/onClick=\{\(\)=>void syncAttendance\(\)\}/g)||[]).length,1,
     'attendance must sync only from the explicit button');
 });
-test('Overview, Attendance, CGPA, Exam Seating, Timetable and Settings remain in the sidebar', () => {
+test('Overview, Attendance, CGPA, Exam Seating, Timetable, Profile, Fee Payments and Settings remain in the sidebar', () => {
   const sidebar=attendance.match(/<aside className="at-sidebar">([\s\S]*?)<\/aside>/)?.[1]||'';
   assert.match(sidebar,/>Overview<\/span>/);
   assert.match(sidebar,/>Attendance<\/span>/);
   assert.match(sidebar,/>CGPA<\/span>/);
   assert.match(sidebar,/>Exam Seating<\/span>/);
   assert.match(sidebar,/>Timetable<\/span>/);
+  assert.match(sidebar,/>Profile<\/span>/);
+  assert.match(sidebar,/>Fee Payments<\/span>/);
   assert.match(sidebar,/>Settings<\/span>/);
   assert.doesNotMatch(sidebar,/My subjects|Attendance planner|Stay in the know/);
   // The optional Android download link shares the tab style.
-  assert.equal((sidebar.match(/<button\b[^>]*\bat-nav-item\b/g)||[]).length,6);
+  assert.equal((sidebar.match(/<button\b[^>]*\bat-nav-item\b/g)||[]).length,8);
   assert.equal((sidebar.match(/<a\b[^>]*data-attendly-download="true"/g)||[]).length,1);
 });
 test('dashboard does not show crossed-out metric cards or secondary screens', () => {

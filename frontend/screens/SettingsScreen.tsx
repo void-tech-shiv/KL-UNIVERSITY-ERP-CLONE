@@ -6,6 +6,7 @@ import {
   Monitor, Moon, RefreshCw, Save, Settings2, ShieldCheck, Sun, Target, UserRound,
 } from 'lucide-react';
 import { useTheme, type ThemeMode } from '../components/ThemeProvider';
+import { AvatarMedia } from '../components/profile/ProfileAvatar';
 import {
   sanitizeStudentPreferences, type StudentPreferences,
 } from '../lib/client/student_preferences';
@@ -16,6 +17,9 @@ type Props = {
   terms: Terms | null;
   busy: boolean;
   target?: number;
+  photoUrl?: string | null;
+  displayName?: string;
+  studentId?: string;
   onTargetChange?: (next: number) => void;
   onRefreshTerms?: () => void;
   onLogout?: () => void;
@@ -28,6 +32,9 @@ export default function SettingsScreen({
   terms,
   busy,
   target = 75,
+  photoUrl = null,
+  displayName = '',
+  studentId = '',
   onTargetChange,
   onRefreshTerms,
   onLogout,
@@ -90,8 +97,19 @@ export default function SettingsScreen({
       <form className="at-settings-form" onSubmit={submit}>
         <section className="at-panel at-settings-panel">
           <div className="at-settings-panel-head">
-            <div className="at-settings-icon">
-              <UserRound size={19} />
+            <div className={'at-settings-icon ' + (photoUrl ? 'has-avatar' : '')}>
+              {photoUrl ? (
+                <AvatarMedia
+                  photoUrl={photoUrl}
+                  displayName={displayName}
+                  universityId={studentId}
+                  alt={displayName ? `${displayName} profile photo` : 'Student profile photo'}
+                  imgClassName="at-avatar-img"
+                  fallbackClassName=""
+                />
+              ) : (
+                <UserRound size={19} />
+              )}
             </div>
             <div>
               <h2>Profile &amp; greeting</h2>

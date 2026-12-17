@@ -29,7 +29,7 @@ test('does not preload a missing, invalid, or unsaved academic term',()=>{
 
 test('Overview shows only the saved nickname, year and semester; Settings owns editing',()=>{
   assert.match(workspace,/writeStudentPreferences\(window\.localStorage,studentId,clean\)/);
-  assert.match(overview,/nickname\|\|'Student'/);
+  assert.match(overview,/nickname \|\| studentName \|\| 'Student'/);
   assert.match(overview,/\{year\|\|'Not configured'\}/);
   assert.match(overview,/\{semester\|\|'Not configured'\}/);
   assert.match(overview,/onNavigate\('settings'\)/);

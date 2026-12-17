@@ -9,7 +9,7 @@ const shell=readFileSync(new URL('../screens/AttendanceWorkspace.tsx',import.met
 const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
 
 test('Overview is the default post-login tab and existing sections still work',()=>{
-  assert.match(shell,/useState<'overview'\|'attendance'\|'cgpa'\|'seating'\|'timetable'\|'settings'>\('overview'\)/);
+  assert.match(shell,/useState<'overview'\|'attendance'\|'cgpa'\|'seating'\|'timetable'\|'profile'\|'payments'\|'settings'>\('overview'\)/);
   assert.match(shell,/>Overview<\/span>/);
   assert.match(shell,/view==='overview' \? <OverviewScreen/);
   assert.match(shell,/view==='cgpa' \? <CGPAScreen key=\{studentId\}\/>/);
@@ -19,7 +19,7 @@ test('Overview is the default post-login tab and existing sections still work',(
 });
 test('nickname greeting reads saved Settings and cannot be edited directly on Overview',()=>{
   assert.match(overview,/greeting\(now\.getHours\(\)\)/);
-  assert.match(overview,/nickname\|\|'Student'/);
+  assert.match(overview,/nickname \|\| studentName \|\| 'Student'/);
   assert.doesNotMatch(overview,/editingNickname|onNicknameChange|at-home-edit-nickname/);
   assert.match(overview,/onNavigate\('settings'\)/);
   assert.match(shell,/readStudentPreferences\(window\.localStorage,studentId\)/);

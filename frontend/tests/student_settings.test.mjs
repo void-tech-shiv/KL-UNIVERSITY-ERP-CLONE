@@ -76,7 +76,7 @@ test('Settings is wired into sidebar and Overview via shared props',()=>{
   assert.match(shell,/nickname=\{activePreferences\.nickname\}/);
   assert.match(shell,/showCgpa=\{activePreferences\.showCgpa\}/);
   assert.doesNotMatch(shell,/onNicknameChange=\{nickname=>savePreferences/);
-  assert.match(overview,/nickname\|\|'Student'/);
+  assert.match(overview,/nickname \|\| studentName \|\| 'Student'/);
   assert.doesNotMatch(overview,/editingNickname|onNicknameChange/);
   assert.match(shell,/onCgpaVisibilityChange=\{showCgpa=>savePreferences/);
   assert.match(timetable,/currentYear=''/);
