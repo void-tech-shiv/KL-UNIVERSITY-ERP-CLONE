@@ -484,8 +484,12 @@ export default function Home() {
                 <div className="at-connection-wait">
                   <ShieldCheck size={19} />
                   <div>
-                    <strong>Private access only</strong>
-                    <p>This ERP connection is available only on an authorized private preview.</p>
+                    <strong>ERP connection unavailable</strong>
+                    <p>We couldn’t connect to the ERP service. Please try again in a moment.</p>
+                    <button type="button" className="at-text-button" disabled={busy}
+                      onClick={() => void startChallenge()}>
+                      <RefreshCw size={14} /> {busy ? 'Connecting…' : 'Retry connection'}
+                    </button>
                   </div>
                 </div>
               )}

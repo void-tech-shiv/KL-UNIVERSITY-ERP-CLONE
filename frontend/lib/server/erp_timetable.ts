@@ -1,4 +1,4 @@
-import { load } from 'cheerio';
+import { load } from 'cheerio/slim';
 
 export const TIMETABLE_FORM_ROUTE='timetables/universitymasteracademictimetableview/indexstudentindisearch';
 export const TIMETABLE_RESULT_ROUTE='timetables/universitymasteracademictimetableview/individualstudenttimetableget';
@@ -193,8 +193,9 @@ export function parseTimetable(html:string):Timetable {
       days.push(item.day);
       for(let i=1;i<item.cells.length;i++){
         const cell=$(item.cells[i]);
-        const inner=(cell.html()||'').replace(/<br\s*\/?>/gi,' ');
-        const raw=tidy(load('<div id="text">'+inner+'</div>')('#text').text());
+        // Preserve line breaks without serializing and reparsing every cell.
+        cell.find('br').replaceWith(' ');
+        const raw=tidy(cell.text());
         if(!raw||/^[-–]+$/.test(raw))continue;
         if(raw.length>280)throw new Error('Unexpected ERP timetable cell size');
         classes.push(parseCell(raw,item.day,periods[i-1]));
