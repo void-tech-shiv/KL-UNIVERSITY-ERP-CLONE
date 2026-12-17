@@ -1,5 +1,6 @@
 'use client';
 
+import { dashboardFetch } from '../lib/sessionExpiry';
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, CalendarDays, Clock3, MapPin, RefreshCw, ShieldCheck } from 'lucide-react';
 
@@ -46,7 +47,7 @@ export default function ExamSeatingStep(){
     async function load(){
       setLoading(true);setError('');
       try{
-        const response=await fetch('/api/erp/seating',{
+        const response=await dashboardFetch('/api/erp/seating',{
           credentials:'same-origin',cache:'no-store',signal:controller.signal
         });
         if(!response.ok){

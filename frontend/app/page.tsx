@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight, ArrowUpRight, Check, Eye, EyeOff, GraduationCap,
   LockKeyhole, RefreshCw, ShieldCheck, Sparkles, Download,
 } from 'lucide-react';
+import { onSessionExpiry } from '../lib/sessionExpiry';
 import AttendanceStep from '../components/AttendanceStep';
 
 type Stage = 'checking' | 'unavailable' | 'initial' | 'challenge' | 'authenticated';
@@ -97,6 +98,8 @@ export default function Home() {
         setStudentId(session.studentId);
         setCsrf(session.csrfToken);
         setStage('authenticated');
+      } else if (saved) {
+        void startChallenge();
       } else {
         setStage('initial');
       }
@@ -107,6 +110,21 @@ export default function Home() {
     });
     return () => { active = false; };
   }, []);
+
+  useLayoutEffect(() => {
+    if (stage !== 'authenticated' || busy) return;
+    return onSessionExpiry(() => {
+      const saved = rememberedId();
+      setStudentId(saved);
+      setRememberDevice(Boolean(saved));
+      setConsent(false);
+      setShowPassword(false);
+      setCsrf('');
+      setStage('initial');
+      if (saved && saved === studentId) void startChallenge();
+      else setError('Session expired. Please sign in again.');
+    });
+  }, [stage, busy, studentId]);
 
   async function startChallenge() {
     setBusy(true);
@@ -124,7 +142,7 @@ export default function Home() {
       setStage('challenge');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load the verification image.');
-      if (err instanceof ApiError && err.status === 503) setStage('unavailable');
+      setStage(err instanceof ApiError && err.status === 503 ? 'unavailable' : 'initial');
     } finally {
       setBusy(false);
     }
@@ -155,6 +173,7 @@ export default function Home() {
       setCaptchaImage('');
       setCsrf(result.csrfToken);
       setStudentId(result.studentId);
+      setShowPassword(false);
       setStage('authenticated');
     } catch (err) {
       // Every failed attempt consumes the upstream CAPTCHA session.
@@ -217,7 +236,7 @@ export default function Home() {
             <div className="at-login-heading">
               <div className="at-login-icon"><LockKeyhole size={20}/></div>
               <div>
-                <h2>{stage === 'challenge' ? 'Sign in to your ERP' : 'Welcome to Attendly'}</h2>
+                <h2>{stage === 'challenge' ? (rememberDevice && studentId ? 'Welcome back' : 'Sign in to your ERP') : 'Welcome to Attendly'}</h2>
                 <p>{stage === 'challenge' ? 'Complete the verification to continue.' : 'Your student workspace starts here.'}</p>
               </div>
             </div>
@@ -258,7 +277,7 @@ export default function Home() {
               <label htmlFor="at-password">ERP password</label>
               <div className="at-input-wrap">
                 <input id="at-password" name="password" type={showPassword ? 'text' : 'password'}
-                  placeholder="Enter or autofill your ERP password" autoComplete="current-password" required disabled={busy}/>
+                  placeholder="Enter or autofill your ERP password" autoComplete="current-password" autoCapitalize="none" spellCheck={false} required disabled={busy}/>
                 <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword(!showPassword)} disabled={busy}>
                   {showPassword ? <EyeOff size={18}/> : <Eye size={18}/>}
@@ -271,12 +290,12 @@ export default function Home() {
                   onClick={() => void startChallenge()}><RefreshCw size={14}/> New code</button>
               </div>
               <div className="at-captcha-image"><img src={captchaImage} alt="Official KL ERP verification image"/></div>
-              <input id="at-captcha" placeholder="Type the code shown above" autoComplete="off"
+              <input id="at-captcha" autoCapitalize="none" spellCheck={false} enterKeyHint="go" placeholder="Type the code shown above" autoComplete="off"
                 value={captcha} onChange={e => setCaptcha(e.target.value)} disabled={busy} required/>
 
               <label className="at-consent">
                 <input type="checkbox" checked={rememberDevice} disabled={busy} onChange={e => { setRememberDevice(e.target.checked); if (!e.target.checked) saveRememberedId(''); }}/>
-                <span>Remember my student ID on this device. Use your browser password manager to autofill your ERP password next time.</span>
+                <span>Remember my ID and open verification next time. Save your ERP password in your device’s password manager for autofill.</span>
               </label>
               <label className="at-consent">
                 <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)}/>

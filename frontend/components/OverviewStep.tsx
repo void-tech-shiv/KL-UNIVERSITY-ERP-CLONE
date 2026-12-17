@@ -1,5 +1,6 @@
 'use client';
 
+import { dashboardFetch } from '../lib/sessionExpiry';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight, BookOpen, CalendarDays, Clock3, Eye, EyeOff,
@@ -42,7 +43,7 @@ type Props={
 };
 
 async function getJson(path:string,signal?:AbortSignal):Promise<unknown>{
-  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
+  const response=await dashboardFetch(path,{credentials:'same-origin',cache:'no-store',signal});
   const value:unknown=await response.json().catch(()=>null);
   if(!response.ok){
     const error=value&&typeof value==='object'&&'error' in value&&

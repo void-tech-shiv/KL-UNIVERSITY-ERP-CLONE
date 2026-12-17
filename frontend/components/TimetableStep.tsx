@@ -1,5 +1,6 @@
 'use client';
 
+import { dashboardFetch } from '../lib/sessionExpiry';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Clock3, MapPin, RefreshCw, ShieldCheck } from 'lucide-react';
 import {
@@ -38,7 +39,7 @@ function isTimetable(raw:unknown):raw is Timetable {
       value.periods!.includes(s.period)&&typeof s.raw==='string'&&s.raw.length<=280);
 }
 async function get<T>(path:string,signal?:AbortSignal):Promise<T> {
-  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
+  const response=await dashboardFetch(path,{credentials:'same-origin',cache:'no-store',signal});
   const data:unknown=await response.json().catch(()=>null);
   if(!response.ok){
     const detail=data&&typeof data==='object'&&'error' in data&&typeof data.error==='string'

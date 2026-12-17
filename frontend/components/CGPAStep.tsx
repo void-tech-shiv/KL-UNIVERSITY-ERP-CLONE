@@ -1,5 +1,6 @@
 'use client';
 
+import { dashboardFetch } from '../lib/sessionExpiry';
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, GraduationCap, RefreshCw, ShieldCheck } from 'lucide-react';
 
@@ -37,7 +38,7 @@ export default function CGPAStep(){
     async function sync(){
       setLoading(true);setError('');
       try{
-        const response=await fetch('/api/erp/cgpa',{
+        const response=await dashboardFetch('/api/erp/cgpa',{
           credentials:'same-origin',cache:'no-store',signal:controller.signal
         });
         if(!response.ok){

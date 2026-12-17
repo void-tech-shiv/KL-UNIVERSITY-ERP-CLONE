@@ -1,5 +1,6 @@
 'use client';
 
+import { dashboardFetch } from '../lib/sessionExpiry';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen, CalendarDays, ChartNoAxesCombined, ChevronRight,
@@ -36,7 +37,7 @@ type DisplayData = {
 type Loading = 'idle' | 'terms' | 'attendance';
 
 async function api<T>(path:string, init?:RequestInit):Promise<T> {
-  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...init});
+  const response=await dashboardFetch(path,{credentials:'same-origin',cache:'no-store',...init});
   const value:unknown=await response.json().catch(()=>({}));
   if(!response.ok) {
     if(response.status===401) throw new Error('Your ERP session has expired. Please sign in again.');
