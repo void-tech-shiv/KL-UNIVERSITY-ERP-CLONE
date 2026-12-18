@@ -1,7 +1,8 @@
 /**
- * Device-local ERP credential storage in browser localStorage.
- * Plaintext password is stored only on the user's device when opted in, and
- * wiped automatically when rejected by the ERP or forgotten by the user.
+ * Device-local student identifier storage & session-only credential convenience.
+ * Security hardening: plaintext ERP passwords are NEVER retained in persistent localStorage;
+ * legacy plaintext entries in localStorage are automatically purged on access, and
+ * active session re-auth conveniences stay scoped strictly to browser sessionStorage.
  */
 export type SavedCredentials = {
   studentId: string;
@@ -23,6 +24,16 @@ export function isValidSavedCredentials(value: unknown): value is SavedCredentia
     candidate.password.length > 0 &&
     candidate.password.length <= 256
   );
+}
+
+function purgeLegacyLocalStoragePassword() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(SAVED_CREDENTIALS_KEY);
+    }
+  } catch {
+    /* Storage may be unavailable. */
+  }
 }
 
 export function readRememberedStudentId(storage?: Pick<Storage, 'getItem'>): string {
@@ -47,8 +58,9 @@ export function saveRememberedStudentId(id: string, storage?: Pick<Storage, 'set
 }
 
 export function readSavedCredentials(storage?: Pick<Storage, 'getItem'>): SavedCredentials | null {
+  purgeLegacyLocalStoragePassword();
   try {
-    const store = storage ?? window.localStorage;
+    const store = storage ?? window.sessionStorage;
     const raw = store.getItem(SAVED_CREDENTIALS_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
@@ -67,10 +79,12 @@ export function writeSavedCredentials(
   const trimmedId = studentId.trim();
   if (!isValidSavedCredentials({ studentId: trimmedId, password })) return null;
   const record: SavedCredentials = { studentId: trimmedId, password };
+  purgeLegacyLocalStoragePassword();
   try {
-    const store = storage ?? window.localStorage;
-    store.setItem(SAVED_CREDENTIALS_KEY, JSON.stringify(record));
-    store.setItem(REMEMBERED_ID_KEY, trimmedId);
+    const credStore = storage ?? window.sessionStorage;
+    credStore.setItem(SAVED_CREDENTIALS_KEY, JSON.stringify(record));
+    const idStore = storage ?? window.localStorage;
+    idStore.setItem(REMEMBERED_ID_KEY, trimmedId);
   } catch {
     /* Storage may be unavailable. */
   }
@@ -81,11 +95,13 @@ export function clearSavedCredentials(
   options: { keepStudentId?: boolean } = {},
   storage?: Pick<Storage, 'removeItem'>,
 ) {
+  purgeLegacyLocalStoragePassword();
   try {
-    const store = storage ?? window.localStorage;
-    store.removeItem(SAVED_CREDENTIALS_KEY);
+    const credStore = storage ?? window.sessionStorage;
+    credStore.removeItem(SAVED_CREDENTIALS_KEY);
     if (!options.keepStudentId) {
-      store.removeItem(REMEMBERED_ID_KEY);
+      const idStore = storage ?? window.localStorage;
+      idStore.removeItem(REMEMBERED_ID_KEY);
     }
   } catch {
     /* Storage may be unavailable. */

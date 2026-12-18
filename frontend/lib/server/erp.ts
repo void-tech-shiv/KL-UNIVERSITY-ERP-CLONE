@@ -1,7 +1,7 @@
 import 'server-only';
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
-import { load } from 'cheerio';
+import { load } from 'cheerio/slim';
 import {
   usesCoursesDocumentGet,
   usesDisciplineDocumentGet,
@@ -13,7 +13,9 @@ import {
   usesProfileDocumentGet,
   usesTimetableDocumentGet,
 } from './erp_pjax';
+import { executeWithUpstreamResilience, UpstreamResilienceError } from './erp_resilience';
 import { erpRequestTimeoutMs } from './erp_transport';
+import { recordErrorStatus, recordRequestLatency } from './observability';
 
 const ROOT = 'https://newerp.kluniversity.in';
 const NAME = 'attendly_private_erp';
@@ -36,8 +38,35 @@ function secret(): Buffer {
   return Buffer.from(v, 'hex');
 }
 
-export function fail(message: string, status = 400) {
-  return Response.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
+export function fail(message: string, status = 400, code?: string) {
+  recordErrorStatus(status);
+  return Response.json(
+    { error: message, ...(code ? { code } : {}) },
+    { status, headers: { 'Cache-Control': 'no-store' } },
+  );
+}
+
+export function failFromCatch(err: unknown, fallbackMessage: string, fallbackStatus = 502): Response {
+  if (err instanceof UpstreamResilienceError) {
+    return Response.json(
+      { error: err.message, code: err.code },
+      {
+        status: err.status,
+        headers: {
+          'Cache-Control': 'private, no-store',
+          'Retry-After': String(err.retryAfterSec),
+        },
+      },
+    );
+  }
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    recordErrorStatus(504, 'timeout');
+    return Response.json(
+      { error: 'University ERP timed out. Please retry in a moment.', code: 'UPSTREAM_TIMEOUT' },
+      { status: 504, headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  }
+  return fail(fallbackMessage, fallbackStatus);
 }
 
 export async function validOrigin(): Promise<boolean> {
@@ -76,7 +105,7 @@ function mergeCookies(out: Record<string,string>, res: Response) {
       out[name] = value;
   }
 }
-export async function upstream(path: string, state: ERPState | {upstream: Record<string,string>}, method = 'GET', body?: URLSearchParams | FormData) {
+export async function upstream(path: string, state: ERPState | {upstream: Record<string,string>; csrf?: string}, method = 'GET', body?: URLSearchParams | FormData) {
   const target=url(path);
   const timetableDocumentGet=usesTimetableDocumentGet(method,target);
   const coursesDocumentGet=usesCoursesDocumentGet(method,target);
@@ -87,53 +116,61 @@ export async function upstream(path: string, state: ERPState | {upstream: Record
   const internalMarksSubRouteGet=usesInternalMarksSubRouteGet(method,target);
   const paymentsSubRouteGet=usesPaymentsSubRouteGet(method,target);
   const officialLoginPost=usesPjaxLogin(method,target);
-  const response = await fetch(target, {
-    method, redirect: 'manual', cache: 'no-store',
-    headers: {
-      ...(Object.keys(state.upstream).length ? {'Cookie': upstreamCookie(state.upstream)} : {}),
-      // Match the ordinary same-site request context of the official ERP form.
-      // Yii and front-end validation may require Origin/Referer checks.
-      ...(method === 'POST' ? {
-        // Browser submits the observed Yii login form as multipart/form-data.
-        // Let fetch generate the boundary automatically for FormData.
-        ...(body instanceof FormData ? {} : {
-          'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',
+  const actorKey = typeof state.csrf === 'string' ? state.csrf.slice(0, 16) : '';
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const response = await executeWithUpstreamResilience({
+    actorKey,
+    method,
+    perform: () => fetch(target, {
+      method, redirect: 'manual', cache: 'no-store',
+      headers: {
+        ...(Object.keys(state.upstream).length ? {'Cookie': upstreamCookie(state.upstream)} : {}),
+        // Match the ordinary same-site request context of the official ERP form.
+        // Yii and front-end validation may require Origin/Referer checks.
+        ...(method === 'POST' ? {
+          // Browser submits the observed Yii login form as multipart/form-data.
+          // Let fetch generate the boundary automatically for FormData.
+          ...(body instanceof FormData ? {} : {
+            'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',
+          }),
+          'X-Requested-With':'XMLHttpRequest',
+          // Official NewERP login is handled by Yii/PJAX. Use PJAX only
+          // for the login submission; attendance requests remain unchanged.
+          ...(officialLoginPost ? {'X-PJAX':'true'} : {}),
+          'Origin':ROOT,
+          'Referer':ROOT+'/',
+          'Accept':'text/html, */*; q=0.01',
+        } : {
+          // The university timetable result is a browser-addressable GET page.
+          // Do not send PJAX or XHR headers for it: they can change the HTML shape.
+          // Leave all other GET routes (attendance, CGPA, seating, CAPTCHA) untouched.
+          'Referer':timetableDocumentGet
+            ?ROOT+'/index.php?r=timetables%2Funiversitymasteracademictimetableview%2Findexstudentindisearch'
+            :coursesDocumentGet||disciplineDocumentGet
+              ?ROOT+'/index.php?r=studentinfo%2Fstudentprofileinfo%2Fviewprofileindi'
+              :paymentsSubRouteGet
+                ?ROOT+'/index.php?r=feepayments%2Fstudentfeeorderdetailsinfo%2Fmy_fee_orders'
+                :internalMarksSubRouteGet
+                  ?ROOT+'/index.php?r=studentinfo%2Fstudentendexamresult%2Fgetstudentinternalmarks'
+                  :profileDocumentGet||paymentsDocumentGet||internalMarksDocumentGet
+                    ?ROOT+'/index.php'
+                    :ROOT+'/',
+          ...(timetableDocumentGet?{
+            'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          }:coursesDocumentGet||profileDocumentGet||disciplineDocumentGet||paymentsDocumentGet||internalMarksDocumentGet?{
+            'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          }:paymentsSubRouteGet?{
+            'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,image/webp,*/*;q=0.8',
+          }:internalMarksSubRouteGet?{
+            'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          }:{})
         }),
-        'X-Requested-With':'XMLHttpRequest',
-        // Official NewERP login is handled by Yii/PJAX. Use PJAX only
-        // for the login submission; attendance requests remain unchanged.
-        ...(officialLoginPost ? {'X-PJAX':'true'} : {}),
-        'Origin':ROOT,
-        'Referer':ROOT+'/',
-        'Accept':'text/html, */*; q=0.01',
-      } : {
-        // The university timetable result is a browser-addressable GET page.
-        // Do not send PJAX or XHR headers for it: they can change the HTML shape.
-        // Leave all other GET routes (attendance, CGPA, seating, CAPTCHA) untouched.
-        'Referer':timetableDocumentGet
-          ?ROOT+'/index.php?r=timetables%2Funiversitymasteracademictimetableview%2Findexstudentindisearch'
-          :coursesDocumentGet||disciplineDocumentGet
-            ?ROOT+'/index.php?r=studentinfo%2Fstudentprofileinfo%2Fviewprofileindi'
-            :paymentsSubRouteGet
-              ?ROOT+'/index.php?r=feepayments%2Fstudentfeeorderdetailsinfo%2Fmy_fee_orders'
-              :internalMarksSubRouteGet
-                ?ROOT+'/index.php?r=studentinfo%2Fstudentendexamresult%2Fgetstudentinternalmarks'
-                :profileDocumentGet||paymentsDocumentGet||internalMarksDocumentGet
-                  ?ROOT+'/index.php'
-                  :ROOT+'/',
-        ...(timetableDocumentGet?{
-          'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        }:coursesDocumentGet||profileDocumentGet||disciplineDocumentGet||paymentsDocumentGet||internalMarksDocumentGet?{
-          'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        }:paymentsSubRouteGet?{
-          'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,image/webp,*/*;q=0.8',
-        }:internalMarksSubRouteGet?{
-          'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        }:{})
-      }),
-    }, body,
-    signal: AbortSignal.timeout(erpRequestTimeoutMs(officialLoginPost)),
+      }, body,
+      signal: AbortSignal.timeout(erpRequestTimeoutMs(officialLoginPost)),
+    }),
   });
+  const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt;
+  recordRequestLatency(elapsed);
   mergeCookies(state.upstream, response);
   if (response.status >= 300 && response.status < 400) return response;
   const length = Number(response.headers.get('content-length') || '0');
@@ -141,6 +178,7 @@ export async function upstream(path: string, state: ERPState | {upstream: Record
   if (length > maxContentLength) throw new Error('Unexpected ERP response size');
   return response;
 }
+export { UpstreamResilienceError };
 
 function seal(data: ERPState): string {
   const iv = randomBytes(12);
@@ -187,7 +225,7 @@ export function validateCSRF(actual:string, expected:string | null) {
 }
 
 export function findLogin(html:string) {
-  const $ = load(html);
+  const $ = load(html, { xml: { xmlMode: false } });
   const form = $('form').filter((_,el) =>
     $(el).find('input[name="LoginForm[username]"]').length > 0 &&
     $(el).find('input[name="LoginForm[password]"]').length > 0 &&

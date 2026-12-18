@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { fail, getERPState, setERPState, parseAttendance, testingEnabled, termOptions, upstream, validOrigin, validateCSRF } from '../../../../lib/server/erp';
+import { fail, failFromCatch, getERPState, setERPState, parseAttendance, testingEnabled, termOptions, upstream, validOrigin, validateCSRF } from '../../../../lib/server/erp';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -48,7 +48,7 @@ export async function POST(request:Request) {
     return NextResponse.json({
       source:'erp',student:{id:state.studentId},academicYear,semester,courses,
     },{headers:{'Cache-Control':'no-store'}});
-  } catch {
-    return fail('Could not extract attendance from the ERP response',502);
+  } catch (err) {
+    return failFromCatch(err, 'Could not extract attendance from the ERP response', 502);
   }
 }

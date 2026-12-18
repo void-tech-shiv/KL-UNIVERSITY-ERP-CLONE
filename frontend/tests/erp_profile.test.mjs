@@ -449,7 +449,7 @@ test('courses route targets confirmed ERP route, enforces auth/security, and fro
   assert.match(coursesTab, /exceededMaxPages/);
   assert.match(profileScreen, /fetchedNonces\.current\.courses === coursesNonce/);
   assert.match(profileScreen, /resolveCurrentTerm/);
-  assert.match(profileApi, /dashboardFetch/);
+  assert.match(profileApi, /dashboard(?:Json)?Fetch/);
 
   assert.equal(profileInitials('Preview Student', STUDENT_ID), 'PS');
   assert.equal(buildDevProfileOverview(STUDENT_ID).profile.universityId, STUDENT_ID);

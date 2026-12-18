@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { fail, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
+import { fail, getERPState, setERPState, testingEnabled, upstream, UpstreamResilienceError } from '../../../../lib/server/erp';
 import {
   INTERNAL_MARKS_PATH,
   INTERNAL_MARKS_ROUTE,
@@ -48,6 +48,19 @@ export async function GET(request: NextRequest) {
     // Always fetch the verified Course Internals document first within the student's ERP cookie jar.
     const initialResponse = await upstream(INTERNAL_MARKS_PATH, state);
     if (initialResponse.status >= 300 && initialResponse.status < 400) {
+      const loc = (initialResponse.headers.get('location') || '').toLowerCase();
+      if (/site\/login|site%2flogin|\/login\b/.test(loc)) {
+        return NextResponse.json(
+          { error: 'ERP session expired. Please sign in again.', code: 'UPSTREAM_LOGIN' },
+          { status: 401, headers: PRIVATE_HEADERS },
+        );
+      }
+      return NextResponse.json(
+        { error: 'Course Internals redirected unexpectedly from ERP.', code: 'IM_REDIRECT' },
+        { status: 502, headers: PRIVATE_HEADERS },
+      );
+    }
+    if (initialResponse.status === 401) {
       return NextResponse.json(
         { error: 'ERP session expired. Please sign in again.', code: 'UPSTREAM_LOGIN' },
         { status: 401, headers: PRIVATE_HEADERS },
@@ -140,6 +153,15 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(report, { headers: PRIVATE_HEADERS });
   } catch (error) {
+    if (error instanceof UpstreamResilienceError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        {
+          status: error.status,
+          headers: { ...PRIVATE_HEADERS, 'Retry-After': String(error.retryAfterSec) },
+        },
+      );
+    }
     if (error instanceof InternalMarksUpstreamError) {
       return NextResponse.json(
         { error: error.message, code: error.code },

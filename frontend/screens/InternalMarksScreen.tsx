@@ -1,14 +1,7 @@
 'use client';
 
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-} from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useDebouncedValue } from '../lib/client/use_debounced_value';
 import {
   AlertCircle,
   AlertTriangle,
@@ -192,10 +185,15 @@ export default memo(function InternalMarksScreen({
     return () => controller.abort();
   }, [studentId, appliedQuery, loadNonce]);
 
+  const debouncedSearch = useDebouncedValue(filters.search, 160);
+
   const filteredCourses = useMemo(() => {
     if (!report) return [];
-    return filterInternalMarksCourses(report.courses, filters);
-  }, [report, filters]);
+    return filterInternalMarksCourses(report.courses, {
+      ...filters,
+      search: debouncedSearch,
+    });
+  }, [report, filters, debouncedSearch]);
 
   const dynamicSummary = useMemo(
     () => computeInternalMarksSummary(filteredCourses),

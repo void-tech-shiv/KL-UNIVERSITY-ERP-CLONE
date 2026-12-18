@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { fail, getERPState, setERPState, testingEnabled, termOptions, upstream } from '../../../../lib/server/erp';
+import { fail, failFromCatch, getERPState, setERPState, testingEnabled, termOptions, upstream } from '../../../../lib/server/erp';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -23,7 +23,7 @@ export async function GET() {
       years:terms.years.map(x=>x.label),
       semesters:terms.semesters.map(x=>x.label),
     },{headers:{'Cache-Control':'no-store'}});
-  } catch {
-    return fail('Could not read ERP academic terms from the authenticated page',502);
+  } catch (err) {
+    return failFromCatch(err, 'Could not read ERP academic terms from the authenticated page', 502);
   }
 }

@@ -9,13 +9,52 @@ import {
   WORKSPACE_NAV_ITEMS,
   type MainWorkspaceTabId,
 } from '../lib/client/mobile_navigation';
+import { useDebouncedValue } from '../lib/client/use_debounced_value';
+import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
 import { AvatarMedia } from './profile/ProfileAvatar';
 import { useTheme } from './ThemeProvider';
 
 export type WorkspaceTab = MainWorkspaceTabId;
 
+function greetingForHour(hour: number): string {
+  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+const TopGreetingClock = memo(function TopGreetingClock({
+  studentId,
+  greetingName,
+  fallbackGreeting,
+  fallbackDate,
+}: {
+  studentId: string;
+  greetingName?: string;
+  fallbackGreeting?: string;
+  fallbackDate?: string;
+}) {
+  const clock = useVisibleMinuteClock(studentId);
+  const greeting = greetingName
+    ? `${clock ? greetingForHour(clock.getHours()) : 'Welcome back'}, ${greetingName}!`
+    : fallbackGreeting || 'Welcome back!';
+  const dateLabel = clock
+    ? new Intl.DateTimeFormat('en-IN', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }).format(clock)
+    : fallbackDate || 'Academic Workspace';
+
+  return (
+    <div className="at-topbar-greeting">
+      <strong>{greeting}</strong>
+      <span>{dateLabel}</span>
+    </div>
+  );
+});
+
 export const TopNavbar = memo(function TopNavbar({
   greeting,
+  greetingName,
   dateLabel,
   displayName,
   photoUrl,
@@ -26,8 +65,9 @@ export const TopNavbar = memo(function TopNavbar({
   onRefresh,
   onSelectCourse,
 }: {
-  greeting: string;
-  dateLabel: string;
+  greeting?: string;
+  greetingName?: string;
+  dateLabel?: string;
   displayName: string;
   photoUrl?: string | null;
   studentId: string;
@@ -39,6 +79,7 @@ export const TopNavbar = memo(function TopNavbar({
 }) {
   const { resolved, toggle } = useTheme();
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 150);
   const [open, setOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement | null>(null);
 
@@ -58,7 +99,7 @@ export const TopNavbar = memo(function TopNavbar({
   }, []);
 
   const results = useMemo(() => {
-    const term = query.trim().toLowerCase();
+    const term = debouncedQuery.trim().toLowerCase();
     if (!term) return { sections: WORKSPACE_NAV_ITEMS.slice(0, 4), courses: [] as Course[] };
     const sections = WORKSPACE_NAV_ITEMS.filter(
       (s) => s.label.toLowerCase().includes(term) || s.hint.toLowerCase().includes(term),
@@ -69,15 +110,17 @@ export const TopNavbar = memo(function TopNavbar({
       )
       .slice(0, 6);
     return { sections, courses: matchingCourses };
-  }, [query, courses]);
+  }, [debouncedQuery, courses]);
 
   return (
     <header className="at-topbar">
       <div className="at-topbar-left">
-        <div className="at-topbar-greeting">
-          <strong>{greeting}</strong>
-          <span>{dateLabel}</span>
-        </div>
+        <TopGreetingClock
+          studentId={studentId}
+          greetingName={greetingName}
+          fallbackGreeting={greeting}
+          fallbackDate={dateLabel}
+        />
       </div>
 
       <div className="at-topbar-right">

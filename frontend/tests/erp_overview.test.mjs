@@ -51,7 +51,7 @@ test('attendance uses weighted LTPS totals only for the selected academic year a
 });
 test('today class list filters real ERP days and groups repeated periods',()=>{
   assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/timetable\/terms/);
-  assert.match(overview,/getJson\('\/api\/erp\/timetable\?'\+params\.toString\(\)\)/);
+  assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/timetable\?'\s*\+\s*params\.toString\(\)/);
   assert.match(overview,/groupTimetableSessions\(liveTimetable\.classes,localDay\)/);
   assert.match(overview,/sessionReferenceTime\(item,liveTimetable\.periodsInferred\)/);
   assert.match(overview,/liveTimetable\?\.periodsInferred/);
@@ -70,7 +70,7 @@ test('active semester is shown read-only and upstream reads remain authenticated
   assert.doesNotMatch(overview,/<select|onYearChange|onSemesterChange/);
   assert.match(overview,/!canSync\|\|overviewBusy/);
   assert.match(overview,/await onRefreshAttendance\(\)/);
-  assert.match(overview,/credentials:'same-origin',cache:'no-store'/);
+  assert.match(overview,/dashboardJsonFetch/);
   assert.doesNotMatch(overview,/mockTimetable|DEMO|const sampleCourses=/);
 });
 test('overview is responsive with accessible controls and privacy labels',()=>{

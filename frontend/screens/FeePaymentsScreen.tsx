@@ -1,6 +1,7 @@
 'use client';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useDebouncedValue } from '../lib/client/use_debounced_value';
 import {
   AlertCircle,
   AlertTriangle,
@@ -236,10 +237,15 @@ export default memo(function FeePaymentsScreen({
     return data.summary;
   }, [data, preferredYear]);
 
+  const debouncedSearch = useDebouncedValue(filters.search, 160);
+
   const filteredTransactions = useMemo(() => {
     if (!data) return [];
-    return filterAndSortPayments(data.records, filters);
-  }, [data, filters]);
+    return filterAndSortPayments(data.records, {
+      ...filters,
+      search: debouncedSearch,
+    });
+  }, [data, filters, debouncedSearch]);
 
   const hasActiveFilters =
     filters.search.trim() !== '' ||

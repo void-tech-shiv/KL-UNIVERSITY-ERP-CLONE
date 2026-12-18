@@ -16,13 +16,77 @@ type InflightRecord = {
   promise: Promise<unknown>;
 };
 
-const MAX_CACHE_ENTRIES = 24;
+export type CacheSyncMeta = {
+  cachedAt: number;
+  isStale: boolean;
+  label: string;
+};
+
+const MAX_CACHE_ENTRIES = 28;
 
 const cacheStore = new Map<string, CacheRecord>();
 const inflightStore = new Map<string, InflightRecord>();
 
 let activeOwnerId = '';
 let cacheGeneration = 0;
+let hitCount = 0;
+let missCount = 0;
+let pendingTelemetryHits = 0;
+let pendingTelemetryMisses = 0;
+let telemetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleTelemetryFlush(): void {
+  if (typeof window === 'undefined' || telemetryTimer !== null) return;
+  telemetryTimer = setTimeout(() => {
+    telemetryTimer = null;
+    if (pendingTelemetryHits === 0 && pendingTelemetryMisses === 0) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const hits = pendingTelemetryHits;
+    const misses = pendingTelemetryMisses;
+    pendingTelemetryHits = 0;
+    pendingTelemetryMisses = 0;
+    void fetch('/api/metrics', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hits, misses }),
+      keepalive: true,
+    }).catch(() => {});
+  }, 4000);
+}
+
+export function getErpCacheTelemetry() {
+  const total = hitCount + missCount;
+  return {
+    hits: hitCount,
+    misses: missCount,
+    entries: cacheStore.size,
+    maxEntries: MAX_CACHE_ENTRIES,
+    hitRatioPct: total > 0 ? Math.round((hitCount / total) * 10_000) / 100 : 0,
+  };
+}
+
+export function formatSyncedAgo(timestampMs: number, nowMs = Date.now()): string {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return 'Not synced yet';
+  const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
+  if (diffSec < 45) return 'Synced just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Synced ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  return `Synced ${diffHr}h ago`;
+}
+
+export function getCacheSyncMeta(key: string, staleTimeMs = 120_000): CacheSyncMeta | null {
+  const entry = cacheStore.get(key);
+  if (!entry) return null;
+  const age = Date.now() - entry.cachedAt;
+  if (age > entry.maxAgeMs) return null;
+  return {
+    cachedAt: entry.cachedAt,
+    isStale: age >= staleTimeMs,
+    label: formatSyncedAgo(entry.cachedAt),
+  };
+}
 
 function abortAllInflight() {
   for (const record of inflightStore.values()) {
@@ -39,6 +103,14 @@ export function clearErpMemoryCache(): void {
   cacheGeneration += 1;
   cacheStore.clear();
   abortAllInflight();
+  hitCount = 0;
+  missCount = 0;
+  pendingTelemetryHits = 0;
+  pendingTelemetryMisses = 0;
+  if (telemetryTimer !== null) {
+    clearTimeout(telemetryTimer);
+    telemetryTimer = null;
+  }
 }
 
 export function setErpMemoryCacheOwner(ownerId: string): void {
@@ -57,6 +129,7 @@ export function getErpMemoryCacheOwner(): string {
 
 export function getCachedMemoryValue<T>(key: string, staleTimeMs = 120_000): {
   data: T;
+  cachedAt: number;
   isStale: boolean;
 } | null {
   const entry = cacheStore.get(key);
@@ -71,6 +144,7 @@ export function getCachedMemoryValue<T>(key: string, staleTimeMs = 120_000): {
   cacheStore.set(key, entry);
   return {
     data: entry.value as T,
+    cachedAt: entry.cachedAt,
     isStale: age >= staleTimeMs,
   };
 }
@@ -138,9 +212,15 @@ export async function fetchWithErpCache<T>(
   if (!forceRefresh) {
     const hit = getCachedMemoryValue<T>(key, staleTimeMs);
     if (hit && !hit.isStale) {
+      hitCount += 1;
+      pendingTelemetryHits += 1;
+      scheduleTelemetryFlush();
       return hit.data;
     }
   }
+  missCount += 1;
+  pendingTelemetryMisses += 1;
+  scheduleTelemetryFlush();
 
   const startGen = cacheGeneration;
   let record = !forceRefresh ? inflightStore.get(key) : undefined;

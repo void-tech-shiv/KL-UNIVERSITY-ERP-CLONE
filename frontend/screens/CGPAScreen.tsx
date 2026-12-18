@@ -1,7 +1,8 @@
 'use client';
 
-import { dashboardFetch } from '../lib/client/sessionExpiry';
-import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from '../lib/client/cache_policy';
+import { dashboardJsonFetch } from '../lib/client/sessionExpiry';
+import { fetchWithErpCache, getCacheSyncMeta } from '../lib/client/erp_memory_cache';
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen, ChevronDown, Eye, EyeOff, GraduationCap, RefreshCw, ShieldCheck,
@@ -57,6 +58,7 @@ export default memo(function CGPAScreen() {
   const [refetch, setRefetch] = useState(0);
   const [masked, setMasked] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const syncMeta = report ? getCacheSyncMeta('erp:cgpa', CACHE_FRESHNESS_MS.cgpa) : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -66,22 +68,18 @@ export default memo(function CGPAScreen() {
       try {
         const payload = await fetchWithErpCache<unknown>(
           'erp:cgpa',
-          async (innerSignal) => {
-            const response = await dashboardFetch('/api/erp/cgpa', {
-              credentials: 'same-origin',
-              cache: 'no-store',
-              signal: innerSignal,
-            });
-            if (!response.ok) {
-              throw new Error(
-                response.status === 401
-                  ? 'Your ERP session expired. Sign in again.'
-                  : 'CGPA could not be retrieved from ERP. Please retry.',
-              );
-            }
-            return response.json();
+          (innerSignal) =>
+            dashboardJsonFetch<unknown>(
+              '/api/erp/cgpa',
+              { signal: innerSignal },
+              'CGPA could not be retrieved from ERP. Please retry.',
+            ),
+          {
+            forceRefresh: refetch > 0,
+            staleTimeMs: CACHE_FRESHNESS_MS.cgpa,
+            maxAgeMs: CACHE_RETENTION_MS.cgpa,
+            signal: controller.signal,
           },
-          { forceRefresh: refetch > 0, staleTimeMs: 3 * 60_000, maxAgeMs: 12 * 60_000, signal: controller.signal },
         );
         if (!validReport(payload)) throw new Error('ERP returned an unexpected CGPA format.');
         if (!controller.signal.aborted) setReport(payload);
@@ -121,6 +119,11 @@ export default memo(function CGPAScreen() {
           <p>Your cumulative GPA, credits and semester-wise grades straight from ERP.</p>
         </div>
         <div className="at-cgpa-toolbar-actions">
+          {syncMeta && (
+            <span className={'at-sync-chip ' + (syncMeta.isStale ? 'is-stale' : '')} title="Last synchronized">
+              {syncMeta.label}{syncMeta.isStale ? ' · Stale' : ''}
+            </span>
+          )}
           <button
             type="button"
             className="at-btn at-btn-outline"

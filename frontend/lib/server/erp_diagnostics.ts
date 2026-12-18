@@ -1,4 +1,4 @@
-import { load } from 'cheerio';
+import { load } from 'cheerio/slim';
 
 /** Only aggregated, non-secret signals may be returned to the test UI. */
 export function cookieTransition(
@@ -17,7 +17,7 @@ export function cookieTransition(
 
 export function attendanceFormDetected(html: string): boolean {
   if (html.length > 1_000_000) return false;
-  const $=load(html);
+  const $=load(html, { xml: { xmlMode: false } });
   return Boolean(
     $('select[name="DynamicModel[academicyear]"]').length &&
     $('select[name="DynamicModel[semesterid]"]').length &&

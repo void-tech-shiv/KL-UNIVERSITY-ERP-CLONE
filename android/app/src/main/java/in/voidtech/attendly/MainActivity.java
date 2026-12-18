@@ -17,6 +17,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.Choreographer;
 import android.view.Display;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -41,6 +42,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends ComponentActivity {
     // Public Attendly deployment.
@@ -57,7 +61,43 @@ public class MainActivity extends ComponentActivity {
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private volatile String performanceMode = "auto";
     private boolean isForeground = false;
+    private boolean lastActiveInteraction = false;
+    private int cachedModeDisplayId = -1;
+    private int cachedHighModeId = -1;
+    private int cachedBatteryModeId = -1;
+    private final ConcurrentHashMap<String, String> assetCache = new ConcurrentHashMap<>();
+    private final ExecutorService assetExecutor = Executors.newSingleThreadExecutor();
+    private long lastFrameNs = 0L;
+    private long sampledFrames = 0L;
+    private long jankFrames = 0L;
+    private double accumulatedFrameMs = 0.0;
+    private boolean frameSamplerRunning = false;
     private final Runnable resetIdleRefreshRunnable = () -> applyRefreshRatePreference(false);
+    private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long frameTimeNanos) {
+            if (!isForeground || "battery".equals(performanceMode)) {
+                frameSamplerRunning = false;
+                lastFrameNs = 0L;
+                return;
+            }
+            if (lastFrameNs > 0L) {
+                double deltaMs = (frameTimeNanos - lastFrameNs) / 1_000_000.0;
+                if (deltaMs > 0.5 && deltaMs < 250.0) {
+                    Display active = resolveActiveDisplay();
+                    float hz = active != null ? active.getRefreshRate() : 60.0f;
+                    double budgetMs = 1000.0 / Math.max(58.0f, hz);
+                    sampledFrames += 1L;
+                    accumulatedFrameMs += deltaMs;
+                    if (deltaMs > budgetMs * 1.25) {
+                        jankFrames += 1L;
+                    }
+                }
+            }
+            lastFrameNs = frameTimeNanos;
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
 
     private static boolean inAppHost(String host) {
         if (host == null) return false;
@@ -109,6 +149,19 @@ public class MainActivity extends ComponentActivity {
                 }
             });
         }
+
+        @JavascriptInterface
+        public String getFrameMetricsJson() {
+            double avgFrameMs = sampledFrames > 0L ? (accumulatedFrameMs / sampledFrames) : 0.0;
+            double avgFps = avgFrameMs > 0.0 ? Math.min(240.0, 1000.0 / avgFrameMs) : 0.0;
+            double jankPct = sampledFrames > 0L ? ((100.0 * jankFrames) / sampledFrames) : 0.0;
+            Display active = resolveActiveDisplay();
+            float hz = active != null ? active.getRefreshRate() : 60.0f;
+            return String.format(
+                    java.util.Locale.US,
+                    "{\"displayHz\":%.1f,\"sampledFrames\":%d,\"jankFrames\":%d,\"jankPct\":%.2f,\"avgFrameMs\":%.2f,\"avgFps\":%.1f,\"mode\":\"%s\"}",
+                    hz, sampledFrames, jankFrames, jankPct, avgFrameMs, avgFps, performanceMode);
+        }
     }
 
     private int resolveThemeChromeColor(Configuration config) {
@@ -150,6 +203,7 @@ public class MainActivity extends ComponentActivity {
 
     private void applyRefreshRatePreference(boolean activeInteraction) {
         if (isFinishing() || isDestroyed()) return;
+        lastActiveInteraction = activeInteraction;
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         if (lp == null) return;
 
@@ -159,36 +213,37 @@ public class MainActivity extends ComponentActivity {
             boolean systemBatterySaver = pm != null && pm.isPowerSaveMode();
             Display display = resolveActiveDisplay();
             if (display != null) {
-                Display.Mode current = display.getMode();
-                Display.Mode[] modes = display.getSupportedModes();
-                if (current != null && modes != null && modes.length > 1) {
-                    int w = current.getPhysicalWidth();
-                    int h = current.getPhysicalHeight();
-                    if ("battery".equals(performanceMode) || systemBatterySaver) {
-                        // Prefer a ~60Hz same-resolution mode when Battery Saver is active.
-                        float bestHz = Float.MAX_VALUE;
-                        for (Display.Mode m : modes) {
-                            if (m.getPhysicalWidth() == w && m.getPhysicalHeight() == h) {
-                                float hz = m.getRefreshRate();
-                                if (hz >= 58.0f && hz < bestHz) {
-                                    bestHz = hz;
-                                    targetModeId = m.getModeId();
-                                }
-                            }
-                        }
-                    } else if ("high".equals(performanceMode) || ("auto".equals(performanceMode) && activeInteraction)) {
-                        // Request highest supported display mode only during active foreground/interaction.
+                int displayId = display.getDisplayId();
+                if (cachedModeDisplayId != displayId) {
+                    cachedModeDisplayId = displayId;
+                    cachedHighModeId = 0;
+                    cachedBatteryModeId = 0;
+                    Display.Mode current = display.getMode();
+                    Display.Mode[] modes = display.getSupportedModes();
+                    if (current != null && modes != null && modes.length > 1) {
+                        int w = current.getPhysicalWidth();
+                        int h = current.getPhysicalHeight();
+                        float bestBatteryHz = Float.MAX_VALUE;
                         float maxHz = current.getRefreshRate();
                         for (Display.Mode m : modes) {
                             if (m.getPhysicalWidth() == w && m.getPhysicalHeight() == h) {
                                 float hz = m.getRefreshRate();
+                                if (hz >= 58.0f && hz < bestBatteryHz) {
+                                    bestBatteryHz = hz;
+                                    cachedBatteryModeId = m.getModeId();
+                                }
                                 if (hz > maxHz + 0.5f) {
                                     maxHz = hz;
-                                    targetModeId = m.getModeId();
+                                    cachedHighModeId = m.getModeId();
                                 }
                             }
                         }
                     }
+                }
+                if ("battery".equals(performanceMode) || systemBatterySaver) {
+                    targetModeId = Math.max(0, cachedBatteryModeId);
+                } else if ("high".equals(performanceMode) || ("auto".equals(performanceMode) && activeInteraction)) {
+                    targetModeId = Math.max(0, cachedHighModeId);
                 }
             }
         }
@@ -196,6 +251,26 @@ public class MainActivity extends ComponentActivity {
             lp.preferredDisplayModeId = targetModeId;
             getWindow().setAttributes(lp);
         }
+    }
+
+    private void preloadAssetsAsync() {
+        assetExecutor.execute(() -> {
+            for (String file : new String[]{"attendly-theme.css", "attendly-drawer.js", "attendly-remember.js"}) {
+                try {
+                    assetCache.putIfAbsent(file, readAsset(file));
+                } catch (IOException ignored) {
+                    // Fallback to direct read if asset preload failed.
+                }
+            }
+        });
+    }
+
+    private String getAssetCached(String file) throws IOException {
+        String hit = assetCache.get(file);
+        if (hit != null) return hit;
+        String loaded = readAsset(file);
+        assetCache.putIfAbsent(file, loaded);
+        return loaded;
     }
 
     private String readAsset(String file) throws IOException {
@@ -214,13 +289,13 @@ public class MainActivity extends ComponentActivity {
         if (!"https".equalsIgnoreCase(current.getScheme()) ||
             !APP_HOST.equalsIgnoreCase(current.getHost())) return;
         try {
-            String css = readAsset("attendly-theme.css");
-            String script = readAsset("attendly-drawer.js");
+            String css = getAssetCached("attendly-theme.css");
+            String script = getAssetCached("attendly-drawer.js");
             view.evaluateJavascript("(function(){if(location.origin!=='https://klcampus.codedev.co.in'||window.__attendlyMobileStyle)return;" +
                 "window.__attendlyMobileStyle=true;var style=document.createElement('style');" +
                 "style.textContent=" + JSONObject.quote(css) + ";document.head.appendChild(style);})();", null);
             view.evaluateJavascript(script, null);
-            view.evaluateJavascript(readAsset("attendly-remember.js"), null);
+            view.evaluateJavascript(getAssetCached("attendly-remember.js"), null);
         } catch (IOException ignored) {
             // Missing visual assets must not interfere with ERP login or sessions.
         }
@@ -316,6 +391,7 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        preloadAssetsAsync();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
 
         root = new FrameLayout(this);
@@ -331,7 +407,7 @@ public class MainActivity extends ComponentActivity {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
                 uiHandler.removeCallbacks(resetIdleRefreshRunnable);
-                if ("auto".equals(performanceMode)) {
+                if ("auto".equals(performanceMode) && !lastActiveInteraction) {
                     applyRefreshRatePreference(true);
                 }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -362,6 +438,7 @@ public class MainActivity extends ComponentActivity {
         browser.setHorizontalScrollBarEnabled(false);
         options.setJavaScriptEnabled(true);
         options.setDomStorageEnabled(true);
+        options.setCacheMode(WebSettings.LOAD_DEFAULT);
         options.setAllowFileAccess(false);
         options.setAllowContentAccess(false);
         options.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -426,8 +503,16 @@ public class MainActivity extends ComponentActivity {
         if (browser != null) {
             browser.onResume();
             browser.resumeTimers();
+            if (Build.VERSION.SDK_INT >= 26) {
+                browser.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            }
         }
         applyRefreshRatePreference(false);
+        if (!frameSamplerRunning && !"battery".equals(performanceMode)) {
+            frameSamplerRunning = true;
+            lastFrameNs = 0L;
+            Choreographer.getInstance().postFrameCallback(frameCallback);
+        }
     }
 
     @Override
@@ -442,12 +527,20 @@ public class MainActivity extends ComponentActivity {
     protected void onPause() {
         isForeground = false;
         uiHandler.removeCallbacks(resetIdleRefreshRunnable);
+        if (frameSamplerRunning) {
+            frameSamplerRunning = false;
+            lastFrameNs = 0L;
+            Choreographer.getInstance().removeFrameCallback(frameCallback);
+        }
         applyRefreshRatePreference(false);
         if (exitToast != null) {
             exitToast.cancel();
             exitToast = null;
         }
         if (browser != null) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                browser.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, false);
+            }
             browser.onPause();
             browser.pauseTimers();
         }
@@ -472,6 +565,8 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onDestroy() {
         uiHandler.removeCallbacksAndMessages(null);
+        Choreographer.getInstance().removeFrameCallback(frameCallback);
+        assetExecutor.shutdownNow();
         if (exitToast != null) {
             exitToast.cancel();
             exitToast = null;

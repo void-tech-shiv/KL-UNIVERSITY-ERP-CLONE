@@ -74,3 +74,23 @@ test('login page opens CAPTCHA-only modal for saved credentials and resets only 
   assert.match(page, /await clearERP\(\)/);
   assert.doesNotMatch(page, /clearSavedCredentials\([^)]*\)[\s\S]{0,120}setCsrf\(''\)/);
 });
+
+test('never persists plaintext ERP passwords into window.localStorage', () => {
+  const localMock = mockStorage();
+  const sessionMock = mockStorage();
+  const originalWindow = globalThis.window;
+  globalThis.window = { localStorage: localMock, sessionStorage: sessionMock };
+  try {
+    // Seed a legacy plaintext password entry in localStorage and verify it is purged on read/write.
+    localMock.setItem(SAVED_CREDENTIALS_KEY, JSON.stringify({ studentId: '2500012345', password: 'old-secret' }));
+    assert.equal(readSavedCredentials(), null);
+    assert.equal(localMock.map.has(SAVED_CREDENTIALS_KEY), false);
+
+    writeSavedCredentials('2500012345', 'new-secret');
+    assert.equal(localMock.map.has(SAVED_CREDENTIALS_KEY), false);
+    assert.equal(localMock.getItem(REMEMBERED_ID_KEY), '2500012345');
+    assert.equal(sessionMock.map.has(SAVED_CREDENTIALS_KEY), true);
+  } finally {
+    globalThis.window = originalWindow;
+  }
+});

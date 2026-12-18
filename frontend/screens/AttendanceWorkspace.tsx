@@ -1,15 +1,17 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { dashboardFetch } from '../lib/client/sessionExpiry';
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from '../lib/client/cache_policy';
+import { dashboardJsonFetch } from '../lib/client/sessionExpiry';
 import {
   clearErpMemoryCache,
   fetchWithErpCache,
+  formatSyncedAgo,
   pruneErpMemoryCache,
   setErpMemoryCacheOwner,
 } from '../lib/client/erp_memory_cache';
 import { triggerLightHaptic } from '../lib/client/performance_mode';
-import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
+import { useDebouncedValue } from '../lib/client/use_debounced_value';
 import { buildCourseNames } from '../lib/course_catalog';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -119,22 +121,7 @@ function writeTarget(studentId: string, value: number) {
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await dashboardFetch(path, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    ...init,
-  });
-  const value: unknown = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401)
-      throw new Error('Your ERP session has expired. Please sign in again.');
-    const detail =
-      value && typeof value === 'object' && 'error' in value && typeof value.error === 'string'
-        ? value.error
-        : '';
-    throw new Error(detail || 'Could not connect to ERP (HTTP ' + response.status + ').');
-  }
-  return value as T;
+  return dashboardJsonFetch<T>(path, init, 'Could not connect to ERP.');
 }
 
 function isCount(x: unknown): x is { attended: number; conducted: number } {
@@ -247,7 +234,6 @@ export default function AttendanceWorkspace({
   const [subjectSort, setSubjectSort] = useState<SubjectSort>('lowest');
   const [preferences, setPreferences] = useState<StudentPreferences>(DEFAULT_STUDENT_PREFERENCES);
   const [preferencesForStudent, setPreferencesForStudent] = useState('');
-  const clock = useVisibleMinuteClock(studentId);
   const [profileData, setProfileData] = useState<ProfileResponse | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState('');
@@ -687,7 +673,12 @@ export default function AttendanceWorkspace({
       const result = await fetchWithErpCache<Terms>(
         'erp:terms',
         (innerSignal) => api<Terms>('/api/erp/terms', { signal: innerSignal }),
-        { forceRefresh, staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000, signal },
+        {
+          forceRefresh,
+          staleTimeMs: CACHE_FRESHNESS_MS.terms,
+          maxAgeMs: CACHE_RETENTION_MS.terms,
+          signal,
+        },
       );
       if (signal?.aborted) return;
       const years = Array.isArray(result.years)
@@ -715,7 +706,7 @@ export default function AttendanceWorkspace({
     return () => controller.abort();
   }, [studentId,loadTerms]);
 
-  const syncAttendance = useCallback(async () => {
+  const syncAttendance = useCallback(async (forceRefresh = true) => {
     if (!terms || !terms.years.includes(year) || !terms.semesters.includes(semester)) {
       setError('Choose an academic year and semester.');
       return;
@@ -723,11 +714,21 @@ export default function AttendanceWorkspace({
     setLoading('attendance');
     setError('');
     try {
-      const raw = await api<AttendanceResult>('/api/erp/attendance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Attendly-CSRF': csrfToken },
-        body: JSON.stringify({ academicYear: year, semester }),
-      });
+      const raw = await fetchWithErpCache<AttendanceResult>(
+        `erp:attendance:${year}:${semester}`,
+        (innerSignal) =>
+          api<AttendanceResult>('/api/erp/attendance', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Attendly-CSRF': csrfToken },
+            body: JSON.stringify({ academicYear: year, semester }),
+            signal: innerSignal,
+          }),
+        {
+          forceRefresh,
+          staleTimeMs: CACHE_FRESHNESS_MS.attendance,
+          maxAgeMs: CACHE_RETENTION_MS.attendance,
+        },
+      );
       const courses = validateAttendance(raw, studentId, year, semester);
       const savedAt = new Date().toISOString();
       setDisplay({ academicYear: year, semester, courses, savedAt, cached: false });
@@ -743,9 +744,11 @@ export default function AttendanceWorkspace({
     }
   }, [terms, year, semester, csrfToken, studentId]);
 
+  const debouncedSubjectSearch = useDebouncedValue(subjectSearch, 150);
+
   const filteredCourses = useMemo(() => {
     const courses = selectedDisplay?.courses || [];
-    const term = subjectSearch.trim().toLowerCase();
+    const term = debouncedSubjectSearch.trim().toLowerCase();
     const withSummary = courses
       .map((course) => ({ course, total: totals(course) }))
       .filter(({ course, total }) => {
@@ -769,7 +772,7 @@ export default function AttendanceWorkspace({
         return subjectSort === 'lowest' ? pa - pb : pb - pa;
       })
       .map((item) => item.course);
-  }, [selectedDisplay, subjectSearch, subjectFilter, subjectSort, target]);
+  }, [selectedDisplay, debouncedSubjectSearch, subjectFilter, subjectSort, target]);
 
   const filteredCourseListNode = !filteredCourses.length ? (
     <EmptyState
@@ -796,8 +799,12 @@ export default function AttendanceWorkspace({
     </div>
   );
 
+  const savedAtMs = selectedDisplay ? new Date(selectedDisplay.savedAt).getTime() : 0;
+  const isAttendanceStale =
+    Boolean(selectedDisplay) &&
+    (selectedDisplay!.cached || Date.now() - savedAtMs >= CACHE_FRESHNESS_MS.attendance);
   const dateLabel = selectedDisplay
-    ? new Date(selectedDisplay.savedAt).toLocaleString('en-IN')
+    ? `${formatSyncedAgo(savedAtMs)} (${new Date(selectedDisplay.savedAt).toLocaleString('en-IN')})`
     : 'Not synced yet';
   const erpProfile =
     profileData?.profile.universityId === studentId ? profileData.profile : null;
@@ -811,17 +818,6 @@ export default function AttendanceWorkspace({
       : year && semester
         ? `${year} · ${semester}`
         : 'Select term';
-
-  const topGreeting =
-    (clock ? greetingForHour(clock.getHours()) : 'Welcome back') + ', ' + greetingName + '!';
-  const topDate = clock
-    ? new Intl.DateTimeFormat('en-IN', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      }).format(clock)
-    : 'Academic Workspace';
 
   const handleGlobalRefresh = useCallback(() => {
     refreshProfile();
@@ -908,8 +904,7 @@ export default function AttendanceWorkspace({
 
       <div className="at-app-main">
         <TopNavbar
-          greeting={topGreeting}
-          dateLabel={topDate}
+          greetingName={greetingName}
           displayName={sidebarDisplayName}
           photoUrl={profilePhotoUrl}
           studentId={studentId}
@@ -1168,6 +1163,11 @@ export default function AttendanceWorkspace({
                     <span>
                       <Clock3 size={14} />
                       {dateLabel}
+                      {isAttendanceStale && (
+                        <span className="at-sync-chip is-stale" style={{ marginLeft: 8 }}>
+                          Stale
+                        </span>
+                      )}
                     </span>
                   </div>
                   {selectedDisplay.cached && (

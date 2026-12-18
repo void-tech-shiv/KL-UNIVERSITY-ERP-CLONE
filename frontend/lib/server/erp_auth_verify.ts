@@ -1,4 +1,4 @@
-import { load } from 'cheerio';
+import { load } from 'cheerio/slim';
 
 /**
  * Safe authentication evidence from a server-rendered ERP HTML document.
@@ -18,7 +18,7 @@ export function inspectERPPage(html: string, studentId: string): ERPPageEvidence
     return { verified: false, loginForm: false, identityVisible: false,
       welcomeVisible: false, dashboardMarkers: false };
   }
-  const $=load(html);
+  const $=load(html, { xml: { xmlMode: false } });
   const loginForm=Boolean(
     $('input[name="LoginForm[password]"]').length ||
     ($('input[name="LoginForm[username]"]').length && $('input[name="LoginForm[captcha]"]').length)

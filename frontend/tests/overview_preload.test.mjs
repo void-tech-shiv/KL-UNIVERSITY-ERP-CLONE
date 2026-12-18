@@ -14,7 +14,7 @@ test('saved current semester triggers real Overview preloading without button cl
   assert.match(overview,/void refreshOverview\(\)/);
   assert.match(overview,/await onRefreshAttendance\(\)/);
   assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/timetable\/terms/);
-  assert.match(overview,/getJson\('\/api\/erp\/timetable\?'\+params\.toString\(\)\)/);
+  assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/timetable\?'\s*\+\s*params\.toString\(\)/);
   assert.match(overview,/onClick=\{\(\)=>void refreshOverview\(\)\}/);
 });
 
@@ -41,9 +41,9 @@ test('preloaded timetable is only reused for current student, term and recent su
   assert.match(workspace,/OverviewTimetableCache & \{studentId:string\}/);
   assert.match(workspace,/overviewTimetable\?\.studentId===studentId\?overviewTimetable:null/);
   assert.match(overview,/cachedTimetable\?\.key===currentKey/);
-  assert.match(overview,/Date\.now\(\)-cachedTimetable\.loadedAt<5\*60\*1000/);
+  assert.match(overview,/CACHE_FRESHNESS_MS\.timetable/);
   assert.match(overview,/shownAttendance&&!shownAttendance\.cached/);
-  assert.match(overview,/Date\.now\(\)-new Date\(shownAttendance\.savedAt\)\.getTime\(\)<5\*60\*1000/);
+  assert.match(overview,/CACHE_FRESHNESS_MS\.attendance/);
   assert.match(overview,/onTimetableLoaded\(nextCache\)/);
   assert.match(workspace,/setOverviewTimetable\(null\)/);
 });
