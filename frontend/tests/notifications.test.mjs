@@ -236,16 +236,16 @@ test('APK update manifest checker validates versionCode, HTTPS URL, sha256, and 
   assert.equal(noRel.statusText, 'No published release available.');
   assert.equal(noRel.updateAvailable, false);
 
-  // Older installed APK build sees newer verified manifest
+  // Older installed APK build sees newer verified manifest (production domain + GitHub Releases)
   const manifestV10 = {
     status: 'available',
-    versionName: '0.8.0',
+    versionName: '0.7.2',
     versionCode: 10,
-    downloadUrl: 'https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-10/KLAttendly.apk',
+    downloadUrl: 'https://klattendly.codedev.co.in/downloads/KLAttendly.apk',
     releaseDate: '2026-12-18',
     releaseNotes: 'Restored Android dock and V6 notifications.',
     sha256: 'a'.repeat(64),
-    signingIdentity: 'KLAttendly CI Debug Signing',
+    signingIdentity: 'SHA-256: 4fbc9b4beae736124143e43af5a3ec0809050724523cf7a838429fb2ac8768db',
   };
   const updAvail = evaluateAppUpdateManifest({
     manifest: manifestV10,
@@ -255,13 +255,13 @@ test('APK update manifest checker validates versionCode, HTTPS URL, sha256, and 
   assert.equal(updAvail.state, 'available');
   assert.equal(updAvail.statusText, 'New update available.');
   assert.equal(updAvail.updateAvailable, true);
-  assert.equal(updAvail.availableVersionName, '0.8.0');
+  assert.equal(updAvail.availableVersionName, '0.7.2');
 
   // Matching or newer build shows latest
   const updLatest = evaluateAppUpdateManifest({
     manifest: manifestV10,
     installedVersionCode: 10,
-    installedVersionName: '0.8.0',
+    installedVersionName: '0.7.2',
   });
   assert.equal(updLatest.state, 'latest');
   assert.equal(updLatest.statusText, 'You are using the latest version.');
