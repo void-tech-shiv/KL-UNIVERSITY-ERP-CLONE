@@ -95,6 +95,11 @@ function actionSecret(secretHexOverride?: string): Buffer {
   return Buffer.from(candidate, 'hex');
 }
 
+function resolveActionKey(secretHexOverride?: string | Buffer): Buffer {
+  if (Buffer.isBuffer(secretHexOverride)) return secretHexOverride;
+  return actionSecret(secretHexOverride);
+}
+
 export function sealPaymentActionToken(
   input: {
     studentId: string;
@@ -103,7 +108,7 @@ export function sealPaymentActionToken(
     path: string;
     ttlMs?: number;
   },
-  secretHexOverride?: string,
+  secretHexOverride?: string | Buffer,
 ): string {
   const safePath = safePaymentActionPathFromUrl(input.path);
   if (!safePath) {
@@ -117,7 +122,7 @@ export function sealPaymentActionToken(
     exp: Date.now() + (input.ttlMs ?? 2 * 60 * 60 * 1000),
   };
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', actionSecret(secretHexOverride), iv);
+  const cipher = createCipheriv('aes-256-gcm', resolveActionKey(secretHexOverride), iv);
   const body = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64url');
 }
@@ -819,6 +824,12 @@ export async function fetchAllPaymentPages({
     };
   }
 
+  let cachedBatchKey: Buffer | undefined;
+  const getKey = () => {
+    if (!cachedBatchKey) cachedBatchKey = resolveActionKey(secretHexOverride);
+    return cachedBatchKey;
+  };
+
   const sealRowTokens = (
     rows: PaymentTransaction[],
     paths: RawRowActionLinks[],
@@ -834,7 +845,7 @@ export async function fetchAllPaymentPages({
             orderNumber: row.orderNumber,
             path: p.detailsPath,
           },
-          secretHexOverride,
+          getKey(),
         );
       }
       if (p.statusPath) {
@@ -845,7 +856,7 @@ export async function fetchAllPaymentPages({
             orderNumber: row.orderNumber,
             path: p.statusPath,
           },
-          secretHexOverride,
+          getKey(),
         );
       }
       if (p.receiptPath) {
@@ -856,7 +867,7 @@ export async function fetchAllPaymentPages({
             orderNumber: row.orderNumber,
             path: p.receiptPath,
           },
-          secretHexOverride,
+          getKey(),
         );
       }
       return { ...row, actions: nextActions };

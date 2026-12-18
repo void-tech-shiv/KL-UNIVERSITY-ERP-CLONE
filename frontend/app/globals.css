@@ -1695,6 +1695,27 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
 .at-pay-mobile-chevron { margin-left: auto; color: var(--text-secondary); }
 .at-pay-mobile-body { padding: 0 12px 12px; }
 .at-pay-show-more { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.at-pay-table-wrap.is-virtualized,
+.at-pay-mobile-list.is-virtualized {
+  max-height: 68vh; overflow-y: auto; overscroll-behavior: contain;
+}
+.at-pay-pagination {
+  padding: 10px 14px; display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 10px;
+}
+.at-pay-pagination-info { font-size: 12.5px; color: var(--text-secondary); }
+.at-pay-pagination-info strong { color: var(--text-primary); }
+.at-pay-pagination-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.at-pay-pagesize {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 600; color: var(--text-secondary);
+}
+.at-pay-pagesize select {
+  height: 30px; padding: 0 8px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--card-subtle);
+  color: var(--text-primary); font-size: 12px; font-weight: 700;
+}
+.at-pay-page-num { font-size: 12px; font-weight: 700; color: var(--text-primary); min-width: 46px; text-align: center; }
 
 .at-pay-modal-backdrop {
   position: fixed; inset: 0; z-index: 90;
@@ -1845,6 +1866,10 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
   .at-seating-mobile-list { display: flex; }
   .at-pay-table-wrap { display: none; }
   .at-pay-mobile-list { display: flex; }
+  .at-pay-mobile-card { contain: layout style; }
+  .at-pay-modal-backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(16, 31, 41, 0.72); }
+  .at-pay-pagination { flex-direction: column; align-items: stretch; }
+  .at-pay-pagination-controls { justify-content: space-between; }
   .at-pay-filter-grid { grid-template-columns: 1fr; }
   .at-tt-card { grid-template-columns: minmax(0, 1fr) auto; }
   .at-tt-card-time { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }

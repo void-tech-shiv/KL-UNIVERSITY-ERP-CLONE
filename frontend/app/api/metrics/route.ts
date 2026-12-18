@@ -1,5 +1,6 @@
+import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { getERPState, testingEnabled } from '../../../lib/server/erp';
+import { getERPState } from '../../../lib/server/erp';
 import { getResilienceState } from '../../../lib/server/erp_resilience';
 import {
   getObservabilitySnapshot,
@@ -11,18 +12,37 @@ export const dynamic = 'force-dynamic';
 
 const PRIVATE_NO_STORE = {
   'Cache-Control': 'private, no-store',
+  Vary: 'Cookie, Authorization',
 } as const;
+
+function hasValidMetricsBearerToken(request: NextRequest): boolean {
+  const configured = (process.env.METRICS_BEARER_TOKEN || '').trim();
+  if (configured.length < 16) return false;
+  const authHeader = request.headers.get('authorization') || '';
+  if (!authHeader.startsWith('Bearer ')) return false;
+  const supplied = authHeader.slice('Bearer '.length).trim();
+  if (!supplied || supplied.length !== configured.length) return false;
+  try {
+    return timingSafeEqual(Buffer.from(supplied, 'utf8'), Buffer.from(configured, 'utf8'));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Privacy-preserving observability endpoint (latency percentiles, throughput, cache hit ratio,
  * upstream availability, circuit breaker state, isolate resource counters).
+ * Strictly requires either a valid METRICS_BEARER_TOKEN or an authenticated ERP session.
  * Never exposes student IDs, cookies, marks, credentials, or financial values.
  */
 export async function GET(request: NextRequest) {
-  if (!testingEnabled && request.headers.get('x-attendly-metrics') !== '1') {
+  if (!hasValidMetricsBearerToken(request)) {
     const state = await getERPState();
     if (!state || state.phase !== 'authenticated') {
-      return NextResponse.json({ error: 'Authentication required' }, { status: 401, headers: PRIVATE_NO_STORE });
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401, headers: PRIVATE_NO_STORE },
+      );
     }
   }
   return NextResponse.json(
@@ -34,7 +54,7 @@ export async function GET(request: NextRequest) {
   );
 }
 
-/** Accept privacy-safe aggregate cache hit/miss counters from client sessions (zero PII). */
+/** Accept privacy-safe aggregate cache hit/miss counters from authenticated sessions (zero PII). */
 export async function POST(request: NextRequest) {
   const state = await getERPState();
   if (!state || state.phase !== 'authenticated') {

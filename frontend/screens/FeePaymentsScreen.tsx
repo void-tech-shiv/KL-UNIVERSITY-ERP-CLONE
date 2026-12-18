@@ -36,6 +36,7 @@ import type {
   PaymentTransaction,
 } from '../lib/payments_types';
 import { EmptyState } from '../components/EmptyState';
+import { FeatureErrorBoundary } from '../components/FeatureErrorBoundary';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { FeeStructureView } from '../components/payments/FeeStructureView';
 import { PaymentFilters } from '../components/payments/PaymentFilters';
@@ -82,6 +83,8 @@ export default memo(function FeePaymentsScreen({
   error,
   errorCode,
   onRefresh,
+  activeTab: controlledTab,
+  onActiveTabChange,
 }: {
   studentId?: string;
   preferredYear?: string;
@@ -90,8 +93,18 @@ export default memo(function FeePaymentsScreen({
   error: string;
   errorCode?: string;
   onRefresh: () => void;
+  activeTab?: FeeStructureMainTab;
+  onActiveTabChange?: (next: FeeStructureMainTab) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<FeeStructureMainTab>('history');
+  const [uncontrolledTab, setUncontrolledTab] = useState<FeeStructureMainTab>('history');
+  const activeTab = controlledTab ?? uncontrolledTab;
+  const switchTab = useCallback(
+    (next: FeeStructureMainTab) => {
+      if (controlledTab === undefined) setUncontrolledTab(next);
+      onActiveTabChange?.(next);
+    },
+    [controlledTab, onActiveTabChange],
+  );
   const [filters, setFilters] = useState<PaymentFilterState>(DEFAULT_FILTERS);
   const [amountsHidden, setAmountsHidden] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
@@ -100,6 +113,8 @@ export default memo(function FeePaymentsScreen({
   const actionAbortRef = useRef<AbortController | null>(null);
 
   const [feeReport, setFeeReport] = useState<FeeStructureReport | null>(null);
+  const feeReportRef = useRef<FeeStructureReport | null>(null);
+  feeReportRef.current = feeReport;
   const [feeLoading, setFeeLoading] = useState(false);
   const [feeError, setFeeError] = useState('');
   const [feeErrorCode, setFeeErrorCode] = useState('');
@@ -124,7 +139,9 @@ export default memo(function FeePaymentsScreen({
 
   useEffect(() => {
     if (activeTab !== 'structure') return;
-    if (feeReport && feeReport.source === 'imported-report' && feeNonce === 0) return;
+    if (feeReportRef.current && feeReportRef.current.source === 'imported-report' && feeNonce === 0) {
+      return;
+    }
 
     const attemptKey = `${studentId}:${feeNonce}`;
     if (feeAttemptKeyRef.current === attemptKey) return;
@@ -175,7 +192,7 @@ export default memo(function FeePaymentsScreen({
     return () => {
       controller.abort();
     };
-  }, [activeTab, studentId, feeNonce, feeReport]);
+  }, [activeTab, studentId, feeNonce]);
 
   const handleTriggerFeeImport = useCallback(() => {
     feeInputRef.current?.click();
@@ -254,10 +271,26 @@ export default memo(function FeePaymentsScreen({
   const filteredTransactions = useMemo(() => {
     if (!data) return [];
     return filterAndSortPayments(data.records, {
-      ...filters,
       search: debouncedSearch,
+      academicYear: filters.academicYear,
+      semester: filters.semester,
+      status: filters.status,
+      gateway: filters.gateway,
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
+      sortBy: filters.sortBy,
     });
-  }, [data, filters, debouncedSearch]);
+  }, [
+    data,
+    debouncedSearch,
+    filters.academicYear,
+    filters.semester,
+    filters.status,
+    filters.gateway,
+    filters.dateFrom,
+    filters.dateTo,
+    filters.sortBy,
+  ]);
 
   const hasActiveFilters =
     filters.search.trim() !== '' ||
@@ -452,7 +485,7 @@ export default memo(function FeePaymentsScreen({
           role="tab"
           aria-selected={activeTab === 'history'}
           className={'at-pay-tab ' + (activeTab === 'history' ? 'is-active' : '')}
-          onClick={() => setActiveTab('history')}>
+          onClick={() => switchTab('history')}>
           <Receipt size={15} aria-hidden="true" />
           Payment History
         </button>
@@ -461,26 +494,37 @@ export default memo(function FeePaymentsScreen({
           role="tab"
           aria-selected={activeTab === 'structure'}
           className={'at-pay-tab ' + (activeTab === 'structure' ? 'is-active' : '')}
-          onClick={() => setActiveTab('structure')}>
+          onClick={() => switchTab('structure')}>
           <Layers size={15} aria-hidden="true" />
           Fee Structure
         </button>
       </div>
 
       {activeTab === 'structure' ? (
-        <FeeStructureView
-          report={feeReport}
-          loading={feeLoading}
-          error={feeError}
-          errorCode={feeErrorCode}
-          amountsHidden={amountsHidden}
-          importError={feeImportError}
-          filters={feeFilters}
-          onFilterChange={(patch) => setFeeFilters((prev) => ({ ...prev, ...patch }))}
-          onResetFilters={() => setFeeFilters(DEFAULT_STRUCTURE_FILTERS)}
-          onRefresh={() => setFeeNonce((n) => n + 1)}
-          onImportReport={handleTriggerFeeImport}
-        />
+        <FeatureErrorBoundary
+          featureName="Fee Structure"
+          resetKey={`${studentId}:${feeNonce}`}
+          onRetry={() => {
+            feeAttemptKeyRef.current = '';
+            setFeeNonce((n) => n + 1);
+          }}>
+          <FeeStructureView
+            report={feeReport}
+            loading={feeLoading}
+            error={feeError}
+            errorCode={feeErrorCode}
+            amountsHidden={amountsHidden}
+            importError={feeImportError}
+            filters={feeFilters}
+            onFilterChange={(patch) => setFeeFilters((prev) => ({ ...prev, ...patch }))}
+            onResetFilters={() => setFeeFilters(DEFAULT_STRUCTURE_FILTERS)}
+            onRefresh={() => {
+              feeAttemptKeyRef.current = '';
+              setFeeNonce((n) => n + 1);
+            }}
+            onImportReport={handleTriggerFeeImport}
+          />
+        </FeatureErrorBoundary>
       ) : (
         <>
 
@@ -580,17 +624,22 @@ export default memo(function FeePaymentsScreen({
               onReset={() => setFilters(DEFAULT_FILTERS)}
             />
 
-            <TransactionHistory
-              transactions={filteredTransactions}
-              amountsHidden={amountsHidden}
-              busyOrderId={busyOrderId}
-              hasActiveFilters={hasActiveFilters}
-              onResetFilters={() => setFilters(DEFAULT_FILTERS)}
-              onViewDetails={(tx) => void handleViewDetails(tx)}
-              onCheckStatus={(tx) => void handleCheckStatus(tx)}
-              onViewReceipt={(tx) => void handleViewReceipt(tx)}
-              onDownloadReceipt={(tx) => void handleDownloadReceipt(tx)}
-            />
+            <FeatureErrorBoundary
+              featureName="Transaction History"
+              resetKey={`${studentId}:${data.records.length}`}
+              onRetry={onRefresh}>
+              <TransactionHistory
+                transactions={filteredTransactions}
+                amountsHidden={amountsHidden}
+                busyOrderId={busyOrderId}
+                hasActiveFilters={hasActiveFilters}
+                onResetFilters={() => setFilters(DEFAULT_FILTERS)}
+                onViewDetails={(tx) => void handleViewDetails(tx)}
+                onCheckStatus={(tx) => void handleCheckStatus(tx)}
+                onViewReceipt={(tx) => void handleViewReceipt(tx)}
+                onDownloadReceipt={(tx) => void handleDownloadReceipt(tx)}
+              />
+            </FeatureErrorBoundary>
           </>
         )
       )}

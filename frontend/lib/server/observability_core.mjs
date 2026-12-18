@@ -8,6 +8,19 @@ const latencies = new Float64Array(LATENCY_WINDOW);
 let latencyCount = 0;
 let latencyCursor = 0;
 
+const upstreamLatencies = new Float64Array(LATENCY_WINDOW);
+let upstreamLatencyCount = 0;
+let upstreamLatencyCursor = 0;
+
+const RPS_WINDOW_SEC = 60;
+const rpsBuckets = new Uint32Array(RPS_WINDOW_SEC);
+const rpsEpochSec = new Int32Array(RPS_WINDOW_SEC);
+
+const SESSION_TTL_MS = 5 * 60_000;
+const MAX_TRACKED_SESSIONS = 8192;
+const activeSessions = new Map();
+let peakActiveSessions = 0;
+
 let startedAtMs = Date.now();
 let totalRequests = 0;
 let activeRequests = 0;
@@ -49,6 +62,13 @@ export function resetObservabilityForTest() {
   latencyCount = 0;
   latencyCursor = 0;
   latencies.fill(0);
+  upstreamLatencyCount = 0;
+  upstreamLatencyCursor = 0;
+  upstreamLatencies.fill(0);
+  rpsBuckets.fill(0);
+  rpsEpochSec.fill(0);
+  activeSessions.clear();
+  peakActiveSessions = 0;
   for (const key of Object.keys(errorsByBucket)) {
     errorsByBucket[key] = 0;
   }
@@ -57,17 +77,84 @@ export function resetObservabilityForTest() {
   clientCacheMisses = 0;
 }
 
+function recordRpsTick(nowMs = Date.now()) {
+  const sec = Math.floor(nowMs / 1000);
+  const slot = sec % RPS_WINDOW_SEC;
+  if (rpsEpochSec[slot] !== sec) {
+    rpsEpochSec[slot] = sec;
+    rpsBuckets[slot] = 1;
+  } else {
+    rpsBuckets[slot] += 1;
+  }
+}
+
+function computeRecentRps(nowMs = Date.now()) {
+  const nowSec = Math.floor(nowMs / 1000);
+  let sum = 0;
+  let activeSlots = 0;
+  for (let i = 0; i < RPS_WINDOW_SEC; i += 1) {
+    if (rpsEpochSec[i] > nowSec - RPS_WINDOW_SEC && rpsEpochSec[i] <= nowSec) {
+      sum += rpsBuckets[i];
+      activeSlots += 1;
+    }
+  }
+  const denom = Math.max(1, activeSlots);
+  return Math.round((sum / denom) * 100) / 100;
+}
+
+/**
+ * Record privacy-safe concurrent active session presence using an opaque non-identifying key.
+ */
+export function touchActiveSession(ephemeralKey, nowMs = Date.now()) {
+  if (!ephemeralKey || typeof ephemeralKey !== 'string') return;
+  const key = ephemeralKey.slice(0, 16);
+  if (activeSessions.has(key)) {
+    activeSessions.delete(key);
+  } else if (activeSessions.size >= MAX_TRACKED_SESSIONS) {
+    const cutoff = nowMs - SESSION_TTL_MS;
+    for (const [k, ts] of activeSessions.entries()) {
+      if (ts < cutoff) activeSessions.delete(k);
+      if (activeSessions.size < MAX_TRACKED_SESSIONS * 0.75) break;
+    }
+    if (activeSessions.size >= MAX_TRACKED_SESSIONS) {
+      const oldest = activeSessions.keys().next().value;
+      if (oldest !== undefined) activeSessions.delete(oldest);
+    }
+  }
+  activeSessions.set(key, nowMs);
+  if (activeSessions.size > peakActiveSessions) {
+    peakActiveSessions = activeSessions.size;
+  }
+}
+
+function countActiveSessions(nowMs = Date.now()) {
+  const cutoff = nowMs - SESSION_TTL_MS;
+  for (const [k, ts] of activeSessions.entries()) {
+    if (ts < cutoff) activeSessions.delete(k);
+  }
+  return activeSessions.size;
+}
+
+export function removeActiveSession(ephemeralKey) {
+  if (!ephemeralKey || typeof ephemeralKey !== 'string') return;
+  activeSessions.delete(ephemeralKey.slice(0, 16));
+}
+
 export function beginObservedRequest() {
+  const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
   totalRequests += 1;
   activeRequests += 1;
   if (activeRequests > peakActiveRequests) {
     peakActiveRequests = activeRequests;
   }
+  recordRpsTick();
   let finished = false;
   return () => {
     if (finished) return;
     finished = true;
     activeRequests = Math.max(0, activeRequests - 1);
+    const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs;
+    recordRequestLatency(elapsed);
   };
 }
 
@@ -76,6 +163,13 @@ export function recordRequestLatency(durationMs) {
   latencies[latencyCursor] = durationMs;
   latencyCursor = (latencyCursor + 1) % LATENCY_WINDOW;
   if (latencyCount < LATENCY_WINDOW) latencyCount += 1;
+}
+
+export function recordUpstreamLatency(durationMs) {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return;
+  upstreamLatencies[upstreamLatencyCursor] = durationMs;
+  upstreamLatencyCursor = (upstreamLatencyCursor + 1) % LATENCY_WINDOW;
+  if (upstreamLatencyCount < LATENCY_WINDOW) upstreamLatencyCount += 1;
 }
 
 export function recordErrorStatus(status, reason) {
@@ -131,16 +225,28 @@ function percentile(sorted, p) {
   return Math.round(sorted[idx] * 100) / 100;
 }
 
-export function getObservabilitySnapshot() {
+function summarizeLatencies(buf, count) {
   const sampleSlice = [];
-  for (let i = 0; i < latencyCount; i += 1) {
-    sampleSlice.push(latencies[i]);
+  for (let i = 0; i < count; i += 1) {
+    sampleSlice.push(buf[i]);
   }
   sampleSlice.sort((a, b) => a - b);
-
-  const avgMs = sampleSlice.length
+  const avg = sampleSlice.length
     ? Math.round((sampleSlice.reduce((s, v) => s + v, 0) / sampleSlice.length) * 100) / 100
     : 0;
+  return {
+    samples: sampleSlice.length,
+    avg,
+    p50: percentile(sampleSlice, 50),
+    p95: percentile(sampleSlice, 95),
+    p99: percentile(sampleSlice, 99),
+  };
+}
+
+export function getObservabilitySnapshot() {
+  const nowMs = Date.now();
+  const latencySummary = summarizeLatencies(latencies, latencyCount);
+  const upstreamLatencySummary = summarizeLatencies(upstreamLatencies, upstreamLatencyCount);
 
   const totalErrorResponses =
     errorsByBucket.upstream5xx +
@@ -173,22 +279,25 @@ export function getObservabilitySnapshot() {
   }
 
   return {
-    uptimeMs: Math.max(0, Date.now() - startedAtMs),
+    uptimeMs: Math.max(0, nowMs - startedAtMs),
+    sessions: {
+      active: countActiveSessions(nowMs),
+      peakActive: peakActiveSessions,
+      estimationWindowSec: Math.round(SESSION_TTL_MS / 1000),
+      isEstimate: true,
+      scope: 'per-isolate',
+    },
     requests: {
       total: totalRequests,
       active: activeRequests,
       peakActive: peakActiveRequests,
+      rps: computeRecentRps(nowMs),
       rateLimited: rateLimitedCount,
       backpressureRejected: backpressureRejectedCount,
       retries: retryCount,
     },
-    latencyMs: {
-      samples: sampleSlice.length,
-      avg: avgMs,
-      p50: percentile(sampleSlice, 50),
-      p95: percentile(sampleSlice, 95),
-      p99: percentile(sampleSlice, 99),
-    },
+    latencyMs: latencySummary,
+    upstreamLatencyMs: upstreamLatencySummary,
     errors: {
       ...errorsByBucket,
       serverErrorRatePct:

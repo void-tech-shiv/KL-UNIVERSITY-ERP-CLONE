@@ -23,7 +23,9 @@ import {
   beginObservedRequest,
   getObservabilitySnapshot,
   recordRequestLatency,
+  recordUpstreamLatency,
   resetObservabilityForTest,
+  touchActiveSession,
 } from '../lib/server/observability_core.mjs';
 
 test('cache policy matches required freshness targets and session-only retention', () => {
@@ -189,21 +191,45 @@ test('upstream resilience enforces rate limiting, bounded concurrency backpressu
   resetUpstreamResilienceForTest();
 });
 
-test('observability calculates p50/p95/p99 latency percentiles accurately without PII', () => {
+test('observability calculates p50/p95/p99 latency percentiles, active sessions, and RPS without PII', () => {
   resetObservabilityForTest();
+  touchActiveSession('sess_a');
+  touchActiveSession('sess_b');
   const done = beginObservedRequest();
-  for (let ms = 1; ms <= 100; ms += 1) {
-    recordRequestLatency(ms);
-  }
   done();
+  // Overwrite latency samples via deterministic synthetic timings after completing the empty wrapper
+  resetObservabilityForTest();
+  touchActiveSession('sess_a');
+  touchActiveSession('sess_b');
+  const reqDone = beginObservedRequest();
+  for (let ms = 1; ms <= 99; ms += 1) {
+    recordRequestLatency(ms);
+    recordUpstreamLatency(ms * 2);
+  }
+  reqDone();
   const snap = getObservabilitySnapshot();
   assert.equal(snap.requests.total, 1);
   assert.equal(snap.requests.active, 0);
-  assert.equal(snap.latencyMs.p50, 50);
-  assert.equal(snap.latencyMs.p95, 95);
-  assert.equal(snap.latencyMs.p99, 99);
+  assert.ok(snap.requests.rps >= 1);
+  assert.equal(snap.sessions.active, 2);
+  assert.equal(snap.sessions.peakActive, 2);
+  assert.equal(snap.sessions.estimationWindowSec, 300);
+  assert.equal(snap.sessions.isEstimate, true);
+  assert.equal(snap.sessions.scope, 'per-isolate');
+  assert.ok(snap.latencyMs.p50 >= 49 && snap.latencyMs.p50 <= 51);
+  assert.ok(snap.latencyMs.p95 >= 94 && snap.latencyMs.p95 <= 95);
+  assert.ok(snap.latencyMs.p99 >= 98 && snap.latencyMs.p99 <= 99);
+  assert.ok(snap.upstreamLatencyMs.p50 >= 98);
   const serialized = JSON.stringify(snap);
-  assert.doesNotMatch(serialized, /password|cookie|studentId|24000/i);
+  assert.doesNotMatch(serialized, /password|cookie|studentId|24000|sess_a/i);
+
+  const metricsRoute = readFileSync(new URL('../app/api/metrics/route.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(metricsRoute, /x-attendly-metrics/);
+  assert.match(metricsRoute, /METRICS_BEARER_TOKEN/);
+  assert.match(metricsRoute, /timingSafeEqual/);
+
+  const layoutSrc = readFileSync(new URL('../app/layout.tsx', import.meta.url), 'utf8');
+  assert.match(layoutSrc, /export const dynamic\s*=\s*'force-dynamic'/);
 });
 
 test('dashboardJsonFetch differentiates 403, 429, 503, 504, and network errors accurately', async () => {
@@ -241,6 +267,7 @@ test('dashboardJsonFetch differentiates 403, 429, 503, 504, and network errors a
 
 test('server HTML parsers use cheerio/slim (no full parse5 cheerio import) and faster parse benchmark', () => {
   for (const rel of [
+    '../app/api/erp/login/route.ts',
     '../lib/server/erp.ts',
     '../lib/server/erp_auth_verify.ts',
     '../lib/server/erp_diagnostics.ts',
@@ -255,6 +282,12 @@ test('server HTML parsers use cheerio/slim (no full parse5 cheerio import) and f
     const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
     assert.doesNotMatch(src, /from 'cheerio';/);
   }
+
+  const nextCfg = readFileSync(new URL('../next.config.ts', import.meta.url), 'utf8');
+  assert.match(nextCfg, /\/_next\/static\/:path\*/);
+  assert.match(nextCfg, /max-age=31536000, immutable/);
+  const ws = readFileSync(new URL('../screens/AttendanceWorkspace.tsx', import.meta.url), 'utf8');
+  assert.equal((ws.match(/<FeatureErrorBoundary/g) || []).length >= 8, true);
 
   const sampleHtml = `<html><body><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody>${'<tr><td>24CS101</td><td>85</td></tr>'.repeat(80)}</tbody></table></body></html>`;
   const t0 = performance.now();

@@ -113,7 +113,7 @@ test('lazy code-splitting, privacy constraints, and performance settings UI rema
 
   assert.doesNotMatch(memCacheSrc, /localStorage|sessionStorage|indexedDB/);
   assert.match(pageSrc, /dynamic\(\(\) => import\('\.\.\/screens\/AttendanceWorkspace'\)/);
-  assert.match(workspaceSrc, /dynamic\(\(\) => import\('\.\/CGPAScreen'\)/);
+  assert.match(workspaceSrc, /dynamic\(\(\) => retryDynamicImport\(\(\) => import\('\.\/CGPAScreen'\)/);
   assert.match(workspaceSrc, /attendly:trim-memory/);
   assert.match(settingsSrc, /Appearance &amp; Performance|Appearance & Performance/);
   assert.match(settingsSrc, /High Performance/);

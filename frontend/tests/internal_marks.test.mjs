@@ -282,7 +282,7 @@ test('explicit empty ERP GridView state, filtering, summary stats, and zero pers
   assert.match(routeSrc, /FORBIDDEN_ID_PARAMS/);
   assert.doesNotMatch(clientApiSrc, /localStorage|sessionStorage|indexedDB/);
   assert.doesNotMatch(screenSrc, /localStorage|sessionStorage|indexedDB/);
-  assert.match(workspaceSrc, /dynamic\(\(\) => import\('\.\/InternalMarksScreen'\)/);
+  assert.match(workspaceSrc, /dynamic\(\(\) => retryDynamicImport\(\(\) => import\('\.\/InternalMarksScreen'\)/);
 });
 
 test('V1.2 parses verified vertical & matrix question-wise popup details, weightage, remarks, and zero marks', () => {

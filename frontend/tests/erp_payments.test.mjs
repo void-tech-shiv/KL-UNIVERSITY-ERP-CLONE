@@ -730,4 +730,20 @@ test('routes, UI, Cloudflare slim parser, privacy rules, and responsive CSS upho
   assert.match(workspaceSource, /controller\.abort\(\)/);
   assert.match(css, /\.at-pay-table-wrap[\s\S]*\.at-pay-mobile-list/);
   assert.match(css, /@media\(max-width:720px\)[\s\S]*\.at-pay-mobile-list\s*\{\s*display:\s*flex;\s*\}/);
+
+  const historySrc = readFileSync(new URL('../components/payments/TransactionHistory.tsx', import.meta.url), 'utf8');
+  const boundarySrc = readFileSync(new URL('../components/FeatureErrorBoundary.tsx', import.meta.url), 'utf8');
+  const nextConfigSrc = readFileSync(new URL('../next.config.ts', import.meta.url), 'utf8');
+  const structureViewSrc = readFileSync(new URL('../components/payments/FeeStructureView.tsx', import.meta.url), 'utf8');
+
+  assert.match(workspaceSource, /FeatureErrorBoundary/);
+  assert.match(workspaceSource, /retryDynamicImport/);
+  assert.match(workspaceSource, /paymentsTab !== 'history'/);
+  assert.match(boundarySrc, /getDerivedStateFromError/);
+  assert.match(boundarySrc, /Retry/);
+  assert.match(historySrc, /useIsMobileViewport/);
+  assert.match(historySrc, /ALLOWED_PAGE_SIZES/);
+  assert.doesNotMatch(historySrc, /setPageSize\(transactions\.length\)/);
+  assert.match(structureViewSrc, /useIsMobileViewport/);
+  assert.match(nextConfigSrc, /no-cache, must-revalidate/);
 });

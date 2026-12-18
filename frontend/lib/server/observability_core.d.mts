@@ -8,9 +8,20 @@ export type ErrorBucket =
   | 'upstream5xx'
   | 'other4xx';
 
+export type LatencyPercentileSummary = {
+  samples: number;
+  avg: number;
+  p50: number;
+  p95: number;
+  p99: number;
+};
+
 export function resetObservabilityForTest(): void;
+export function touchActiveSession(ephemeralKey: string, nowMs?: number): void;
+export function removeActiveSession(ephemeralKey: string): void;
 export function beginObservedRequest(): () => void;
 export function recordRequestLatency(durationMs: number): void;
+export function recordUpstreamLatency(durationMs: number): void;
 export function recordErrorStatus(
   status: number,
   reason?: 'rate_limit' | 'backpressure' | 'timeout',
@@ -21,21 +32,24 @@ export function recordCircuitTransition(nextState: CircuitStateSnapshot): void;
 export function recordClientCacheTelemetry(hitsDelta: number, missesDelta: number): void;
 export function getObservabilitySnapshot(): {
   uptimeMs: number;
+  sessions: {
+    active: number;
+    peakActive: number;
+    estimationWindowSec: number;
+    isEstimate: boolean;
+    scope: 'per-isolate';
+  };
   requests: {
     total: number;
     active: number;
     peakActive: number;
+    rps: number;
     rateLimited: number;
     backpressureRejected: number;
     retries: number;
   };
-  latencyMs: {
-    samples: number;
-    avg: number;
-    p50: number;
-    p95: number;
-    p99: number;
-  };
+  latencyMs: LatencyPercentileSummary;
+  upstreamLatencyMs: LatencyPercentileSummary;
   errors: Record<ErrorBucket, number> & { serverErrorRatePct: number };
   upstream: {
     total: number;

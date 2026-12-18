@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { clearERPState, setERPState, upstream, UpstreamResilienceError } from '../../../../lib/server/erp';
+import { withObservedRequest } from '../../../../lib/server/observability';
 import type { FeeStructureFailureCode } from '../../../../lib/server/erp_fee_structure';
 import {
   FeeStructureUpstreamError,
@@ -27,6 +28,7 @@ const FORBIDDEN_PARAMS = ['studentId', 'universityId', 'id', 'userId', 'url', 'h
  * Non-auth upstream failures preserve the session and return non-401 typed errors.
  */
 export async function GET(request: NextRequest) {
+  return withObservedRequest(async () => {
   const auth = await authorizePaymentsSession(request);
   if (!auth.ok) return auth.response;
   const { state } = auth;
@@ -132,4 +134,5 @@ export async function GET(request: NextRequest) {
       502,
     );
   }
+  });
 }

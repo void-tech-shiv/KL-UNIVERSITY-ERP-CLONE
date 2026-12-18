@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { fail, failFromCatch, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
+import { withObservedRequest } from '../../../../lib/server/observability';
 import { parseSeatingPage, SEATING_PATH, type SeatRecord } from '../../../../lib/server/erp_seating';
 
 export const runtime='nodejs';
@@ -9,6 +10,7 @@ export const dynamic='force-dynamic';
  * No arbitrary URLs, credentials, raw HTML, or student IDs are returned.
  */
 export async function GET(){
+  return withObservedRequest(async () => {
   if(!testingEnabled)return fail('Private ERP testing is unavailable',503);
   const state=await getERPState();
   if(!state||state.phase!=='authenticated'||!state.studentId)
@@ -43,4 +45,5 @@ export async function GET(){
   }catch(err){
     return failFromCatch(err, 'Could not read exam seating from the authenticated ERP page', 502);
   }
+  });
 }

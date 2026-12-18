@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fail, failFromCatch, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
+import { withObservedRequest } from '../../../../lib/server/observability';
 import {
   parseTimetable, parseTimetableTerms, TIMETABLE_FORM_PATH, TIMETABLE_RESULT_ROUTE,
 } from '../../../../lib/server/erp_timetable';
@@ -8,6 +9,7 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 
 export async function GET(request:NextRequest){
+  return withObservedRequest(async () => {
   if(!testingEnabled)return fail('Private ERP testing is unavailable',503);
   const state=await getERPState();
   if(!state||state.phase!=='authenticated'||!state.studentId)
@@ -70,4 +72,5 @@ export async function GET(request:NextRequest){
       return fail('ERP timetable layout changed [TT_LAYOUT_CHANGED]',502);
     return failFromCatch(error, 'Could not retrieve timetable from the authenticated ERP session [TT_FETCH_ERROR]', 502);
   }
+  });
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { fail, failFromCatch, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
+import { withObservedRequest } from '../../../../lib/server/observability';
 import { parseCGPA } from '../../../../lib/server/erp_cgpa';
 
 export const runtime='nodejs';
@@ -7,6 +8,7 @@ export const dynamic='force-dynamic';
 
 /** Read-only, authenticated university CGPA retrieval. */
 export async function GET() {
+  return withObservedRequest(async () => {
   if(!testingEnabled) return fail('Private ERP testing is unavailable',503);
   const session=await getERPState();
   if(!session || session.phase!=='authenticated' || !session.studentId)
@@ -26,4 +28,5 @@ export async function GET() {
   } catch (err) {
     return failFromCatch(err, 'Could not read your CGPA from the authenticated ERP page', 502);
   }
+  });
 }

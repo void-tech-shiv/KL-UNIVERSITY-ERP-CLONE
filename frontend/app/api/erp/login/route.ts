@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { load } from 'cheerio';
+import { load } from 'cheerio/slim';
 import { resolveERPRedirect, type RedirectError } from '../../../../lib/server/erp_redirect';
 import { inspectERPPage } from '../../../../lib/server/erp_auth_verify';
 import { cookieTransition } from '../../../../lib/server/erp_diagnostics';

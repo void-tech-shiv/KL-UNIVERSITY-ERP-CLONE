@@ -81,6 +81,7 @@ export function resetUpstreamResilienceForTest(): void {
 
 export function getResilienceState() {
   return {
+    scope: 'per-isolate' as const,
     inFlight,
     queued: waitQueue.length,
     circuitState,
