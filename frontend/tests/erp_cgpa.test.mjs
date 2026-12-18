@@ -57,7 +57,7 @@ test('CGPA route requires authenticated ERP session and fixed endpoint',()=>{
   assert.match(route,/phase!=='authenticated'/);
   assert.match(route,/searchgetmycgpa/);
   assert.match(route,/parseCGPA\(html,session.studentId\)/);
-  assert.match(route,/Cache-Control':'no-store'/);
+  assert.match(route,/Cache-Control':'private, no-store'/);
   assert.doesNotMatch(route,/LoginForm\[password\]|getstudentinternalmarks/);
 });
 test('CGPA view is fetched on tab open, not cached with credentials',()=>{

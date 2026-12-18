@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { fail, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
+import { fail, failFromCatch, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
 import { parseCGPA } from '../../../../lib/server/erp_cgpa';
 
 export const runtime='nodejs';
@@ -22,8 +22,8 @@ export async function GET() {
     const report=parseCGPA(html,session.studentId);
     await setERPState(session);
     return NextResponse.json({source:'erp',...report},
-      {headers:{'Cache-Control':'no-store'}});
-  } catch {
-    return fail('Could not read your CGPA from the authenticated ERP page',502);
+      {headers:{'Cache-Control':'private, no-store',Vary:'Cookie'}});
+  } catch (err) {
+    return failFromCatch(err, 'Could not read your CGPA from the authenticated ERP page', 502);
   }
 }

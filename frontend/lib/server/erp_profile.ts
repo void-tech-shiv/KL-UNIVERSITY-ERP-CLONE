@@ -1,4 +1,4 @@
-import { load } from 'cheerio';
+import { load } from 'cheerio/slim';
 import {
   deduplicateCourseRows,
   DEFAULT_MAX_COURSE_PAGES,

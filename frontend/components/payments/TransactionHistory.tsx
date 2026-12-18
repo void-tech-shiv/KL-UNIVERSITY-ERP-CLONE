@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useState } from 'react';
+import { Fragment, memo, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ReceiptText } from 'lucide-react';
 import { formatMinorCurrency, maskSensitiveIdentifier } from '../../lib/payments_helpers';
 import type { PaymentTransaction } from '../../lib/payments_types';
@@ -8,7 +8,7 @@ import { EmptyState } from '../EmptyState';
 import { PaymentStatusBadge } from './PaymentStatusBadge';
 import { TransactionDetails } from './TransactionDetails';
 
-export function TransactionHistory({
+export const TransactionHistory = memo(function TransactionHistory({
   transactions,
   amountsHidden,
   busyOrderId,
@@ -31,6 +31,22 @@ export function TransactionHistory({
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [pageSize, setPageSize] = useState<number>(20);
+  const [windowStart, setWindowStart] = useState(0);
+  const desktopWrapRef = useRef<HTMLDivElement | null>(null);
+  const VIRTUAL_THRESHOLD = 45;
+  const VIRTUAL_WINDOW = 30;
+  const EST_ROW_HEIGHT = 60;
+
+  const visibleTransactions = useMemo(() => transactions.slice(0, pageSize), [transactions, pageSize]);
+  const virtualized = visibleTransactions.length > VIRTUAL_THRESHOLD;
+  const safeStart = virtualized ? Math.min(windowStart, Math.max(0, visibleTransactions.length - VIRTUAL_WINDOW)) : 0;
+  const renderedTransactions = virtualized
+    ? visibleTransactions.slice(safeStart, safeStart + VIRTUAL_WINDOW)
+    : visibleTransactions;
+  const topSpacerHeight = virtualized ? safeStart * EST_ROW_HEIGHT : 0;
+  const bottomSpacerHeight = virtualized
+    ? Math.max(0, (visibleTransactions.length - (safeStart + renderedTransactions.length)) * EST_ROW_HEIGHT)
+    : 0;
 
   if (!transactions.length) {
     return (
@@ -54,8 +70,6 @@ export function TransactionHistory({
     );
   }
 
-  const visibleTransactions = transactions.slice(0, pageSize);
-
   const toggleExpand = (id: string) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
   };
@@ -69,8 +83,19 @@ export function TransactionHistory({
 
   return (
     <div className="at-pay-history-wrap">
-      {/* Desktop Table */}
-      <div className="at-card at-pay-table-wrap">
+      {/* Desktop Table (windowed virtualization automatically activates above 45 visible rows) */}
+      <div
+        ref={desktopWrapRef}
+        className={'at-card at-pay-table-wrap ' + (virtualized ? 'is-virtualized' : '')}
+        onScroll={
+          virtualized
+            ? (e) => {
+                const top = e.currentTarget.scrollTop;
+                const next = Math.max(0, Math.floor(top / EST_ROW_HEIGHT) - 6);
+                if (Math.abs(next - windowStart) >= 4) setWindowStart(next);
+              }
+            : undefined
+        }>
         <table className="at-pay-table">
           <thead>
             <tr>
@@ -85,7 +110,12 @@ export function TransactionHistory({
             </tr>
           </thead>
           <tbody>
-            {visibleTransactions.map((tx) => {
+            {topSpacerHeight > 0 && (
+              <tr aria-hidden="true">
+                <td colSpan={8} style={{ height: topSpacerHeight, padding: 0, border: 0 }} />
+              </tr>
+            )}
+            {renderedTransactions.map((tx) => {
               const isOpen = Boolean(expanded[tx.id]);
               return (
                 <Fragment key={tx.id}>
@@ -151,6 +181,11 @@ export function TransactionHistory({
                 </Fragment>
               );
             })}
+            {bottomSpacerHeight > 0 && (
+              <tr aria-hidden="true">
+                <td colSpan={8} style={{ height: bottomSpacerHeight, padding: 0, border: 0 }} />
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -230,4 +265,4 @@ export function TransactionHistory({
       )}
     </div>
   );
-}
+});

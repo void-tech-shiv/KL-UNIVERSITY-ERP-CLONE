@@ -1,7 +1,8 @@
 'use client';
 
-import { dashboardFetch } from '../lib/client/sessionExpiry';
-import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from '../lib/client/cache_policy';
+import { dashboardJsonFetch } from '../lib/client/sessionExpiry';
+import { fetchWithErpCache, getCachedMemoryValue } from '../lib/client/erp_memory_cache';
 import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Clock3, MapPin, RefreshCw, ShieldCheck } from 'lucide-react';
@@ -76,20 +77,7 @@ function isTimetable(raw: unknown): raw is Timetable {
 }
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await dashboardFetch(path, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    signal,
-  });
-  const data: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const detail =
-      data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
-        ? data.error
-        : 'Could not load timetable from ERP.';
-    throw new Error(response.status === 401 ? 'ERP session expired. Please sign in again.' : detail);
-  }
-  return data as T;
+  return dashboardJsonFetch<T>(path, { signal }, 'Could not load timetable from ERP.');
 }
 
 function parseMinutes(label: string): number {
@@ -130,7 +118,12 @@ export default memo(function TimetableScreen({
         const data = await fetchWithErpCache<unknown>(
           'timetable:terms',
           (innerSignal) => get<unknown>('/api/erp/timetable/terms', innerSignal),
-          { forceRefresh, staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000, signal },
+          {
+            forceRefresh,
+            staleTimeMs: CACHE_FRESHNESS_MS.timetableTerms,
+            maxAgeMs: CACHE_RETENTION_MS.timetableTerms,
+            signal,
+          },
         );
         if (!isTerms(data)) throw new Error('Invalid timetable session options from ERP.');
         if (signal?.aborted) return;
@@ -161,7 +154,7 @@ export default memo(function TimetableScreen({
     return () => controller.abort();
   }, [loadTerms]);
 
-  async function sync() {
+  async function sync(forceRefresh = true) {
     if (!year || !semester || loading !== 'idle') return;
     setLoading('timetable');
     setError('');
@@ -169,7 +162,15 @@ export default memo(function TimetableScreen({
     setActiveDay('all');
     try {
       const params = new URLSearchParams({ year, semester });
-      const data = await get<unknown>('/api/erp/timetable?' + params.toString());
+      const data = await fetchWithErpCache<unknown>(
+        `timetable:grid:${year}:${semester}`,
+        (innerSignal) => get<unknown>('/api/erp/timetable?' + params.toString(), innerSignal),
+        {
+          forceRefresh,
+          staleTimeMs: CACHE_FRESHNESS_MS.timetable,
+          maxAgeMs: CACHE_RETENTION_MS.timetable,
+        },
+      );
       if (!isTimetable(data)) throw new Error('ERP returned an unexpected timetable layout.');
       if (
         data.academicYear !== terms?.years.find((x) => x.value === year)?.label ||
@@ -183,6 +184,17 @@ export default memo(function TimetableScreen({
       setLoading('idle');
     }
   }
+
+  useEffect(() => {
+    if (!year || !semester) return;
+    const hit = getCachedMemoryValue<unknown>(
+      `timetable:grid:${year}:${semester}`,
+      CACHE_FRESHNESS_MS.timetable,
+    );
+    if (hit && isTimetable(hit.data)) {
+      setTimetable(hit.data);
+    }
+  }, [year, semester]);
 
   const todayCode = now ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][now.getDay()] : null;
 

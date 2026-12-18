@@ -1,7 +1,8 @@
 'use client';
 
-import { dashboardFetch } from '../lib/client/sessionExpiry';
-import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from '../lib/client/cache_policy';
+import { dashboardJsonFetch } from '../lib/client/sessionExpiry';
+import { fetchWithErpCache, getCacheSyncMeta } from '../lib/client/erp_memory_cache';
 import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildCourseNames } from '../lib/course_catalog';
@@ -71,16 +72,7 @@ type Props = {
 };
 
 async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
-  const response = await dashboardFetch(path,{credentials:'same-origin',cache:'no-store',signal});
-  const value: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const error =
-      value && typeof value === 'object' && 'error' in value && typeof value.error === 'string'
-        ? value.error
-        : 'ERP request failed.';
-    throw new Error(response.status === 401 ? 'ERP session expired. Sign in again.' : error);
-  }
-  return value;
+  return dashboardJsonFetch<unknown>(path, { signal }, 'ERP request failed.');
 }
 
 function isOptions(v: unknown): v is TimetableOptions {
@@ -328,17 +320,28 @@ export default memo(function OverviewScreen({
       const rawOptions = await fetchWithErpCache<unknown>(
         'timetable:terms',
         (innerSignal) => getJson('/api/erp/timetable/terms', innerSignal),
-        { staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000 },
+        {
+          staleTimeMs: CACHE_FRESHNESS_MS.timetableTerms,
+          maxAgeMs: CACHE_RETENTION_MS.timetableTerms,
+        },
       );
       if (!isOptions(rawOptions)) throw new Error('ERP returned invalid timetable session options.');
       const y = rawOptions.years.find((x) => x.label === year);
       const s = rawOptions.semesters.find((x) => x.label === semester);
       if (!y || !s) throw new Error('This academic session is not available in ERP timetable.');
       const params = new URLSearchParams({ year: y.value, semester: s.value });
-      const result = await getJson('/api/erp/timetable?'+params.toString());
+      const result = await fetchWithErpCache<unknown>(
+        `timetable:grid:${y.value}:${s.value}`,
+        (innerSignal) => getJson('/api/erp/timetable?' + params.toString(), innerSignal),
+        {
+          staleTimeMs: CACHE_FRESHNESS_MS.timetable,
+          maxAgeMs: CACHE_RETENTION_MS.timetable,
+        },
+      );
       if (!isTimetable(result, year, semester))
         throw new Error('ERP returned an invalid timetable for the selected semester.');
-      const nextCache = { key: requestedKey, value: result, loadedAt: Date.now() };
+      const meta = getCacheSyncMeta(`timetable:grid:${y.value}:${s.value}`, CACHE_FRESHNESS_MS.timetable);
+      const nextCache = { key: requestedKey, value: result, loadedAt: meta?.cachedAt || Date.now() };
       setTimetable(nextCache);
       onTimetableLoaded(nextCache);
     } catch (error) {
@@ -355,9 +358,9 @@ export default memo(function OverviewScreen({
       refreshInFlight.current||autoStarted.current.has(currentKey))return;
     autoStarted.current.add(currentKey);
     const freshTimetable=cachedTimetable?.key===currentKey&&
-      Date.now()-cachedTimetable.loadedAt<5*60*1000;
+      Date.now()-cachedTimetable.loadedAt<CACHE_FRESHNESS_MS.timetable;
     const freshAttendance=shownAttendance&&!shownAttendance.cached&&
-      Date.now()-new Date(shownAttendance.savedAt).getTime()<5*60*1000;
+      Date.now()-new Date(shownAttendance.savedAt).getTime()<CACHE_FRESHNESS_MS.attendance;
     if (freshTimetable && freshAttendance) {
       setAutoCompleteKey(currentKey);
       return;
@@ -387,7 +390,11 @@ export default memo(function OverviewScreen({
         const raw = await fetchWithErpCache<unknown>(
           'erp:cgpa',
           (innerSignal) => getJson('/api/erp/cgpa', innerSignal),
-          { staleTimeMs: 3 * 60_000, maxAgeMs: 12 * 60_000, signal: controller.signal },
+          {
+            staleTimeMs: CACHE_FRESHNESS_MS.cgpa,
+            maxAgeMs: CACHE_RETENTION_MS.cgpa,
+            signal: controller.signal,
+          },
         );
         const v =
           raw && typeof raw === 'object' && 'source' in raw && 'cgpa' in raw
@@ -422,7 +429,11 @@ export default memo(function OverviewScreen({
     void fetchWithErpCache<unknown>(
       'erp:seating',
       (innerSignal) => getJson('/api/erp/seating', innerSignal),
-      { staleTimeMs: 3 * 60_000, maxAgeMs: 12 * 60_000, signal: controller.signal },
+      {
+        staleTimeMs: CACHE_FRESHNESS_MS.seating,
+        maxAgeMs: CACHE_RETENTION_MS.seating,
+        signal: controller.signal,
+      },
     )
       .then((raw) => {
         if (controller.signal.aborted) return;

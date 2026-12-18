@@ -1,6 +1,7 @@
 'use client';
 
-import { dashboardFetch } from '../lib/client/sessionExpiry';
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from '../lib/client/cache_policy';
+import { dashboardJsonFetch } from '../lib/client/sessionExpiry';
 import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
@@ -70,22 +71,18 @@ export default memo(function ExamSeatingScreen({
       try {
         const json = await fetchWithErpCache<unknown>(
           'erp:seating',
-          async (innerSignal) => {
-            const response = await dashboardFetch('/api/erp/seating', {
-              credentials: 'same-origin',
-              cache: 'no-store',
-              signal: innerSignal,
-            });
-            if (!response.ok) {
-              throw new Error(
-                response.status === 401
-                  ? 'Your ERP session has expired. Please sign in again.'
-                  : 'Could not fetch exam seating from ERP. Please retry.',
-              );
-            }
-            return response.json();
+          (innerSignal) =>
+            dashboardJsonFetch<unknown>(
+              '/api/erp/seating',
+              { signal: innerSignal },
+              'Could not fetch exam seating from ERP. Please retry.',
+            ),
+          {
+            forceRefresh: refresh > 0,
+            staleTimeMs: CACHE_FRESHNESS_MS.seating,
+            maxAgeMs: CACHE_RETENTION_MS.seating,
+            signal: controller.signal,
           },
-          { forceRefresh: refresh > 0, staleTimeMs: 3 * 60_000, maxAgeMs: 12 * 60_000, signal: controller.signal },
         );
         if (!isSeating(json)) throw new Error('ERP returned an unexpected seating plan format.');
         if (!controller.signal.aborted) setRecords(json.records);

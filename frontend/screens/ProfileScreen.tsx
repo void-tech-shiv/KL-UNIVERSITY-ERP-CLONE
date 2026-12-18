@@ -8,6 +8,7 @@ import {
   fetchProfileOverview,
   ProfileApiError,
 } from '../lib/client/profile_api';
+import { useDebouncedValue } from '../lib/client/use_debounced_value';
 import {
   computeProfileCourseStats,
   filterAndPaginateProfileCourses,
@@ -245,6 +246,8 @@ export default memo(function ProfileScreen({
     );
   }, [coursesData, configuredTerm]);
 
+  const debouncedSearch = useDebouncedValue(search, 160);
+
   const filteredView = useMemo(() => {
     if (!coursesData) {
       return {
@@ -258,14 +261,14 @@ export default memo(function ProfileScreen({
       };
     }
     return filterAndPaginateProfileCourses(coursesData.courses, {
-      search,
+      search: debouncedSearch,
       academicYear: academicYear || configuredTerm.currentAcademicYear || 'all',
       semester: semester || configuredTerm.currentSemester || 'all',
       ltps,
       page,
       pageSize: 6,
     });
-  }, [coursesData, search, academicYear, semester, ltps, page, configuredTerm]);
+  }, [coursesData, debouncedSearch, academicYear, semester, ltps, page, configuredTerm]);
 
   const anyBusy =
     (activeTab === 'overview' && effectiveOverviewLoading) ||

@@ -1,3 +1,4 @@
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from './cache_policy';
 import { dashboardFetch } from './sessionExpiry';
 import { fetchWithErpCache } from './erp_memory_cache';
 import type { FeeStructureReport } from '../fee_structure_types';
@@ -163,7 +164,12 @@ export async function fetchPaymentsHistory(
       }
       return data;
     },
-    { forceRefresh, staleTimeMs: 2 * 60_000, maxAgeMs: 10 * 60_000, signal },
+    {
+      forceRefresh,
+      staleTimeMs: CACHE_FRESHNESS_MS.feePayments,
+      maxAgeMs: CACHE_RETENTION_MS.feePayments,
+      signal,
+    },
   );
 }
 
@@ -269,6 +275,11 @@ export async function fetchFeeStructure(
       }
       return data;
     },
-    { forceRefresh, staleTimeMs: 3 * 60_000, maxAgeMs: 12 * 60_000, signal },
+    {
+      forceRefresh,
+      staleTimeMs: CACHE_FRESHNESS_MS.feeStructure,
+      maxAgeMs: CACHE_RETENTION_MS.feeStructure,
+      signal,
+    },
   );
 }

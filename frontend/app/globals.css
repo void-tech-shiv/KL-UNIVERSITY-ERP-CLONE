@@ -2086,3 +2086,35 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
     animation: none !important;
   }
 }
+
+.at-sync-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--surface-soft, rgba(57, 141, 165, 0.1));
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.at-sync-chip.is-stale {
+  color: #b45309;
+  background: rgba(229, 165, 71, 0.16);
+  border-color: rgba(229, 165, 71, 0.45);
+}
+
+:root[data-theme="dark"] .at-sync-chip.is-stale {
+  color: #fbbf24;
+  background: rgba(229, 165, 71, 0.18);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.at-pay-table-wrap.is-virtualized {
+  max-height: 620px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

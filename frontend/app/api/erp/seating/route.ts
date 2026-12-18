@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { fail, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
+import { fail, failFromCatch, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
 import { parseSeatingPage, SEATING_PATH, type SeatRecord } from '../../../../lib/server/erp_seating';
 
 export const runtime='nodejs';
@@ -40,7 +40,7 @@ export async function GET(){
     await setERPState(state);
     return NextResponse.json({source:'erp',records,count:records.length},
       {headers:{'Cache-Control':'private, no-store',Vary:'Cookie'}});
-  }catch{
-    return fail('Could not read exam seating from the authenticated ERP page',502);
+  }catch(err){
+    return failFromCatch(err, 'Could not read exam seating from the authenticated ERP page', 502);
   }
 }

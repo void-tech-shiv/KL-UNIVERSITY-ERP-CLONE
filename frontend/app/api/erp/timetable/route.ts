@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { fail, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
+import { fail, failFromCatch, getERPState, setERPState, testingEnabled, upstream } from '../../../../lib/server/erp';
 import {
   parseTimetable, parseTimetableTerms, TIMETABLE_FORM_PATH, TIMETABLE_RESULT_ROUTE,
 } from '../../../../lib/server/erp_timetable';
@@ -68,6 +68,6 @@ export async function GET(request:NextRequest){
     if(reason.startsWith('ERP timetable day row changed')||
        reason.startsWith('Unexpected ERP timetable cell size'))
       return fail('ERP timetable layout changed [TT_LAYOUT_CHANGED]',502);
-    return fail('Could not retrieve timetable from the authenticated ERP session [TT_FETCH_ERROR]',502);
+    return failFromCatch(error, 'Could not retrieve timetable from the authenticated ERP session [TT_FETCH_ERROR]', 502);
   }
 }

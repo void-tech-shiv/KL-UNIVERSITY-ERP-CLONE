@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { clearERPState, setERPState, upstream } from '../../../../lib/server/erp';
+import { clearERPState, setERPState, upstream, UpstreamResilienceError } from '../../../../lib/server/erp';
 import {
   fetchAllPaymentPages,
   PAYMENTS_PATH,
@@ -70,6 +70,16 @@ export async function GET(request: NextRequest) {
       headers: PAYMENT_RESPONSE_HEADERS,
     });
   } catch (err) {
+    if (err instanceof UpstreamResilienceError) {
+      await setERPState(state).catch(() => {});
+      return NextResponse.json(
+        { error: err.message, code: err.code, upstreamVerified: false },
+        {
+          status: err.status,
+          headers: { ...PAYMENT_RESPONSE_HEADERS, 'Retry-After': String(err.retryAfterSec) },
+        },
+      );
+    }
     if (err instanceof PaymentsUpstreamError) {
       if (err.code === 'UPSTREAM_LOGIN') {
         logSafePaymentDiagnostic({

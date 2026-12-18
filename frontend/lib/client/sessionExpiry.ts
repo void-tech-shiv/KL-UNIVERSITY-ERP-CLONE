@@ -49,3 +49,122 @@ export async function dashboardFetch(
   }
   return response;
 }
+
+export class ErpClientError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function classifyErpHttpOrTransportError(
+  err: unknown,
+  callerAborted: boolean,
+): ErpClientError | null {
+  if (callerAborted) return null;
+  if (err instanceof ErpClientError) return err;
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return new ErpClientError('Request timed out. Please retry.', 504, 'UPSTREAM_TIMEOUT');
+  }
+  if (err instanceof Error) {
+    if (err.name === 'AbortError') {
+      return new ErpClientError('Request timed out. Please retry.', 504, 'UPSTREAM_TIMEOUT');
+    }
+    if (
+      err.name === 'TypeError' ||
+      /failed to fetch|load failed|networkerror|network request failed/i.test(err.message)
+    ) {
+      return new ErpClientError(
+        'Network connection failed. Check your internet connection and retry.',
+        0,
+        'NETWORK_ERROR',
+      );
+    }
+  }
+  return new ErpClientError('Unable to reach the server right now. Please retry.', 0, 'NETWORK_ERROR');
+}
+
+/**
+ * Shared authenticated dashboard JSON client with:
+ * - confirmed 401 session check (prevents false logouts on transient failures)
+ * - explicit differentiation of network, timeout, 403, 429, 500/502/503/504, and payload errors
+ */
+export async function dashboardJsonFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  fallbackMessage = 'Could not load ERP data. Please try again.',
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await dashboardFetch(
+      path,
+      {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        ...init,
+      },
+      { confirmSessionOn401: true },
+    );
+  } catch (err) {
+    const classified = classifyErpHttpOrTransportError(err, Boolean(init.signal?.aborted));
+    if (!classified) throw err;
+    throw classified;
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const obj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+    const code = typeof obj.code === 'string' ? obj.code : undefined;
+    const serverMsg = typeof obj.error === 'string' && obj.error ? obj.error : '';
+
+    if (response.status === 401) {
+      if (code === 'UPSTREAM_LOGIN' || !code) {
+        throw new ErpClientError(
+          serverMsg || 'Your ERP session has expired. Please sign in again.',
+          401,
+          'UPSTREAM_LOGIN',
+        );
+      }
+      throw new ErpClientError(
+        serverMsg || 'Authorization could not be confirmed for this request. Please retry.',
+        401,
+        code,
+      );
+    }
+    if (response.status === 403) {
+      throw new ErpClientError(
+        serverMsg || 'Access was denied by University ERP for this request.',
+        403,
+        code || 'UPSTREAM_FORBIDDEN',
+      );
+    }
+    if (response.status === 429) {
+      throw new ErpClientError(
+        serverMsg || 'Too many requests right now. Please wait a moment and retry.',
+        429,
+        code || 'RATE_LIMITED',
+      );
+    }
+    if (response.status === 504) {
+      throw new ErpClientError(
+        serverMsg || 'University ERP timed out. Please retry.',
+        504,
+        code || 'UPSTREAM_TIMEOUT',
+      );
+    }
+    if (response.status >= 500) {
+      throw new ErpClientError(
+        serverMsg || `Service temporarily unavailable (HTTP ${response.status}). Please retry.`,
+        response.status,
+        code || 'UPSTREAM_5XX',
+      );
+    }
+    throw new ErpClientError(serverMsg || fallbackMessage, response.status, code);
+  }
+
+  return payload as T;
+}

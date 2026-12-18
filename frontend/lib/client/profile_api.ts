@@ -1,4 +1,5 @@
-import { dashboardFetch } from './sessionExpiry';
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from './cache_policy';
+import { dashboardJsonFetch, ErpClientError } from './sessionExpiry';
 import { clearErpMemoryCache, fetchWithErpCache } from './erp_memory_cache';
 import type {
   DisciplineResponse,
@@ -18,24 +19,14 @@ export class ProfileApiError extends Error {
 }
 
 async function fetchProfileJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await dashboardFetch(path, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    signal,
-  });
-  const payload: unknown = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const obj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
-    const msg =
-      typeof obj.error === 'string' && obj.error
-        ? obj.error
-        : response.status === 401
-          ? 'Your ERP session has expired. Please sign in again.'
-          : 'Could not load profile data.';
-    const code = typeof obj.code === 'string' ? obj.code : undefined;
-    throw new ProfileApiError(msg, response.status, code);
+  try {
+    return await dashboardJsonFetch<T>(path, { signal }, 'Could not load profile data.');
+  } catch (err) {
+    if (err instanceof ErpClientError) {
+      throw new ProfileApiError(err.message, err.status, err.code);
+    }
+    throw err;
   }
-  return payload as T;
 }
 
 function isValidProfilePayload(v: unknown): v is ProfileResponse {
@@ -112,7 +103,12 @@ export async function fetchProfileOverview(
       }
       return data;
     },
-    { forceRefresh, staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000, signal },
+    {
+      forceRefresh,
+      staleTimeMs: CACHE_FRESHNESS_MS.profile,
+      maxAgeMs: CACHE_RETENTION_MS.profile,
+      signal,
+    },
   );
 }
 
@@ -129,7 +125,12 @@ export async function fetchProfileDiscipline(
       }
       return data;
     },
-    { forceRefresh, staleTimeMs: 2 * 60_000, maxAgeMs: 10 * 60_000, signal },
+    {
+      forceRefresh,
+      staleTimeMs: CACHE_FRESHNESS_MS.discipline,
+      maxAgeMs: CACHE_RETENTION_MS.discipline,
+      signal,
+    },
   );
 }
 
@@ -158,7 +159,12 @@ export async function fetchProfileCourses(
       }
       return data;
     },
-    { forceRefresh, staleTimeMs: 3 * 60_000, maxAgeMs: 10 * 60_000, signal },
+    {
+      forceRefresh,
+      staleTimeMs: CACHE_FRESHNESS_MS.courses,
+      maxAgeMs: CACHE_RETENTION_MS.courses,
+      signal,
+    },
   );
 }
 

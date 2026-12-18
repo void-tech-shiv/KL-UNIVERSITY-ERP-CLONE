@@ -1,4 +1,5 @@
-import { dashboardFetch } from './sessionExpiry';
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from './cache_policy';
+import { dashboardJsonFetch, ErpClientError } from './sessionExpiry';
 import { fetchWithErpCache } from './erp_memory_cache';
 import type {
   AssessmentDetailView,
@@ -18,29 +19,18 @@ export class InternalMarksApiError extends Error {
 }
 
 async function fetchMarksJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await dashboardFetch(path, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    signal,
-  });
-  const payload: unknown = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const obj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
-    const code = typeof obj.code === 'string' ? obj.code : undefined;
-    if (response.status === 401) {
-      throw new InternalMarksApiError(
-        'Your ERP session has expired. Please sign in again.',
-        401,
-        code || 'UPSTREAM_LOGIN',
-      );
+  try {
+    return await dashboardJsonFetch<T>(
+      path,
+      { signal },
+      'Unable to retrieve internal marks from ERP.',
+    );
+  } catch (err) {
+    if (err instanceof ErpClientError) {
+      throw new InternalMarksApiError(err.message, err.status, err.code);
     }
-    const msg =
-      typeof obj.error === 'string' && obj.error
-        ? obj.error
-        : 'Unable to retrieve internal marks from ERP.';
-    throw new InternalMarksApiError(msg, response.status, code);
+    throw err;
   }
-  return payload as T;
 }
 
 function isValidTermsPayload(v: unknown): v is InternalMarksTermsResponse {
@@ -79,7 +69,12 @@ export async function fetchInternalMarksTerms(
       }
       return data;
     },
-    { forceRefresh, staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000, signal },
+    {
+      forceRefresh,
+      staleTimeMs: CACHE_FRESHNESS_MS.timetableTerms,
+      maxAgeMs: CACHE_RETENTION_MS.timetableTerms,
+      signal,
+    },
   );
 }
 
@@ -115,7 +110,12 @@ export async function fetchInternalMarksComponentDetail(
       }
       return data;
     },
-    { forceRefresh, staleTimeMs: 5 * 60_000, maxAgeMs: 15 * 60_000, signal },
+    {
+      forceRefresh,
+      staleTimeMs: CACHE_FRESHNESS_MS.internalMarks,
+      maxAgeMs: CACHE_RETENTION_MS.internalMarks,
+      signal,
+    },
   );
 }
 
@@ -140,6 +140,11 @@ export async function fetchInternalMarksReport(
       }
       return data;
     },
-    { forceRefresh, staleTimeMs: 2 * 60_000, maxAgeMs: 10 * 60_000, signal },
+    {
+      forceRefresh,
+      staleTimeMs: CACHE_FRESHNESS_MS.internalMarks,
+      maxAgeMs: CACHE_RETENTION_MS.internalMarks,
+      signal,
+    },
   );
 }
