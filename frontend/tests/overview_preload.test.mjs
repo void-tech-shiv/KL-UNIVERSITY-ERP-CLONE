@@ -63,7 +63,7 @@ test('today classes and attendance are filtered by saved semester and local week
   assert.match(overview,/const shownAttendance=attendance&&attendance\.academicYear===year&&/);
   assert.match(overview,/attendance\.semester===semester\?attendance:null/);
   assert.match(overview,/groupTimetableSessions\(liveTimetable\.classes,localDay\)/);
-  assert.match(overview,/const localDay=now\?todayKey\(now\):null/);
+  assert.match(overview,/const localDay = now \? academicClock\.weekday : null/);
   assert.match(overview,/shownAttendance\.courses\.map\(\(course\)\s*=>\s*\(\{\s*course,\s*summary:\s*totals\(course\)\s*\}\)\)/);
   assert.match(workspace,/selectedDisplay=display&&display\.academicYear===year&&display\.semester===semester/);
 });

@@ -1,4 +1,5 @@
 import { load } from 'cheerio/slim';
+import { formatMinutes12h, parseClockTimeMinutes, parseTimeRangeText } from '../scheduling_engine.mjs';
 
 export const SEATING_ROUTE='examsection/exam-invigilator-student-room-allotment-info/stud_my_seating_plan';
 export const SEATING_PATH='/index.php?r=examsection%2Fexam-invigilator-student-room-allotment-info%2Fstud_my_seating_plan';
@@ -10,6 +11,9 @@ export type SeatRecord={
   examSlot:string;
   courseCode:string;
   roomNo:string;
+  startTime?:string;
+  endTime?:string;
+  cancelled?:boolean;
 };
 export type SeatingPage={
   records:SeatRecord[];
@@ -51,6 +55,10 @@ export function parseSeatingPage(html:string,studentId:string,expectedPage=1):Se
   if(!grid.length)throw new Error('ERP seating results grid changed');
   const labels=table.find('thead th').map((_,th)=>norm($(th).text()).toLowerCase()).get();
   const col=(key:string)=>labels.indexOf(key);
+  const startIdx = labels.findIndex((h) => /^(?:exam\s*)?start\s*time$/.test(h));
+  const endIdx = labels.findIndex((h) => /^(?:exam\s*)?end\s*time$/.test(h));
+  const rangeIdx = labels.findIndex((h) => /^(?:exam\s*)?(?:time|timing|duration)$/.test(h));
+  const statusIdx = labels.findIndex((h) => /^(?:exam\s*)?status$/.test(h));
   const summary=norm(grid.find('.summary').first().text());
   const range=summary.match(/showing\s+(\d+)\s*[-–]\s*(\d+)\s+of\s+(\d+)\s+items?/i);
   // Yii GridView may render an empty-state row instead of normal pagination.
@@ -81,7 +89,31 @@ export function parseSeatingPage(html:string,studentId:string,expectedPage=1):Se
        !examType||examType.length>60||!examSlot||examSlot.length>40||
        !courseCode||courseCode.length>50||!roomNo||roomNo.length>100)
       throw new Error('Invalid ERP seating row');
-    records.push({refId,examDate,examType,examSlot,courseCode,roomNo});
+    const rowRecord:SeatRecord={refId,examDate,examType,examSlot,courseCode,roomNo};
+    const startRaw=startIdx>=0?values[startIdx]:'';
+    const endRaw=endIdx>=0?values[endIdx]:'';
+    const sMin=startRaw?parseClockTimeMinutes(startRaw):null;
+    const eMin=endRaw?parseClockTimeMinutes(endRaw):null;
+    if(sMin!==null && eMin!==null && sMin!==eMin){
+      rowRecord.startTime=formatMinutes12h(sMin);
+      rowRecord.endTime=formatMinutes12h(eMin);
+    }else if(rangeIdx>=0 && values[rangeIdx]){
+      const parsedRange=parseTimeRangeText(values[rangeIdx]);
+      if(parsedRange){
+        rowRecord.startTime=parsedRange.startTime;
+        rowRecord.endTime=parsedRange.endTime;
+      }
+    }else{
+      const embedded=parseTimeRangeText(examSlot);
+      if(embedded){
+        rowRecord.startTime=embedded.startTime;
+        rowRecord.endTime=embedded.endTime;
+      }
+    }
+    if(statusIdx>=0 && /\bcancel(?:led|ed)\b/i.test(values[statusIdx]||'')){
+      rowRecord.cancelled=true;
+    }
+    records.push(rowRecord);
   });
   if(records.length!==last-first+1)throw new Error('ERP seating page is incomplete');
   const nextPage=last<total?expectedPage+1:null;

@@ -54,6 +54,9 @@ import OverviewScreen, { type OverviewTimetableCache } from './OverviewScreen';
 const CGPAScreen = dynamic(() => import('./CGPAScreen'), {
   loading: () => <LoadingSkeleton rows={4} label="Loading CGPA analytics" />,
 });
+const BunkPlannerScreen = dynamic(() => import('./BunkPlannerScreen'), {
+  loading: () => <LoadingSkeleton rows={4} label="Loading smart bunk planner" />,
+});
 const InternalMarksScreen = dynamic(() => import('./InternalMarksScreen'), {
   loading: () => <LoadingSkeleton rows={4} label="Loading internal marks" />,
 });
@@ -977,6 +980,29 @@ export default function AttendanceWorkspace({
             {visitedViews.has('cgpa') && (
               <div className="at-view-pane" hidden={view !== 'cgpa'} aria-hidden={view !== 'cgpa'}>
                 <CGPAScreen key={studentId}/>
+              </div>
+            )}
+
+            {visitedViews.has('bunk-planner') && (
+              <div
+                className="at-view-pane"
+                hidden={view !== 'bunk-planner'}
+                aria-hidden={view !== 'bunk-planner'}>
+                <BunkPlannerScreen
+                  key={studentId}
+                  studentId={studentId}
+                  year={year}
+                  semester={semester}
+                  terms={terms}
+                  attendance={selectedDisplay || display}
+                  attendanceBusy={busy}
+                  attendanceError={error}
+                  target={target}
+                  cachedTimetable={overviewTimetable?.studentId === studentId ? overviewTimetable : null}
+                  onTimetableLoaded={handleTimetableLoaded}
+                  onRefreshAttendance={syncAttendance}
+                  onNavigate={navigateTo}
+                />
               </div>
             )}
 

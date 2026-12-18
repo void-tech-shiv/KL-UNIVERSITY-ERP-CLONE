@@ -1,6 +1,7 @@
 import {
   BookOpen,
   CalendarDays,
+  CalendarRange,
   ClipboardList,
   Clock3,
   GraduationCap,
@@ -68,6 +69,12 @@ const NAV_METADATA: Record<
     hint: 'LTPS counts & target planner',
     group: 'MAIN',
     icon: BookOpen,
+  },
+  'bunk-planner': {
+    label: 'Bunk Planner',
+    hint: 'Multi-day attendance simulator',
+    group: 'MAIN',
+    icon: CalendarRange,
   },
   internals: {
     label: 'Internal Marks',

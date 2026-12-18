@@ -10,9 +10,18 @@ import {
   DAY_NAMES, groupTimetableSessions, LTPS_LABELS, REFERENCE_SLOT_TIMES,
   sessionReferenceTime, type TimetableSlot,
 } from '../lib/timetable_display';
+import {
+  computeNextScheduleBoundaryMs,
+  evaluateDailyClasses,
+  getAcademicDateParts,
+} from '../lib/schedule_engine';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
-import { TimetableCard, type ClassLiveStatus } from '../components/TimetableCard';
+import {
+  mapScheduleStatusToClassLiveStatus,
+  TimetableCard,
+  type ClassLiveStatus,
+} from '../components/TimetableCard';
 
 type Option = { value: string; label: string };
 type Terms = { years: Option[]; semesters: Option[] };
@@ -80,17 +89,6 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return dashboardJsonFetch<T>(path, { signal }, 'Could not load timetable from ERP.');
 }
 
-function parseMinutes(label: string): number {
-  const match = label.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!match) return -1;
-  let hours = Number(match[1]);
-  const mins = Number(match[2]);
-  const ampm = match[3].toUpperCase();
-  if (ampm === 'PM' && hours !== 12) hours += 12;
-  if (ampm === 'AM' && hours === 12) hours = 0;
-  return hours * 60 + mins;
-}
-
 export default memo(function TimetableScreen({
   currentYear='',
   currentSemester='',
@@ -108,7 +106,8 @@ export default memo(function TimetableScreen({
   const [error, setError] = useState('');
   const [activeDay, setActiveDay] = useState('all');
   const [desktopMode, setDesktopMode] = useState<'grid' | 'cards'>('grid');
-  const now = useVisibleMinuteClock();
+  const [nextBoundaryMs, setNextBoundaryMs] = useState<number | null>(null);
+  const now = useVisibleMinuteClock('timetable', nextBoundaryMs);
 
   const loadTerms = useCallback(
     async (signal?: AbortSignal, forceRefresh = false) => {
@@ -196,7 +195,8 @@ export default memo(function TimetableScreen({
     }
   }, [year, semester]);
 
-  const todayCode = now ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][now.getDay()] : null;
+  const nowMs = now ? now.getTime() : Date.now();
+  const todayCode = now ? getAcademicDateParts(nowMs).weekday : null;
 
   const sessionsByDay = useMemo(() => {
     const map = new Map<string, ReturnType<typeof groupTimetableSessions>>();
@@ -205,6 +205,32 @@ export default memo(function TimetableScreen({
     }
     return map;
   }, [timetable]);
+
+  const todayEvaluated = useMemo(() => {
+    if (!timetable || !todayCode) return null;
+    return evaluateDailyClasses({
+      sessions: sessionsByDay.get(todayCode) || [],
+      referenceSlots: REFERENCE_SLOT_TIMES,
+      periodsInferred: timetable.periodsInferred,
+      nowMs,
+    });
+  }, [timetable, todayCode, sessionsByDay, nowMs]);
+
+  useEffect(() => {
+    const next = computeNextScheduleBoundaryMs({
+      classes: todayEvaluated?.classes || [],
+      nowMs,
+    });
+    setNextBoundaryMs(next);
+  }, [todayEvaluated, nowMs]);
+
+  const todayEvaluatedByKey = useMemo(() => {
+    const map = new Map<string, NonNullable<typeof todayEvaluated>['classes'][number]>();
+    for (const item of todayEvaluated?.classes || []) {
+      map.set(item.sessionKey, item);
+    }
+    return map;
+  }, [todayEvaluated]);
 
   const daysToShow = useMemo(
     () => timetable?.days.filter((day) => activeDay==='all'||activeDay===day) || [],
@@ -227,23 +253,26 @@ export default memo(function TimetableScreen({
 
   const busy = loading !== 'idle';
 
-  const getLiveStatus = (day: string, startPeriod: number, endPeriod: number): ClassLiveStatus => {
-    if (!now || !timetable || timetable.periodsInferred || day !== todayCode) return null;
-    const startRef = REFERENCE_SLOT_TIMES.find((x) => x.slot === startPeriod);
-    const endRef = REFERENCE_SLOT_TIMES.find((x) => x.slot === endPeriod);
-    if (!startRef || !endRef) return null;
-    const nowMins = now.getHours() * 60 + now.getMinutes();
-    const sMins = parseMinutes(startRef.start);
-    const eMins = parseMinutes(endRef.end);
-    if (nowMins >= sMins && nowMins <= eMins) return 'ongoing';
-    if (nowMins > eMins) return 'completed';
-    const daySessions = sessionsByDay.get(day) || [];
-    const upcoming = daySessions.find((sess) => {
-      const r = REFERENCE_SLOT_TIMES.find((x) => x.slot === sess.startPeriod);
-      return r ? parseMinutes(r.start) > nowMins : false;
-    });
-    if (upcoming && upcoming.startPeriod === startPeriod) return 'next';
-    return 'upcoming';
+  const getLiveInfo = (
+    day: string,
+    session: ReturnType<typeof groupTimetableSessions>[number],
+  ): {
+    liveStatus: ClassLiveStatus;
+    countdown?: string;
+    timeLabel?: string | null;
+    isOverlapping?: boolean;
+  } => {
+    if (!now || !timetable || day !== todayCode || !todayEvaluated) return { liveStatus: null };
+    const sessionKey = `${session.day}:${session.startPeriod}:${session.endPeriod}:${session.courseCode || session.raw}`;
+    const item = todayEvaluatedByKey.get(sessionKey);
+    if (!item) return { liveStatus: null };
+    const isNext = todayEvaluated.nextClass?.sessionKey === sessionKey;
+    return {
+      liveStatus: mapScheduleStatusToClassLiveStatus(item.status, isNext),
+      countdown: item.countdown,
+      timeLabel: item.timeRangeLabel,
+      isOverlapping: item.isOverlapping,
+    };
   };
 
   return (
@@ -354,6 +383,48 @@ export default memo(function TimetableScreen({
 
       {timetable && (
         <>
+          {todayEvaluated && todayCode && (
+            <section className="at-tt-live-strip" aria-label="Today's live class summary">
+              <div className="at-tt-live-chip">
+                <span>Current class</span>
+                <strong>
+                  {todayEvaluated.currentClass
+                    ? `${
+                        todayEvaluated.currentClass.session.courseCode
+                          ? courseNames?.get(
+                              todayEvaluated.currentClass.session.courseCode.trim().toUpperCase(),
+                            ) || todayEvaluated.currentClass.session.courseCode
+                          : todayEvaluated.currentClass.session.raw
+                      } · ${todayEvaluated.currentClass.countdown}`
+                    : todayEvaluated.allCompleted
+                      ? 'All classes completed for today'
+                      : todayEvaluated.noClassesToday
+                        ? 'No classes scheduled today'
+                        : 'No ongoing class'}
+                </strong>
+              </div>
+              <div className="at-tt-live-chip">
+                <span>Next class</span>
+                <strong>
+                  {todayEvaluated.nextClass
+                    ? `${
+                        todayEvaluated.nextClass.session.courseCode
+                          ? courseNames?.get(
+                              todayEvaluated.nextClass.session.courseCode.trim().toUpperCase(),
+                            ) || todayEvaluated.nextClass.session.courseCode
+                          : todayEvaluated.nextClass.session.raw
+                      } · ${todayEvaluated.nextClass.countdown}`
+                    : todayEvaluated.allCompleted
+                      ? 'All classes completed for today'
+                      : 'No remaining classes'}
+                </strong>
+              </div>
+              <div className="at-tt-live-chip">
+                <span>Remaining today</span>
+                <strong>{todayEvaluated.remainingClasses.length}</strong>
+              </div>
+            </section>
+          )}
           <section className="at-time-meta-panel" aria-label="Class legend and reference timings">
             <div className="at-time-meta-top">
               <div className="at-time-weights">
@@ -512,6 +583,7 @@ export default memo(function TimetableScreen({
                             ? courseNames?.get(session.courseCode.trim().toUpperCase())
                             : undefined;
                           const referenceTime = sessionReferenceTime(session,timetable.periodsInferred);
+                          const liveInfo = getLiveInfo(day, session);
                           return (
                             <TimetableCard
                               key={
@@ -526,12 +598,10 @@ export default memo(function TimetableScreen({
                               session={session}
                               subjectName={subjectName}
                               periodsInferred={timetable.periodsInferred}
-                              referenceLabel={referenceTime}
-                              liveStatus={getLiveStatus(
-                                day,
-                                session.startPeriod,
-                                session.endPeriod,
-                              )}
+                              referenceLabel={liveInfo.timeLabel ?? referenceTime}
+                              liveStatus={liveInfo.liveStatus}
+                              countdown={liveInfo.countdown}
+                              isOverlapping={liveInfo.isOverlapping}
                             />
                           );
                         })}

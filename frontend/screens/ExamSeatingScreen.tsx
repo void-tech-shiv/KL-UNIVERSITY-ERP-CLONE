@@ -1,12 +1,20 @@
 'use client';
 
-import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from '../lib/client/cache_policy';
-import { dashboardJsonFetch } from '../lib/client/sessionExpiry';
-import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen, CalendarCheck, CalendarDays, Clock3, MapPin, RefreshCw, ShieldCheck, Ticket,
+  BookOpen, CalendarCheck, CalendarClock, CalendarDays, Clock3, Layers, MapPin,
+  RefreshCw, ShieldCheck,
 } from 'lucide-react';
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from '../lib/client/cache_policy';
+import { fetchWithErpCache } from '../lib/client/erp_memory_cache';
+import { dashboardJsonFetch } from '../lib/client/sessionExpiry';
+import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
+import {
+  evaluateExamSeatingByDate,
+  filterExamSeatingByDate,
+  getAcademicDateParts,
+  type ExamDateFilter,
+} from '../lib/schedule_engine';
 import { EmptyState } from '../components/EmptyState';
 import { ExamCard, type ExamSeatItem } from '../components/ExamCard';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
@@ -14,7 +22,6 @@ import { StatCard } from '../components/StatCard';
 
 type ExamSeat = ExamSeatItem;
 type SeatingResponse = { source: 'erp'; records: ExamSeat[]; count: number };
-type Filter = 'all' | 'upcoming' | 'past';
 
 function isSeating(value: unknown): value is SeatingResponse {
   if (!value || typeof value !== 'object') return false;
@@ -36,22 +43,6 @@ function isSeating(value: unknown): value is SeatingResponse {
   );
 }
 
-function prettyDate(date: string) {
-  const value = new Date(date + 'T12:00:00');
-  return Number.isNaN(value.getTime())
-    ? date
-    : value.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-
-function localToday() {
-  const now = new Date();
-  return [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, '0'),
-    String(now.getDate()).padStart(2, '0'),
-  ].join('-');
-}
-
 export default memo(function ExamSeatingScreen({
   courseNames,
 }: {
@@ -61,7 +52,10 @@ export default memo(function ExamSeatingScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<ExamDateFilter>('all');
+  const [nextMidnightMs, setNextMidnightMs] = useState<number | null>(null);
+
+  const now = useVisibleMinuteClock('seating', nextMidnightMs);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -97,23 +91,25 @@ export default memo(function ExamSeatingScreen({
     return () => controller.abort();
   }, [refresh]);
 
-  const today = localToday();
-  const upcoming = useMemo(
-    () =>
-      (records?.filter((r) => r.examDate >= today) || []).sort((a, b) =>
-        a.examDate.localeCompare(b.examDate),
-      ),
-    [records, today],
-  );
-  const past = useMemo(() => records?.filter((r) => r.examDate < today) || [], [records, today]);
-  const nearestExam = upcoming[0] || null;
+  const nowMs = now ? now.getTime() : Date.now();
+  const academicClock = useMemo(() => getAcademicDateParts(nowMs), [nowMs]);
 
-  const shown = useMemo(() => {
-    const list = filter === 'upcoming' ? upcoming : filter === 'past' ? past : records || [];
-    return [...list].sort((a, b) =>
-      filter === 'upcoming' ? a.examDate.localeCompare(b.examDate) : b.examDate.localeCompare(a.examDate),
-    );
-  }, [filter, upcoming, past, records]);
+  useEffect(() => {
+    setNextMidnightMs(academicClock.nextMidnightMs);
+  }, [academicClock.nextMidnightMs]);
+
+  const evaluation = useMemo(
+    () => evaluateExamSeatingByDate(records || [], nowMs),
+    [records, nowMs],
+  );
+
+  const shown = useMemo(
+    () => filterExamSeatingByDate(evaluation, filter),
+    [evaluation, filter],
+  );
+
+  const nearestUpcoming = evaluation.nextUpcomingExam;
+  const nearestExam = evaluation.todayExams[0] || nearestUpcoming || null;
 
   return (
     <div className="at-seating">
@@ -145,38 +141,57 @@ export default memo(function ExamSeatingScreen({
 
       {records && (
         <>
-          <div className="at-seating-stats">
-            <StatCard
-              tone="peach"
-              icon={<Ticket size={20} />}
-              value={upcoming.length}
-              label="Upcoming Exams"
-              alertBorder={upcoming.length > 0}
-              meta="Today and upcoming dates"
-            />
+          <div className="at-seating-stats at-seating-stats--5">
             <StatCard
               tone="mint"
-              icon={<CalendarCheck size={20} />}
-              value={past.length}
-              label="Completed Exams"
-              meta="Before today"
+              icon={<CalendarDays size={20} />}
+              value={evaluation.summary.todayCount}
+              label="Today's Exams"
+              alertBorder={evaluation.summary.todayCount > 0}
+              meta={
+                evaluation.todayExams[0]
+                  ? `${evaluation.todayExams[0].exam.courseCode} · Room ${evaluation.todayExams[0].exam.roomNo}`
+                  : `${evaluation.todayIso} (IST)`
+              }
             />
             <StatCard
               tone="sky"
-              icon={<CalendarDays size={20} />}
-              value={records.length}
-              label="Total Entries"
-              meta="All ERP seating pages"
+              icon={<CalendarClock size={20} />}
+              value={evaluation.summary.upcomingCount}
+              label="Upcoming Exams"
+              alertBorder={evaluation.summary.upcomingCount > 0}
+              meta={
+                nearestUpcoming
+                  ? `Next: ${nearestUpcoming.dateFormatted} · Room ${nearestUpcoming.exam.roomNo}`
+                  : 'No upcoming exams.'
+              }
+            />
+            <StatCard
+              tone="peach"
+              icon={<CalendarCheck size={20} />}
+              value={evaluation.summary.pastCount}
+              label="Past Exams"
+              meta="Before today (IST)"
             />
             <StatCard
               tone="lavender"
+              icon={<Layers size={20} />}
+              value={evaluation.summary.total}
+              label="Total Exams"
+              meta="All ERP seating entries"
+            />
+            <StatCard
+              tone="mint"
               icon={<MapPin size={20} />}
-              value={nearestExam ? nearestExam.roomNo : '—'}
+              value={nearestExam ? nearestExam.exam.roomNo : '—'}
               label="Nearest Exam Room"
+              alertBorder={Boolean(nearestExam)}
               meta={
-                nearestExam
-                  ? `${prettyDate(nearestExam.examDate)} · ${nearestExam.courseCode}`
-                  : 'No upcoming exam'
+                evaluation.todayExams[0]
+                  ? `${evaluation.todayExams[0].exam.courseCode} · Today (${evaluation.todayExams[0].exam.examSlot.toUpperCase()})`
+                  : nearestUpcoming
+                    ? `${nearestUpcoming.exam.courseCode} · ${nearestUpcoming.dateFormatted}`
+                    : 'No upcoming exams.'
               }
             />
           </div>
@@ -185,14 +200,15 @@ export default memo(function ExamSeatingScreen({
             <div className="at-panel-head at-seating-panel-head">
               <div>
                 <h2>Room allotments</h2>
-                <p>Select a filter to review upcoming or completed examinations.</p>
+                <p>Select a filter to review today&apos;s, upcoming, or past examinations.</p>
               </div>
               <div className="at-seating-filters" role="group" aria-label="Exam date filter">
                 {(
                   [
-                    ['all', 'All'],
-                    ['upcoming', 'Upcoming'],
-                    ['past', 'Past'],
+                    ['all', `All (${evaluation.summary.total})`],
+                    ['today', `Today (${evaluation.summary.todayCount})`],
+                    ['upcoming', `Upcoming (${evaluation.summary.upcomingCount})`],
+                    ['past', `Past (${evaluation.summary.pastCount})`],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -213,11 +229,13 @@ export default memo(function ExamSeatingScreen({
                   compact
                   icon={<CalendarDays size={22} />}
                   title={
-                    filter === 'upcoming'
-                      ? 'No upcoming exams listed'
-                      : filter === 'past'
-                        ? 'No past exams listed'
-                        : 'No exam allotments found'
+                    filter === 'today'
+                      ? 'No exams scheduled today.'
+                      : filter === 'upcoming'
+                        ? 'No upcoming exams.'
+                        : filter === 'past'
+                          ? 'No past exams found.'
+                          : 'No exam allotments found.'
                   }
                   description="Only entries returned by the ERP are displayed. Check the official portal for updates."
                 />
@@ -235,52 +253,52 @@ export default memo(function ExamSeatingScreen({
                         <th>Exam type</th>
                         <th>Slot</th>
                         <th>Allotted room</th>
+                        <th>Status</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {shown.map((seat) => {
+                      {shown.map((item) => {
+                        const { exam } = item;
                         const resolvedCourse = courseNames?.get(
-                          seat.courseCode.trim().toUpperCase(),
+                          exam.courseCode.trim().toUpperCase(),
                         );
                         return (
-                          <tr key={seat.refId}>
+                          <tr key={exam.refId}>
                             <td>
                               <div className="at-seating-date">
                                 <CalendarDays size={15} />
-                                <strong>{prettyDate(seat.examDate)}</strong>
+                                <strong>{item.dateFormatted}</strong>
                               </div>
-                              <small>
-                                {seat.examDate >= today ? 'Upcoming / today' : 'Past date'}
-                              </small>
+                              <small>{item.label}</small>
                             </td>
                             <td>
                               <span className="at-seating-course">
                                 <BookOpen size={15} />
-                                {resolvedCourse || seat.courseCode}
+                                {resolvedCourse || exam.courseCode}
                               </span>
                               {resolvedCourse &&
-                                resolvedCourse.toUpperCase() !== seat.courseCode.toUpperCase() && (
-                                  <small
-                                    style={{
-                                      display: 'block',
-                                      color: 'var(--text-secondary)',
-                                      fontSize: 11.5,
-                                    }}>
-                                    {seat.courseCode}
-                                  </small>
+                                resolvedCourse.toUpperCase() !== exam.courseCode.toUpperCase() && (
+                                  <small className="at-seating-subcode">{exam.courseCode}</small>
                                 )}
                             </td>
-                            <td>{seat.examType}</td>
+                            <td>
+                              <span className="at-exam-type-pill">{exam.examType}</span>
+                            </td>
                             <td>
                               <span className="at-seating-slot">
                                 <Clock3 size={13} />
-                                {seat.examSlot.toUpperCase()}
+                                {exam.examSlot.toUpperCase()}
                               </span>
                             </td>
                             <td>
                               <span className="at-seating-room">
                                 <MapPin size={14} />
-                                {seat.roomNo}
+                                {exam.roomNo}
+                              </span>
+                            </td>
+                            <td>
+                              <span className={'at-exam-badge at-exam-badge--' + item.tone}>
+                                {item.label}
                               </span>
                             </td>
                           </tr>
@@ -291,12 +309,12 @@ export default memo(function ExamSeatingScreen({
                 </div>
 
                 <div className="at-seating-mobile-list">
-                  {shown.map((seat) => (
+                  {shown.map((item) => (
                     <ExamCard
-                      key={seat.refId + '-card'}
-                      seat={seat}
-                      courseName={courseNames?.get(seat.courseCode.trim().toUpperCase())}
-                      isUpcoming={seat.examDate >= today}
+                      key={item.exam.refId + '-card'}
+                      seat={item.exam}
+                      evaluated={item}
+                      courseName={courseNames?.get(item.exam.courseCode.trim().toUpperCase())}
                     />
                   ))}
                 </div>
@@ -307,8 +325,9 @@ export default memo(function ExamSeatingScreen({
           <div className="at-seating-notice">
             <ShieldCheck size={17} />
             <p>
-              Exam dates, slots and rooms are displayed exactly as provided by the university ERP.
-              Verify your official hall ticket and portal notices before every exam.
+              Exam dates, AM/PM slots, and rooms are displayed exactly as provided by the
+              university ERP in Asia/Kolkata (IST). Verify your official hall ticket and portal
+              notices before every exam.
             </p>
           </div>
         </>
