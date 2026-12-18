@@ -14,20 +14,22 @@ class LocalNotificationService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+  bool _pluginReady = false;
   void Function(String targetView)? onNavigateTarget;
 
   Future<void> initialize({void Function(String targetView)? onTap}) async {
     onNavigateTarget = onTap ?? onNavigateTarget;
     if (_initialized) return;
+    _initialized = true;
+
+    tz_data.initializeTimeZones();
+    try {
+      tz.setLocalLocation(tz.getLocation(IstClock.academicTimezone));
+    } catch (_) {
+      tz.setLocalLocation(tz.UTC);
+    }
 
     try {
-      tz_data.initializeTimeZones();
-      try {
-        tz.setLocalLocation(tz.getLocation(IstClock.academicTimezone));
-      } catch (_) {
-        tz.setLocalLocation(tz.UTC);
-      }
-
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
       const settings = InitializationSettings(android: androidInit);
       await _plugin.initialize(
@@ -41,10 +43,11 @@ class LocalNotificationService {
       );
 
       await _createChannels();
+      _pluginReady = true;
     } catch (_) {
       // Platform notification channel may be unavailable in headless widget tests.
+      _pluginReady = false;
     }
-    _initialized = true;
   }
 
   Future<void> _createChannels() async {
@@ -122,6 +125,7 @@ class LocalNotificationService {
     if (!_initialized) {
       await initialize();
     }
+    if (!_pluginReady) return;
 
     final details = _buildDetails(
       category: category,
@@ -145,6 +149,7 @@ class LocalNotificationService {
     if (!_initialized) {
       await initialize();
     }
+    if (!_pluginReady) return;
     if (!prefs.masterEnabled) {
       await cancelAll();
       return;

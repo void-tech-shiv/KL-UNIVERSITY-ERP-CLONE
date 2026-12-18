@@ -21,14 +21,17 @@ class AttendlyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Container(
-      decoration: BoxDecoration(
-        color: color ?? c.cardBg,
+    return Material(
+      color: color ?? c.cardBg,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: borderColor ?? c.border, width: 1),
+        side: BorderSide(color: borderColor ?? c.border, width: 1),
       ),
-      padding: padding,
-      child: child,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: padding,
+        child: child,
+      ),
     );
   }
 }

@@ -10,6 +10,7 @@ import 'package:klattendly/core/network/api_client.dart';
 import 'package:klattendly/core/providers/core_providers.dart';
 import 'package:klattendly/core/storage/app_database.dart';
 import 'package:klattendly/core/storage/secure_store.dart';
+import 'package:klattendly/features/exam_seating/presentation/exam_seating_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 // Valid 1x1 PNG bytes
@@ -249,6 +250,28 @@ void main() {
     await tester.tap(find.text('Seating').last);
     await tester.pumpAndSettle();
     expect(find.text('Upcoming Exams'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('All (1)'),
+      120,
+      scrollable: find
+          .descendant(
+            of: find.byType(ExamSeatingScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     expect(find.text('All (1)'), findsOneWidget);
+
+    // Navigate to Fee Payments via Drawer and confirm 503 on Fee Structure preserves session
+    await tester.tap(find.byTooltip('Open workspace navigation'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fee Payments'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tuition Fee'), findsOneWidget);
+
+    await tester.tap(find.text('Fee Structure'));
+    await tester.pumpAndSettle();
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Student Sign In'), findsNothing);
   });
 }
