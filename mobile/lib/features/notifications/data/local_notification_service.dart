@@ -1,0 +1,212 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest_all.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
+
+import '../../../core/domain/ist_clock.dart';
+import '../domain/notification_models.dart';
+
+class LocalNotificationService {
+  LocalNotificationService();
+
+  final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
+  bool _initialized = false;
+  void Function(String targetView)? onNavigateTarget;
+
+  Future<void> initialize({void Function(String targetView)? onTap}) async {
+    onNavigateTarget = onTap ?? onNavigateTarget;
+    if (_initialized) return;
+
+    try {
+      tz_data.initializeTimeZones();
+      try {
+        tz.setLocalLocation(tz.getLocation(IstClock.academicTimezone));
+      } catch (_) {
+        tz.setLocalLocation(tz.UTC);
+      }
+
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const settings = InitializationSettings(android: androidInit);
+      await _plugin.initialize(
+        settings,
+        onDidReceiveNotificationResponse: (details) {
+          final payload = details.payload;
+          if (payload != null && payload.isNotEmpty) {
+            onNavigateTarget?.call(payload);
+          }
+        },
+      );
+
+      await _createChannels();
+    } catch (_) {
+      // Platform notification channel may be unavailable in headless widget tests.
+    }
+    _initialized = true;
+  }
+
+  Future<void> _createChannels() async {
+    final androidPlugin = _plugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (androidPlugin == null) return;
+
+    const channels = [
+      AndroidNotificationChannel(
+        NotificationCategory.classReminders,
+        'Class Reminders',
+        description: 'Upcoming scheduled class notifications in Asia/Kolkata.',
+        importance: Importance.high,
+      ),
+      AndroidNotificationChannel(
+        NotificationCategory.examAlerts,
+        'Exam Alerts',
+        description: 'Examination reminders and verified room allotments.',
+        importance: Importance.high,
+      ),
+      AndroidNotificationChannel(
+        NotificationCategory.attendanceAlerts,
+        'Attendance Alerts',
+        description: 'Attendance threshold alerts and recovery updates.',
+        importance: Importance.defaultImportance,
+      ),
+      AndroidNotificationChannel(
+        NotificationCategory.academicUpdates,
+        'Academic Updates',
+        description: 'Daily briefings and newly synced academic updates.',
+        importance: Importance.defaultImportance,
+      ),
+      AndroidNotificationChannel(
+        NotificationCategory.feeReminders,
+        'Fee Reminders',
+        description: 'Verified fee structure and due notifications.',
+        importance: Importance.defaultImportance,
+      ),
+      AndroidNotificationChannel(
+        NotificationCategory.appUpdates,
+        'App Updates',
+        description: 'Manual Android APK release notifications.',
+        importance: Importance.low,
+      ),
+    ];
+
+    for (final ch in channels) {
+      await androidPlugin.createNotificationChannel(ch);
+    }
+  }
+
+  Future<bool> requestPermission() async {
+    final androidPlugin = _plugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (androidPlugin == null) return true;
+    try {
+      return await androidPlugin.requestNotificationsPermission() ?? true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> showInstant({
+    required String id,
+    required String category,
+    required String title,
+    required String body,
+    required String targetView,
+    required NotificationPrefs prefs,
+    String publicTitle = 'KLAttendly Notification',
+    String publicBody = 'Open KLAttendly to view details.',
+  }) async {
+    if (!prefs.isCategoryEnabled(category)) return;
+    if (prefs.isWithinQuietHours()) return;
+    if (!_initialized) {
+      await initialize();
+    }
+
+    final details = _buildDetails(
+      category: category,
+      prefs: prefs,
+      publicTitle: publicTitle,
+      publicBody: publicBody,
+    );
+    await _plugin.show(
+      id.hashCode & 0x7fffffff,
+      title,
+      body,
+      details,
+      payload: targetView,
+    );
+  }
+
+  Future<void> scheduleReminders(
+    List<ScheduledReminderItem> items,
+    NotificationPrefs prefs,
+  ) async {
+    if (!_initialized) {
+      await initialize();
+    }
+    if (!prefs.masterEnabled) {
+      await cancelAll();
+      return;
+    }
+
+    for (final item in items.take(24)) {
+      if (!prefs.isCategoryEnabled(item.category)) continue;
+      final scheduledTime =
+          tz.TZDateTime.fromMillisecondsSinceEpoch(tz.UTC, item.triggerAtMs);
+      try {
+        await _plugin.zonedSchedule(
+          item.id.hashCode & 0x7fffffff,
+          item.title,
+          item.body,
+          scheduledTime,
+          _buildDetails(
+            category: item.category,
+            prefs: prefs,
+            publicTitle: item.publicTitle,
+            publicBody: item.publicBody,
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: item.targetView,
+        );
+      } catch (e) {
+        debugPrint('Notification schedule skipped: $e');
+      }
+    }
+  }
+
+  Future<void> cancelAll() async {
+    try {
+      await _plugin.cancelAll();
+    } catch (_) {
+      // Ignore during non-Android unit test runs.
+    }
+  }
+
+  NotificationDetails _buildDetails({
+    required String category,
+    required NotificationPrefs prefs,
+    required String publicTitle,
+    required String publicBody,
+  }) {
+    final isHigh = category == NotificationCategory.classReminders ||
+        category == NotificationCategory.examAlerts;
+    final visibility = prefs.lockScreenPrivacy
+        ? NotificationVisibility.private
+        : NotificationVisibility.public;
+
+    return NotificationDetails(
+      android: AndroidNotificationDetails(
+        category,
+        category,
+        importance: isHigh ? Importance.high : Importance.defaultImportance,
+        priority: isHigh ? Priority.high : Priority.defaultPriority,
+        playSound: prefs.sound,
+        enableVibration: prefs.vibration,
+        visibility: visibility,
+      ),
+    );
+  }
+}

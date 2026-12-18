@@ -14,6 +14,7 @@ import {
   usesTimetableDocumentGet,
 } from './erp_pjax';
 import { executeWithUpstreamResilience, UpstreamResilienceError } from './erp_resilience';
+import { isValidRequestOrigin } from './erp_origin';
 import { erpRequestTimeoutMs } from './erp_transport';
 import { recordErrorStatus, recordUpstreamLatency, removeActiveSession, touchActiveSession } from './observability';
 
@@ -71,14 +72,14 @@ export function failFromCatch(err: unknown, fallbackMessage: string, fallbackSta
 
 export async function validOrigin(): Promise<boolean> {
   const h = await headers();
-  if (h.get('sec-fetch-site') === 'cross-site') return false;
-  const origin = h.get('origin'), host = h.get('host');
-  if (!origin || !host) return false;
-  try {
-    const u = new URL(origin);
-    return u.host === host &&
-      (u.protocol === 'https:' || (process.env.NODE_ENV !== 'production' && u.protocol === 'http:'));
-  } catch { return false; }
+  return isValidRequestOrigin({
+    origin: h.get('origin'),
+    host: h.get('host'),
+    secFetchSite: h.get('sec-fetch-site'),
+    secFetchMode: h.get('sec-fetch-mode'),
+    clientHeader: h.get('x-attendly-client'),
+    nodeEnv: process.env.NODE_ENV,
+  });
 }
 
 function url(path: string) {

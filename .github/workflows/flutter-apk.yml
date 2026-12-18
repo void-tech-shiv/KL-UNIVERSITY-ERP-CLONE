@@ -1,0 +1,224 @@
+name: KLAttendly Flutter APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      promote_to_public_release:
+        description: "Promote this verified Flutter release APK to GitHub Releases & /update.json (only enable after physical-device sign-off)"
+        required: true
+        default: false
+        type: boolean
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/flutter-apk.yml'
+
+permissions: {}
+
+jobs:
+  build-flutter-apk:
+    name: Analyze, test, and build signed Flutter release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      signing_sha256: ${{ steps.sign_verify.outputs.signing_sha256 }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      version_name: ${{ steps.meta.outputs.version_name }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Cache persistent CI Android signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: attendly-android-debug-keystore-v1
+
+      - name: Configure JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK 35 & 36
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          "$SDKMANAGER" --install "platforms;android-36" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: 'stable'
+          cache: true
+
+      - name: Configure release keystore when secret is provided
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS_VAL: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${KEYSTORE_PASS:-}" ] && [ -n "${KEY_ALIAS_VAL:-}" ] && [ -n "${KEY_PASS:-}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > mobile/android/release-keystore.jks
+            cat > mobile/android/key.properties <<EOF
+          storeFile=release-keystore.jks
+          storePassword=${KEYSTORE_PASS}
+          keyAlias=${KEY_ALIAS_VAL}
+          keyPassword=${KEY_PASS}
+          EOF
+          elif [ ! -f ~/.android/debug.keystore ]; then
+            mkdir -p ~/.android
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=KLAttendly CI,O=VoidTech,C=IN"
+          fi
+
+      - name: Read Flutter version metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const txt = fs.readFileSync("mobile/pubspec.yaml", "utf8");
+            const m = txt.match(/^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+(\d+)/m);
+            if (!m) throw new Error("Could not parse Flutter pubspec version");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_name=${m[1]}\nversion_code=${m[2]}\n`);
+          '
+
+      - name: Flutter pub get, analyze, and test
+        working-directory: mobile
+        run: |
+          sudo apt-get update && sudo apt-get install -y libsqlite3-0
+          flutter pub get
+          flutter analyze
+          flutter test -r expanded
+
+      - name: Build signed Flutter release APKs
+        working-directory: mobile
+        run: |
+          flutter build apk --release \
+            --dart-define=ATTENDLY_BASE_URL=https://klattendly.codedev.co.in
+          flutter build apk --release --split-per-abi \
+            --dart-define=ATTENDLY_BASE_URL=https://klattendly.codedev.co.in
+
+      - name: Verify APK signature and capture signing identity
+        id: sign_verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_ARM64="mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          APK_UNIV="mobile/build/app/outputs/flutter-apk/app-release.apk"
+          CERT_OUT="$("${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK_ARM64")"
+          echo "$CERT_OUT"
+          SIGNER_SHA256="$(echo "$CERT_OUT" | grep -E 'Signer #1 certificate SHA-256 digest:' | awk -F': ' '{print $2}' | tr -d '[:space:]')"
+          if [ -z "$SIGNER_SHA256" ]; then
+            echo "Failed to extract APK signing certificate SHA-256" >&2
+            exit 1
+          fi
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "$APK_UNIV" >/dev/null
+          echo "signing_sha256=${SIGNER_SHA256}" >> "$GITHUB_OUTPUT"
+          cp "$APK_ARM64" mobile/build/app/outputs/flutter-apk/KLAttendly.apk
+          cp "$APK_UNIV" mobile/build/app/outputs/flutter-apk/KLAttendly-universal.apk
+          cp mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk mobile/build/app/outputs/flutter-apk/KLAttendly-armeabi-v7a.apk
+
+      - name: Upload verified Flutter APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KLAttendly-flutter
+          path: |
+            mobile/build/app/outputs/flutter-apk/KLAttendly.apk
+            mobile/build/app/outputs/flutter-apk/KLAttendly-universal.apk
+            mobile/build/app/outputs/flutter-apk/KLAttendly-armeabi-v7a.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-flutter-release:
+    name: Promote verified Flutter APK to GitHub Releases & /update.json
+    needs: build-flutter-apk
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_to_public_release == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download verified Flutter APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: KLAttendly-flutter
+          path: dist
+
+      - name: Publish GitHub Release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ needs.build-flutter-apk.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build-flutter-apk.outputs.version_code }}
+          SIGNER_SHA256: ${{ needs.build-flutter-apk.outputs.signing_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_FILE="dist/KLAttendly.apk"
+          APK_SHA256="$(sha256sum "$APK_FILE" | awk '{print $1}')"
+          TAG="attendly-flutter-v${VERSION_NAME}-b${VERSION_CODE}"
+          RELEASE_DATE="$(date -u +%Y-%m-%d)"
+
+          gh release delete "$TAG" --yes >/dev/null 2>&1 || true
+          gh release create "$TAG" dist/KLAttendly.apk dist/KLAttendly-universal.apk dist/KLAttendly-armeabi-v7a.apk \
+            --target "${GITHUB_SHA}" \
+            --title "KLAttendly Flutter ${VERSION_NAME} (build ${VERSION_CODE})" \
+            --notes "Standalone Flutter native release (${VERSION_NAME}, build ${VERSION_CODE}). Primary arm64-v8a SHA-256: ${APK_SHA256}." \
+            --latest
+
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "release_date=${RELEASE_DATE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Update public APK download & /update.json manifest
+        env:
+          VERSION_NAME: ${{ needs.build-flutter-apk.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build-flutter-apk.outputs.version_code }}
+          SIGNER_SHA256: ${{ needs.build-flutter-apk.outputs.signing_sha256 }}
+          APK_SHA256: ${{ steps.release.outputs.apk_sha256 }}
+          RELEASE_DATE: ${{ steps.release.outputs.release_date }}
+          TAG: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p frontend/public/downloads
+          cp dist/KLAttendly.apk frontend/public/downloads/KLAttendly.apk
+          node -e '
+            const fs = require("fs");
+            const manifest = {
+              status: "available",
+              versionName: process.env.VERSION_NAME,
+              versionCode: Number(process.env.VERSION_CODE),
+              downloadUrl: "https://klattendly.codedev.co.in/downloads/KLAttendly.apk",
+              releaseDate: process.env.RELEASE_DATE,
+              releaseNotes: `KLAttendly Flutter ${process.env.VERSION_NAME} (build ${process.env.VERSION_CODE}) release. SHA-256: ${process.env.APK_SHA256}.`,
+              sha256: process.env.APK_SHA256,
+              signingIdentity: `SHA-256: ${process.env.SIGNER_SHA256}`,
+            };
+            fs.writeFileSync("frontend/public/update.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/public/downloads/KLAttendly.apk frontend/public/update.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish Flutter ${VERSION_NAME} (build ${VERSION_CODE}) manifest (${TAG})"
+            git push origin HEAD:main
+          fi

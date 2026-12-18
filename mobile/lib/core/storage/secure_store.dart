@@ -1,0 +1,215 @@
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+/// Per-account user preferences stored in platform Keystore / EncryptedSharedPreferences.
+/// Never stores plaintext ERP passwords, cookies, financial transactions, or marks.
+class StudentPrefs {
+  const StudentPrefs({
+    this.nickname = '',
+    this.currentYear = '',
+    this.currentSemester = '',
+    this.showCgpa = false,
+    this.targetAttendance = 85.0,
+    this.themeMode = 'system',
+    this.performanceMode = 'auto',
+    this.offlineModeEnabled = true,
+    this.offlineLockEnabled = false,
+  });
+
+  final String nickname;
+  final String currentYear;
+  final String currentSemester;
+  final bool showCgpa;
+  final double targetAttendance;
+  final String themeMode; // 'light' | 'dark' | 'system'
+  final String performanceMode; // 'auto' | 'high' | 'battery'
+  final bool offlineModeEnabled;
+  final bool offlineLockEnabled;
+
+  StudentPrefs copyWith({
+    String? nickname,
+    String? currentYear,
+    String? currentSemester,
+    bool? showCgpa,
+    double? targetAttendance,
+    String? themeMode,
+    String? performanceMode,
+    bool? offlineModeEnabled,
+    bool? offlineLockEnabled,
+  }) {
+    return StudentPrefs(
+      nickname: nickname ?? this.nickname,
+      currentYear: currentYear ?? this.currentYear,
+      currentSemester: currentSemester ?? this.currentSemester,
+      showCgpa: showCgpa ?? this.showCgpa,
+      targetAttendance: targetAttendance ?? this.targetAttendance,
+      themeMode: themeMode ?? this.themeMode,
+      performanceMode: performanceMode ?? this.performanceMode,
+      offlineModeEnabled: offlineModeEnabled ?? this.offlineModeEnabled,
+      offlineLockEnabled: offlineLockEnabled ?? this.offlineLockEnabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'nickname': nickname,
+        'currentYear': currentYear,
+        'currentSemester': currentSemester,
+        'showCgpa': showCgpa,
+        'targetAttendance': targetAttendance,
+        'themeMode': themeMode,
+        'performanceMode': performanceMode,
+        'offlineModeEnabled': offlineModeEnabled,
+        'offlineLockEnabled': offlineLockEnabled,
+      };
+
+  factory StudentPrefs.fromJson(Map<String, dynamic> json) {
+    final targetRaw = (json['targetAttendance'] as num?)?.toDouble() ?? 85.0;
+    return StudentPrefs(
+      nickname: (json['nickname']?.toString() ?? '').trim().replaceAll(RegExp(r'\s+'), ' '),
+      currentYear: (json['currentYear']?.toString() ?? '').trim(),
+      currentSemester: (json['currentSemester']?.toString() ?? '').trim(),
+      showCgpa: json['showCgpa'] == true,
+      targetAttendance: targetRaw.clamp(50.0, 99.0),
+      themeMode: const {'light', 'dark', 'system'}.contains(json['themeMode'])
+          ? json['themeMode'].toString()
+          : 'system',
+      performanceMode: const {'auto', 'high', 'battery'}.contains(json['performanceMode'])
+          ? json['performanceMode'].toString()
+          : 'auto',
+      offlineModeEnabled: json['offlineModeEnabled'] != false,
+      offlineLockEnabled: json['offlineLockEnabled'] == true,
+    );
+  }
+}
+
+abstract class SecureStorageBackend {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
+class FlutterSecureStorageBackend implements SecureStorageBackend {
+  FlutterSecureStorageBackend()
+      : _storage = const FlutterSecureStorage(
+          aOptions: AndroidOptions(encryptedSharedPreferences: true),
+        );
+
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> read(String key) => _storage.read(key: key);
+
+  @override
+  Future<void> write(String key, String value) =>
+      _storage.write(key: key, value: value);
+
+  @override
+  Future<void> delete(String key) => _storage.delete(key: key);
+}
+
+class InMemorySecureStorageBackend implements SecureStorageBackend {
+  final Map<String, String> _map = {};
+
+  @override
+  Future<String?> read(String key) async => _map[key];
+
+  @override
+  Future<void> write(String key, String value) async => _map[key] = value;
+
+  @override
+  Future<void> delete(String key) async => _map.remove(key);
+}
+
+class SecureStore {
+  SecureStore({SecureStorageBackend? backend})
+      : _backend = backend ?? FlutterSecureStorageBackend();
+
+  final SecureStorageBackend _backend;
+
+  static const _rememberedIdKey = 'attendly.rememberedStudentId.v1';
+  static const _lastOfflineIdKey = 'attendly.lastOfflineStudentId.v1';
+  static const _prefsPrefix = 'attendly.prefs.v2.';
+  static const _notifPrefsPrefix = 'attendly.notifPrefs.v2.';
+  static final _studentIdRe = RegExp(r'^[0-9]{5,24}$');
+
+  Future<String> readRememberedStudentId() async {
+    try {
+      final raw = (await _backend.read(_rememberedIdKey) ?? '').trim();
+      return _studentIdRe.hasMatch(raw) ? raw : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> saveRememberedStudentId(String studentId) async {
+    final trimmed = studentId.trim();
+    if (_studentIdRe.hasMatch(trimmed)) {
+      await _backend.write(_rememberedIdKey, trimmed);
+    } else {
+      await _backend.delete(_rememberedIdKey);
+    }
+  }
+
+  Future<String> readLastOfflineStudentId() async {
+    try {
+      final raw = (await _backend.read(_lastOfflineIdKey) ?? '').trim();
+      return _studentIdRe.hasMatch(raw) ? raw : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> saveLastOfflineStudentId(String? studentId) async {
+    final trimmed = (studentId ?? '').trim();
+    if (_studentIdRe.hasMatch(trimmed)) {
+      await _backend.write(_lastOfflineIdKey, trimmed);
+    } else {
+      await _backend.delete(_lastOfflineIdKey);
+    }
+  }
+
+  Future<StudentPrefs> readPrefs(String studentId) async {
+    if (studentId.isEmpty) return const StudentPrefs();
+    try {
+      final raw = await _backend.read('$_prefsPrefix$studentId');
+      if (raw == null || raw.isEmpty) return const StudentPrefs();
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return StudentPrefs.fromJson(decoded);
+      }
+      return const StudentPrefs();
+    } catch (_) {
+      return const StudentPrefs();
+    }
+  }
+
+  Future<void> writePrefs(String studentId, StudentPrefs prefs) async {
+    if (studentId.isEmpty) return;
+    await _backend.write('$_prefsPrefix$studentId', jsonEncode(prefs.toJson()));
+  }
+
+  Future<Map<String, dynamic>?> readNotificationPrefsJson(String studentId) async {
+    if (studentId.isEmpty) return null;
+    try {
+      final raw = await _backend.read('$_notifPrefsPrefix$studentId');
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeNotificationPrefsJson(
+    String studentId,
+    Map<String, dynamic> json,
+  ) async {
+    if (studentId.isEmpty) return;
+    await _backend.write('$_notifPrefsPrefix$studentId', jsonEncode(json));
+  }
+
+  Future<void> clearAccountSessionState(String studentId) async {
+    await _backend.delete(_lastOfflineIdKey);
+  }
+}

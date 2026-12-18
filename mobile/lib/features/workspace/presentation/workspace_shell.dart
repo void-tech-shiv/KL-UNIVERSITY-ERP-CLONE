@@ -1,0 +1,518 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/router/nav_history.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/attendly_avatar.dart';
+import '../../../core/widgets/attendly_card.dart';
+import '../../attendance/presentation/attendance_screen.dart';
+import '../../auth/presentation/auth_controller.dart';
+import '../../bunk_planner/presentation/bunk_planner_screen.dart';
+import '../../cgpa/presentation/cgpa_screen.dart';
+import '../../exam_seating/presentation/exam_seating_screen.dart';
+import '../../fee_payments/presentation/fee_payments_screen.dart';
+import '../../internal_marks/presentation/internal_marks_screen.dart';
+import '../../notifications/presentation/notification_center_sheet.dart';
+import '../../notifications/presentation/notifications_controller.dart';
+import '../../overview/presentation/overview_screen.dart';
+import '../../profile/presentation/profile_controller.dart';
+import '../../profile/presentation/profile_screen.dart';
+import '../../settings/presentation/settings_controller.dart';
+import '../../settings/presentation/settings_screen.dart';
+import '../../timetable/presentation/timetable_screen.dart';
+
+class WorkspaceShell extends ConsumerStatefulWidget {
+  const WorkspaceShell({super.key, this.initialTabId = 'overview'});
+
+  final String initialTabId;
+
+  @override
+  ConsumerState<WorkspaceShell> createState() => _WorkspaceShellState();
+}
+
+class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final NavHistoryStack _history = NavHistoryStack();
+  final DoubleBackExitTracker _exitTracker = DoubleBackExitTracker();
+  late final PageController _pageCtrl;
+
+  int _currentIndex = 0;
+  int _profileSubTab = 0;
+  bool _suppressPagePush = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = NavHistoryStack.indexOfTab(widget.initialTabId);
+    if (_currentIndex != 0) {
+      _history.push(NavHistoryEntry(tabId: kWorkspaceTabs[_currentIndex].id));
+    }
+    _pageCtrl = PageController(initialPage: _currentIndex);
+
+    Future.microtask(() {
+      ref.read(localNotificationServiceProvider).initialize(
+            onTap: (target) {
+              if (mounted) _navigateToTab(target);
+            },
+          );
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkspaceShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTabId != widget.initialTabId) {
+      final targetIdx = NavHistoryStack.indexOfTab(widget.initialTabId);
+      if (targetIdx != _currentIndex) {
+        _jumpOrAnimateTo(targetIdx);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  void _navigateToTab(String tabId, {int subTab = 0, bool recordHistory = true}) {
+    final nextIdx = NavHistoryStack.indexOfTab(tabId);
+    if (recordHistory) {
+      _history.push(NavHistoryEntry(
+        tabId: kWorkspaceTabs[nextIdx].id,
+        subTab: subTab,
+      ));
+    }
+    if (kWorkspaceTabs[nextIdx].id == 'profile') {
+      _profileSubTab = subTab;
+    }
+    _jumpOrAnimateTo(nextIdx);
+    if (mounted) {
+      context.go('/app/${kWorkspaceTabs[nextIdx].id}');
+    }
+  }
+
+  void _jumpOrAnimateTo(int nextIdx) {
+    if (!mounted) return;
+    setState(() => _currentIndex = nextIdx);
+    if (!_pageCtrl.hasClients) return;
+    _suppressPagePush = true;
+    final dist = (nextIdx - (_pageCtrl.page?.round() ?? _currentIndex)).abs();
+    if (dist <= 2) {
+      _pageCtrl
+          .animateToPage(
+            nextIdx,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() => _suppressPagePush = false);
+    } else {
+      _pageCtrl.jumpToPage(nextIdx);
+      _suppressPagePush = false;
+    }
+  }
+
+  void _handleSwipePageChanged(int index) {
+    if (!mounted) return;
+    setState(() => _currentIndex = index);
+    if (!_suppressPagePush) {
+      _history.push(NavHistoryEntry(tabId: kWorkspaceTabs[index].id));
+      context.go('/app/${kWorkspaceTabs[index].id}');
+    }
+  }
+
+  Future<void> _handleBackPress() async {
+    // 1. Close drawer if open
+    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+      _scaffoldKey.currentState?.closeDrawer();
+      return;
+    }
+    // 2. Pop modal/sheet/dialog if open
+    if (Navigator.of(context, rootNavigator: true).canPop()) {
+      Navigator.of(context, rootNavigator: true).pop();
+      return;
+    }
+    // 3. Step back chronologically in history stack
+    final popResult = _history.pop();
+    if (!popResult.atRoot) {
+      _navigateToTab(
+        popResult.current.tabId,
+        subTab: popResult.current.subTab,
+        recordHistory: false,
+      );
+      return;
+    }
+    // 4. Double-back to exit at root Overview
+    if (_exitTracker.handleRootBack()) {
+      await SystemNavigator.pop();
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Press back again to exit KLAttendly'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  int _bottomNavIndexForCurrent() {
+    final id = kWorkspaceTabs[_currentIndex].id;
+    return switch (id) {
+      'overview' => 0,
+      'timetable' => 1,
+      'attendance' => 2,
+      'seating' => 3,
+      _ => 4,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final currentTab = kWorkspaceTabs[_currentIndex];
+    final session = ref.watch(authControllerProvider);
+    final prefs = ref.watch(settingsControllerProvider);
+    final profile = ref.watch(profileControllerProvider).profile;
+    final unreadCount = ref.watch(notificationsControllerProvider.select((s) => s.unreadCount));
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final fullName = (profile?.fullName ?? '').trim();
+    final displayName = prefs.nickname.trim().isNotEmpty
+        ? prefs.nickname.trim()
+        : (fullName.isNotEmpty ? fullName : 'Student');
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _handleBackPress();
+        }
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        backgroundColor: c.bgPrimary,
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Open workspace navigation',
+            icon: const Icon(Icons.menu_rounded),
+            onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+          ),
+          titleSpacing: 0,
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  currentTab.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (currentTab.badge != null) ...[
+                const SizedBox(width: 8),
+                StatusPill(
+                  label: currentTab.badge!,
+                  backgroundColor: c.warningSoft,
+                  foregroundColor: c.warning,
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            IconButton(
+              tooltip: 'Notifications',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    fullscreenDialog: true,
+                    builder: (_) => NotificationCenterSheet(
+                      onNavigateTarget: (target) => _navigateToTab(target),
+                    ),
+                  ),
+                );
+              },
+              icon: Badge(
+                isLabelVisible: unreadCount > 0,
+                label: Text('$unreadCount'),
+                child: const Icon(Icons.notifications_none_rounded),
+              ),
+            ),
+            IconButton(
+              tooltip: isDark ? 'Switch to light theme' : 'Switch to dark theme',
+              onPressed: () {
+                ref.read(themeOverrideProvider.notifier).state =
+                    isDark ? ThemeMode.light : ThemeMode.dark;
+              },
+              icon: Icon(
+                isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 10, left: 2),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => _navigateToTab('profile'),
+                child: AttendlyAvatar(
+                  photoUrl: profile?.photoUrl,
+                  displayName: displayName,
+                  size: 32,
+                  borderWidth: 1.5,
+                ),
+              ),
+            ),
+          ],
+        ),
+        drawer: _WorkspaceDrawer(
+          currentTabId: currentTab.id,
+          displayName: displayName,
+          studentId: session.activeStudentId,
+          photoUrl: profile?.photoUrl,
+          onSelectTab: (id) {
+            Navigator.of(context).pop();
+            _navigateToTab(id);
+          },
+          onLogout: () async {
+            Navigator.of(context).pop();
+            await ref.read(localNotificationServiceProvider).cancelAll();
+            await ref.read(authControllerProvider.notifier).logout();
+          },
+        ),
+        body: PageView(
+          controller: _pageCtrl,
+          physics: const ClampingScrollPhysics(),
+          onPageChanged: _handleSwipePageChanged,
+          children: [
+            OverviewScreen(onNavigateTab: (t) => _navigateToTab(t)),
+            const TimetableScreen(),
+            const AttendanceScreen(),
+            const BunkPlannerScreen(),
+            const InternalMarksScreen(),
+            const CgpaScreen(),
+            const ExamSeatingScreen(),
+            const FeePaymentsScreen(),
+            ProfileScreen(
+              initialSubTab: _profileSubTab,
+              onSubTabChanged: (sub) {
+                _profileSubTab = sub;
+                if (kWorkspaceTabs[_currentIndex].id == 'profile') {
+                  _history.push(NavHistoryEntry(tabId: 'profile', subTab: sub));
+                }
+              },
+            ),
+            const SettingsScreen(),
+          ],
+        ),
+        bottomNavigationBar: Container(
+          decoration: BoxDecoration(
+            color: c.cardBg,
+            border: Border(top: BorderSide(color: c.border, width: 1)),
+          ),
+          child: NavigationBar(
+            selectedIndex: _bottomNavIndexForCurrent(),
+            onDestinationSelected: (idx) {
+              switch (idx) {
+                case 0:
+                  _navigateToTab('overview');
+                case 1:
+                  _navigateToTab('timetable');
+                case 2:
+                  _navigateToTab('attendance');
+                case 3:
+                  _navigateToTab('seating');
+                default:
+                  _scaffoldKey.currentState?.openDrawer();
+              }
+            },
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.dashboard_outlined),
+                selectedIcon: Icon(Icons.dashboard_rounded),
+                label: 'Overview',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.schedule_outlined),
+                selectedIcon: Icon(Icons.schedule_rounded),
+                label: 'Timetable',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.menu_book_outlined),
+                selectedIcon: Icon(Icons.menu_book_rounded),
+                label: 'Attendance',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.event_seat_outlined),
+                selectedIcon: Icon(Icons.event_seat_rounded),
+                label: 'Seating',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.apps_rounded),
+                selectedIcon: Icon(Icons.apps_rounded),
+                label: 'More',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WorkspaceDrawer extends StatelessWidget {
+  const _WorkspaceDrawer({
+    required this.currentTabId,
+    required this.displayName,
+    required this.studentId,
+    required this.photoUrl,
+    required this.onSelectTab,
+    required this.onLogout,
+  });
+
+  final String currentTabId;
+  final String displayName;
+  final String studentId;
+  final String? photoUrl;
+  final void Function(String tabId) onSelectTab;
+  final VoidCallback onLogout;
+
+  IconData _iconFor(String id) => switch (id) {
+        'overview' => Icons.dashboard_rounded,
+        'timetable' => Icons.schedule_rounded,
+        'attendance' => Icons.menu_book_rounded,
+        'bunk-planner' => Icons.calculate_rounded,
+        'internals' => Icons.assignment_rounded,
+        'cgpa' => Icons.school_rounded,
+        'seating' => Icons.event_seat_rounded,
+        'payments' => Icons.account_balance_wallet_rounded,
+        'profile' => Icons.person_rounded,
+        _ => Icons.settings_rounded,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final maskedId = studentId.length > 4
+        ? '••••${studentId.substring(studentId.length - 4)}'
+        : studentId;
+
+    return Drawer(
+      backgroundColor: c.sidebar,
+      child: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+              child: Row(
+                children: [
+                  AttendlyAvatar(
+                    photoUrl: photoUrl,
+                    displayName: displayName,
+                    size: 46,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+                        Text(
+                          'ID $maskedId',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.75),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Divider(color: Colors.white.withValues(alpha: 0.14)),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                children: [
+                  for (final group in WorkspaceGroup.values) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                      child: Text(
+                        group.name.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.0,
+                          color: Colors.white.withValues(alpha: 0.58),
+                        ),
+                      ),
+                    ),
+                    for (final tab in kWorkspaceTabs.where((t) => t.group == group))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: ListTile(
+                          dense: true,
+                          selected: tab.id == currentTabId,
+                          selectedTileColor: c.navActive,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          leading: Icon(
+                            _iconFor(tab.id),
+                            color: tab.id == currentTabId
+                                ? c.accentDark
+                                : Colors.white.withValues(alpha: 0.85),
+                            size: 20,
+                          ),
+                          title: Text(
+                            tab.label,
+                            style: TextStyle(
+                              fontWeight: tab.id == currentTabId
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: tab.id == currentTabId
+                                  ? c.textPrimary
+                                  : Colors.white.withValues(alpha: 0.9),
+                            ),
+                          ),
+                          trailing: tab.badge != null
+                              ? StatusPill(
+                                  label: tab.badge!,
+                                  backgroundColor: c.warningSoft,
+                                  foregroundColor: c.warning,
+                                )
+                              : null,
+                          onTap: () => onSelectTab(tab.id),
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+            Divider(color: Colors.white.withValues(alpha: 0.14)),
+            ListTile(
+              leading: Icon(Icons.logout_rounded, color: Colors.red.shade200),
+              title: Text(
+                'Logout',
+                style: TextStyle(
+                  color: Colors.red.shade200,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              onTap: onLogout,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
