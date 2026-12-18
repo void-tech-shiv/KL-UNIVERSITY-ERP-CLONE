@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { clearERPState, setERPState, upstream, UpstreamResilienceError } from '../../../../lib/server/erp';
+import { withObservedRequest } from '../../../../lib/server/observability';
 import {
   fetchAllPaymentPages,
   PAYMENTS_PATH,
@@ -24,6 +25,7 @@ export const dynamic = 'force-dynamic';
  * Never stores, caches publicly, logs financial values, or returns another student's data.
  */
 export async function GET(request: NextRequest) {
+  return withObservedRequest(async () => {
   const auth = await authorizePaymentsSession(request);
   if (!auth.ok) return auth.response;
   const { state } = auth;
@@ -146,4 +148,5 @@ export async function GET(request: NextRequest) {
       502,
     );
   }
+  });
 }

@@ -42,7 +42,9 @@ import { AppSidebarFooter, AppSidebarHeader } from '../components/AppSidebar';
 import { AttendanceDonut } from '../components/AttendanceDonut';
 import { EmptyState } from '../components/EmptyState';
 import type { ExamSeatItem } from '../components/ExamCard';
+import { FeatureErrorBoundary } from '../components/FeatureErrorBoundary';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { retryDynamicImport } from '../lib/client/dynamic_retry';
 import { MobileBottomNavigation } from '../components/MobileBottomNavigation';
 import { clearDecodedAvatarCache } from '../components/profile/ProfileAvatar';
 import { StatCard } from '../components/StatCard';
@@ -55,28 +57,31 @@ import {
 } from '../lib/client/use_notifications';
 import OverviewScreen, { type OverviewTimetableCache } from './OverviewScreen';
 
-const CGPAScreen = dynamic(() => import('./CGPAScreen'), {
+const CGPAScreen = dynamic(() => retryDynamicImport(() => import('./CGPAScreen')), {
   loading: () => <LoadingSkeleton rows={4} label="Loading CGPA analytics" />,
 });
-const BunkPlannerScreen = dynamic(() => import('./BunkPlannerScreen'), {
+const BunkPlannerScreen = dynamic(() => retryDynamicImport(() => import('./BunkPlannerScreen')), {
   loading: () => <LoadingSkeleton rows={4} label="Loading smart bunk planner" />,
 });
-const InternalMarksScreen = dynamic(() => import('./InternalMarksScreen'), {
+const InternalMarksScreen = dynamic(() => retryDynamicImport(() => import('./InternalMarksScreen')), {
   loading: () => <LoadingSkeleton rows={4} label="Loading internal marks" />,
 });
-const ExamSeatingScreen = dynamic(() => import('./ExamSeatingScreen'), {
+const ExamSeatingScreen = dynamic(() => retryDynamicImport(() => import('./ExamSeatingScreen')), {
   loading: () => <LoadingSkeleton rows={4} label="Loading exam seating" />,
 });
-const FeePaymentsScreen = dynamic(() => import('./FeePaymentsScreen'), {
-  loading: () => <LoadingSkeleton rows={4} label="Loading fee payments" />,
-});
-const ProfileScreen = dynamic(() => import('./ProfileScreen'), {
+const FeePaymentsScreen = dynamic(
+  () => retryDynamicImport(() => import('./FeePaymentsScreen')),
+  {
+    loading: () => <LoadingSkeleton rows={4} label="Loading fee payments" />,
+  },
+);
+const ProfileScreen = dynamic(() => retryDynamicImport(() => import('./ProfileScreen')), {
   loading: () => <LoadingSkeleton rows={4} label="Loading student profile" />,
 });
-const TimetableScreen = dynamic(() => import('./TimetableScreen'), {
+const TimetableScreen = dynamic(() => retryDynamicImport(() => import('./TimetableScreen')), {
   loading: () => <LoadingSkeleton rows={4} label="Loading timetable" />,
 });
-const SettingsScreen = dynamic(() => import('./SettingsScreen'), {
+const SettingsScreen = dynamic(() => retryDynamicImport(() => import('./SettingsScreen')), {
   loading: () => <LoadingSkeleton rows={4} label="Loading settings" />,
 });
 import {
@@ -249,6 +254,7 @@ export default function AttendanceWorkspace({
 
   const [paymentsData, setPaymentsData] = useState<PaymentsResponse | null>(null);
   const [paymentsOwnerId, setPaymentsOwnerId] = useState('');
+  const [paymentsTab, setPaymentsTab] = useState<'history' | 'structure'>('history');
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [paymentsError, setPaymentsError] = useState('');
   const [paymentsErrorCode, setPaymentsErrorCode] = useState('');
@@ -286,6 +292,7 @@ export default function AttendanceWorkspace({
     setProfileErrorCode('');
     setProfileNonce(0);
     paymentsLoadedKeyRef.current = '';
+    setPaymentsTab('history');
     setPaymentsData(null);
     setPaymentsOwnerId('');
     setPaymentsLoading(false);
@@ -525,9 +532,10 @@ export default function AttendanceWorkspace({
     };
   }, [applyViewTransition]);
 
-  // Load fee payments lazily only when the user opens Fee Payments; cancel if navigating away mid-flight.
+  // Load fee payments lazily only when the user opens Fee Payments (Payment History tab); cancel if navigating away mid-flight.
   useEffect(() => {
     if (!studentId || view !== 'payments') return;
+    if (paymentsTab !== 'history') return;
     const requestKey = `${studentId}:${paymentsNonce}`;
     if (paymentsLoadedKeyRef.current === requestKey) return;
 
@@ -558,7 +566,7 @@ export default function AttendanceWorkspace({
         if (!controller.signal.aborted) setPaymentsLoading(false);
       });
     return () => controller.abort();
-  }, [studentId, view, paymentsNonce]);
+  }, [studentId, view, paymentsTab, paymentsNonce]);
 
   const updateTarget = useCallback((next: number) => {
     const clamped = Math.min(95, Math.max(50, Math.round(next)));
@@ -1020,38 +1028,42 @@ export default function AttendanceWorkspace({
 
             {visitedViews.has('overview') && (
               <div className="at-view-pane" hidden={view !== 'overview'} aria-hidden={view !== 'overview'}>
-                <OverviewScreen
-                  key={studentId}
-                  studentId={studentId}
-                  terms={terms}
-                  year={year}
-                  semester={semester}
-                  target={target}
-                  onTargetChange={updateTarget}
-                  autoLoadCurrentSession={Boolean(
-                    activePreferences.currentYear&&activePreferences.currentSemester&&
-                    activePreferences.currentYear===year&&activePreferences.currentSemester===semester
-                  )}
-                  cachedTimetable={overviewTimetable?.studentId===studentId?overviewTimetable:null}
-                  onTimetableLoaded={handleTimetableLoaded}
-                  cachedSeating={seatingSnapshot?.studentId===studentId?seatingSnapshot.records:null}
-                  onSeatingLoaded={handleSeatingLoaded}
-                  nickname={activePreferences.nickname}
-                  studentName={profileFullName}
-                  showCgpa={activePreferences.showCgpa}
-                  onCgpaVisibilityChange={handleCgpaVisibilityChange}
-                  attendance={display}
-                  attendanceBusy={busy}
-                  attendanceError={error}
-                  onRefreshAttendance={syncAttendance}
-                  onNavigate={navigateTo}
-                />
+                <FeatureErrorBoundary featureName="Overview" resetKey={studentId} onRetry={handleGlobalRefresh}>
+                  <OverviewScreen
+                    key={studentId}
+                    studentId={studentId}
+                    terms={terms}
+                    year={year}
+                    semester={semester}
+                    target={target}
+                    onTargetChange={updateTarget}
+                    autoLoadCurrentSession={Boolean(
+                      activePreferences.currentYear&&activePreferences.currentSemester&&
+                      activePreferences.currentYear===year&&activePreferences.currentSemester===semester
+                    )}
+                    cachedTimetable={overviewTimetable?.studentId===studentId?overviewTimetable:null}
+                    onTimetableLoaded={handleTimetableLoaded}
+                    cachedSeating={seatingSnapshot?.studentId===studentId?seatingSnapshot.records:null}
+                    onSeatingLoaded={handleSeatingLoaded}
+                    nickname={activePreferences.nickname}
+                    studentName={profileFullName}
+                    showCgpa={activePreferences.showCgpa}
+                    onCgpaVisibilityChange={handleCgpaVisibilityChange}
+                    attendance={display}
+                    attendanceBusy={busy}
+                    attendanceError={error}
+                    onRefreshAttendance={syncAttendance}
+                    onNavigate={navigateTo}
+                  />
+                </FeatureErrorBoundary>
               </div>
             )}
 
             {visitedViews.has('cgpa') && (
               <div className="at-view-pane" hidden={view !== 'cgpa'} aria-hidden={view !== 'cgpa'}>
-                <CGPAScreen key={studentId}/>
+                <FeatureErrorBoundary featureName="CGPA Analytics" resetKey={studentId}>
+                  <CGPAScreen key={studentId}/>
+                </FeatureErrorBoundary>
               </div>
             )}
 
@@ -1060,83 +1072,103 @@ export default function AttendanceWorkspace({
                 className="at-view-pane"
                 hidden={view !== 'bunk-planner'}
                 aria-hidden={view !== 'bunk-planner'}>
-                <BunkPlannerScreen
-                  key={studentId}
-                  studentId={studentId}
-                  year={year}
-                  semester={semester}
-                  terms={terms}
-                  attendance={selectedDisplay || display}
-                  attendanceBusy={busy}
-                  attendanceError={error}
-                  target={target}
-                  cachedTimetable={overviewTimetable?.studentId === studentId ? overviewTimetable : null}
-                  onTimetableLoaded={handleTimetableLoaded}
-                  onRefreshAttendance={syncAttendance}
-                  onNavigate={navigateTo}
-                />
+                <FeatureErrorBoundary featureName="Smart Bunk Planner" resetKey={studentId}>
+                  <BunkPlannerScreen
+                    key={studentId}
+                    studentId={studentId}
+                    year={year}
+                    semester={semester}
+                    terms={terms}
+                    attendance={selectedDisplay || display}
+                    attendanceBusy={busy}
+                    attendanceError={error}
+                    target={target}
+                    cachedTimetable={overviewTimetable?.studentId === studentId ? overviewTimetable : null}
+                    onTimetableLoaded={handleTimetableLoaded}
+                    onRefreshAttendance={syncAttendance}
+                    onNavigate={navigateTo}
+                  />
+                </FeatureErrorBoundary>
               </div>
             )}
 
             {visitedViews.has('internals') && (
               <div className="at-view-pane" hidden={view !== 'internals'} aria-hidden={view !== 'internals'}>
-                <InternalMarksScreen
-                  key={studentId}
-                  studentId={studentId}
-                  preferredYear={activePreferences.currentYear}
-                  preferredSemester={activePreferences.currentSemester}
-                  refreshTrigger={internalMarksNonce}
-                />
+                <FeatureErrorBoundary
+                  featureName="Internal Marks"
+                  resetKey={`${studentId}:${internalMarksNonce}`}
+                  onRetry={() => setInternalMarksNonce((n) => n + 1)}>
+                  <InternalMarksScreen
+                    key={studentId}
+                    studentId={studentId}
+                    preferredYear={activePreferences.currentYear}
+                    preferredSemester={activePreferences.currentSemester}
+                    refreshTrigger={internalMarksNonce}
+                  />
+                </FeatureErrorBoundary>
               </div>
             )}
 
             {visitedViews.has('seating') && (
               <div className="at-view-pane" hidden={view !== 'seating'} aria-hidden={view !== 'seating'}>
-                <ExamSeatingScreen key={studentId} courseNames={courseNames}/>
+                <FeatureErrorBoundary featureName="Exam Seating" resetKey={studentId}>
+                  <ExamSeatingScreen key={studentId} courseNames={courseNames}/>
+                </FeatureErrorBoundary>
               </div>
             )}
 
             {visitedViews.has('timetable') && (
               <div className="at-view-pane" hidden={view !== 'timetable'} aria-hidden={view !== 'timetable'}>
-                <TimetableScreen
-                  key={studentId}
-                  courseNames={courseNames}
-                  currentYear={activePreferences.currentYear}
-                  currentSemester={activePreferences.currentSemester}
-                />
+                <FeatureErrorBoundary featureName="Class Timetable" resetKey={studentId}>
+                  <TimetableScreen
+                    key={studentId}
+                    courseNames={courseNames}
+                    currentYear={activePreferences.currentYear}
+                    currentSemester={activePreferences.currentSemester}
+                  />
+                </FeatureErrorBoundary>
               </div>
             )}
 
             {visitedViews.has('profile') && (
               <div className="at-view-pane" hidden={view !== 'profile'} aria-hidden={view !== 'profile'}>
-                <ProfileScreen
-                  key={studentId}
-                  studentId={studentId}
-                  preferredYear={activePreferences.currentYear}
-                  preferredSemester={activePreferences.currentSemester}
-                  activeTab={profileSubTab}
-                  onTabChange={handleProfileTabChange}
-                  sharedOverview={profileData}
-                  sharedOverviewLoading={profileLoading}
-                  sharedOverviewError={profileError}
-                  sharedOverviewErrorCode={profileErrorCode}
-                  onRefreshOverview={refreshProfile}
-                />
+                <FeatureErrorBoundary featureName="Student Profile" resetKey={studentId} onRetry={refreshProfile}>
+                  <ProfileScreen
+                    key={studentId}
+                    studentId={studentId}
+                    preferredYear={activePreferences.currentYear}
+                    preferredSemester={activePreferences.currentSemester}
+                    activeTab={profileSubTab}
+                    onTabChange={handleProfileTabChange}
+                    sharedOverview={profileData}
+                    sharedOverviewLoading={profileLoading}
+                    sharedOverviewError={profileError}
+                    sharedOverviewErrorCode={profileErrorCode}
+                    onRefreshOverview={refreshProfile}
+                  />
+                </FeatureErrorBoundary>
               </div>
             )}
 
             {visitedViews.has('payments') && (
               <div className="at-view-pane" hidden={view !== 'payments'} aria-hidden={view !== 'payments'}>
-                <FeePaymentsScreen
-                  key={studentId}
-                  studentId={studentId}
-                  preferredYear={activePreferences.currentYear}
-                  data={paymentsOwnerId === studentId ? paymentsData : null}
-                  loading={paymentsLoading}
-                  error={paymentsError}
-                  errorCode={paymentsErrorCode}
-                  onRefresh={refreshPayments}
-                />
+                <FeatureErrorBoundary
+                  featureName="Fee Payments"
+                  resetKey={`${studentId}:${paymentsNonce}`}
+                  onRetry={refreshPayments}>
+                  <FeePaymentsScreen
+                    key={studentId}
+                    studentId={studentId}
+                    preferredYear={activePreferences.currentYear}
+                    activeTab={paymentsTab}
+                    onActiveTabChange={setPaymentsTab}
+                    data={paymentsOwnerId === studentId ? paymentsData : null}
+                    loading={paymentsLoading}
+                    error={paymentsError}
+                    errorCode={paymentsErrorCode}
+                    onRefresh={refreshPayments}
+                  />
+                </FeatureErrorBoundary>
               </div>
             )}
 

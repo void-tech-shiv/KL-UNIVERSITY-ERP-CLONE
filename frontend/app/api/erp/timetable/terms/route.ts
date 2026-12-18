@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { fail, getERPState, setERPState, testingEnabled, upstream } from '../../../../../lib/server/erp';
+import { withObservedRequest } from '../../../../../lib/server/observability';
 import { parseTimetableTerms, TIMETABLE_FORM_PATH } from '../../../../../lib/server/erp_timetable';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 
 export async function GET(){
+  return withObservedRequest(async () => {
   if(!testingEnabled)return fail('Private ERP testing is unavailable',503);
   const state=await getERPState();
   if(!state||state.phase!=='authenticated'||!state.studentId)
@@ -19,4 +21,5 @@ export async function GET(){
   }catch{
     return fail('Could not load timetable year and semester options from ERP',502);
   }
+  });
 }

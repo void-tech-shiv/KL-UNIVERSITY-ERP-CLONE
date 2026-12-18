@@ -1,5 +1,5 @@
 import 'server-only';
-import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
 import { load } from 'cheerio/slim';
 import {
@@ -15,7 +15,7 @@ import {
 } from './erp_pjax';
 import { executeWithUpstreamResilience, UpstreamResilienceError } from './erp_resilience';
 import { erpRequestTimeoutMs } from './erp_transport';
-import { recordErrorStatus, recordRequestLatency } from './observability';
+import { recordErrorStatus, recordUpstreamLatency, removeActiveSession, touchActiveSession } from './observability';
 
 const ROOT = 'https://newerp.kluniversity.in';
 const NAME = 'attendly_private_erp';
@@ -170,7 +170,7 @@ export async function upstream(path: string, state: ERPState | {upstream: Record
     }),
   });
   const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt;
-  recordRequestLatency(elapsed);
+  recordUpstreamLatency(elapsed);
   mergeCookies(state.upstream, response);
   if (response.status >= 300 && response.status < 400) return response;
   const length = Number(response.headers.get('content-length') || '0');
@@ -201,8 +201,16 @@ function open(value?: string): ERPState | null {
     return state;
   } catch { return null; }
 }
+function opaqueSessionKey(csrf: string): string {
+  return createHash('sha256').update(csrf).digest('hex').slice(0, 16);
+}
+
 export async function getERPState() {
-  return open((await cookies()).get(NAME)?.value);
+  const state = open((await cookies()).get(NAME)?.value);
+  if (state?.phase === 'authenticated' && state.csrf) {
+    touchActiveSession(opaqueSessionKey(state.csrf));
+  }
+  return state;
 }
 export async function setERPState(state: ERPState) {
   const cookieStore = await cookies();
@@ -215,6 +223,10 @@ export async function setERPState(state: ERPState) {
 }
 export async function clearERPState() {
   const cookieStore = await cookies();
+  const prev = open(cookieStore.get(NAME)?.value);
+  if (prev?.csrf) {
+    removeActiveSession(opaqueSessionKey(prev.csrf));
+  }
   cookieStore.delete({ name: NAME, path: '/api' });
   cookieStore.delete({ name: NAME, path: '/api/erp' });
 }

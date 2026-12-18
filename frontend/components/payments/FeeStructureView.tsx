@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
+import { useIsMobileViewport } from '../../lib/client/dynamic_retry';
 import {
   computeFeeStructureSummary,
   filterFeeStructureReport,
@@ -70,6 +71,7 @@ export const FeeStructureView = memo(function FeeStructureView({
   onRefresh: () => void;
   onImportReport: () => void;
 }) {
+  const isMobile = useIsMobileViewport(720);
   const [section, setSection] = useState<FeeStructureSection>('overview');
   const [expandedSemesters, setExpandedSemesters] = useState<Record<string, boolean>>({});
 
@@ -470,8 +472,7 @@ export const FeeStructureView = memo(function FeeStructureView({
               </div>
               {filtered.semesterFees.length === 0 ? (
                 <EmptyState compact icon={<GraduationCap size={20} />} title="No semester fee records" description="No Semester Fee Structure rows matched the current filter." />
-              ) : (
-                <>
+              ) : !isMobile ? (
                   <div className="at-pay-table-wrap at-fee-desktop-table">
                     <table className="at-pay-table">
                       <thead>
@@ -504,6 +505,7 @@ export const FeeStructureView = memo(function FeeStructureView({
                       </tbody>
                     </table>
                   </div>
+              ) : (
                   <div className="at-fee-mobile-list">
                     {filtered.semesterFees.map((r) => (
                       <div key={r.id} className="at-fee-mobile-card">
@@ -522,7 +524,6 @@ export const FeeStructureView = memo(function FeeStructureView({
                       </div>
                     ))}
                   </div>
-                </>
               )}
             </section>
           )}
@@ -538,8 +539,7 @@ export const FeeStructureView = memo(function FeeStructureView({
               </div>
               {filtered.hostelFees.length === 0 ? (
                 <EmptyState compact icon={<Building2 size={20} />} title="No hostel fee records" description="No Hostel Fee Structure entries are present for the selected filter." />
-              ) : (
-                <>
+              ) : !isMobile ? (
                   <div className="at-pay-table-wrap at-fee-desktop-table">
                     <table className="at-pay-table">
                       <thead>
@@ -582,6 +582,7 @@ export const FeeStructureView = memo(function FeeStructureView({
                       </tbody>
                     </table>
                   </div>
+              ) : (
                   <div className="at-fee-mobile-list">
                     {filtered.hostelFees.map((r) => (
                       <div key={r.id} className="at-fee-mobile-card">
@@ -604,7 +605,6 @@ export const FeeStructureView = memo(function FeeStructureView({
                       </div>
                     ))}
                   </div>
-                </>
               )}
             </section>
           )}
@@ -620,8 +620,7 @@ export const FeeStructureView = memo(function FeeStructureView({
               </div>
               {filtered.transportFees.length === 0 ? (
                 <EmptyState compact icon={<Bus size={20} />} title="No transport fee records" description="No Transport Fee Structure entries matched the current filter." />
-              ) : (
-                <>
+              ) : !isMobile ? (
                   <div className="at-pay-table-wrap at-fee-desktop-table">
                     <table className="at-pay-table">
                       <thead>
@@ -652,6 +651,7 @@ export const FeeStructureView = memo(function FeeStructureView({
                       </tbody>
                     </table>
                   </div>
+              ) : (
                   <div className="at-fee-mobile-list">
                     {filtered.transportFees.map((r) => (
                       <div key={r.id} className="at-fee-mobile-card">
@@ -669,7 +669,6 @@ export const FeeStructureView = memo(function FeeStructureView({
                       </div>
                     ))}
                   </div>
-                </>
               )}
             </section>
           )}
@@ -685,8 +684,7 @@ export const FeeStructureView = memo(function FeeStructureView({
               </div>
               {filtered.fines.length === 0 ? (
                 <EmptyState compact icon={<AlertTriangle size={20} />} title="No fine records" description="Zero fine entries appear for the current academic year and semester filter." />
-              ) : (
-                <>
+              ) : !isMobile ? (
                   <div className="at-pay-table-wrap at-fee-desktop-table">
                     <table className="at-pay-table">
                       <thead>
@@ -715,6 +713,7 @@ export const FeeStructureView = memo(function FeeStructureView({
                       </tbody>
                     </table>
                   </div>
+              ) : (
                   <div className="at-fee-mobile-list">
                     {filtered.fines.map((r) => (
                       <div key={r.id} className="at-fee-mobile-card">
@@ -731,7 +730,6 @@ export const FeeStructureView = memo(function FeeStructureView({
                       </div>
                     ))}
                   </div>
-                </>
               )}
             </section>
           )}

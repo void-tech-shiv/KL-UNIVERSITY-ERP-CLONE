@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
 import { fail, failFromCatch, getERPState, setERPState, parseAttendance, testingEnabled, termOptions, upstream, validOrigin, validateCSRF } from '../../../../lib/server/erp';
+import { withObservedRequest } from '../../../../lib/server/observability';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 
 export async function POST(request:Request) {
+  return withObservedRequest(async () => {
   if(!testingEnabled) return fail('Private ERP testing is unavailable',503);
   if(!(await validOrigin())) return fail('Origin rejected',403);
   const state=await getERPState();
@@ -51,4 +53,5 @@ export async function POST(request:Request) {
   } catch (err) {
     return failFromCatch(err, 'Could not extract attendance from the ERP response', 502);
   }
+  });
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { upstream } from '../../../lib/server/erp';
+import { withObservedRequest } from '../../../lib/server/observability';
 import {
   parseProfileOverviewHtml,
   PROFILE_PATH,
@@ -16,6 +17,7 @@ export const dynamic = 'force-dynamic';
 
 /** Authenticated student's profile overview (no client-chosen student IDs, no mock fallback, no logs). */
 export async function GET(request: NextRequest) {
+  return withObservedRequest(async () => {
   const auth = await authorizeProfileRequest(request);
   if (!auth.ok) return auth.response;
   const { state } = auth;
@@ -49,4 +51,5 @@ export async function GET(request: NextRequest) {
     { source: 'erp', upstreamVerified: true, profile: result.data },
     { headers: PROFILE_RESPONSE_HEADERS },
   );
+  });
 }
