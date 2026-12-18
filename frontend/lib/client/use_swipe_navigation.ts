@@ -27,6 +27,7 @@ const EXCLUDED_SELECTOR = [
   '.at-seating-table-wrap',
   '.at-pay-table-wrap',
   '.at-cgpa-table-wrap',
+  '.at-planner-table-wrap',
   '.at-time-day-tabs',
   '.at-profile-tabs',
   '.at-goal-part-pills',

@@ -2,6 +2,7 @@ export type MainWorkspaceTabId =
   | 'overview'
   | 'timetable'
   | 'attendance'
+  | 'bunk-planner'
   | 'internals'
   | 'cgpa'
   | 'seating'

@@ -6,7 +6,7 @@
   window.__attendlyMobileDrawer = true;
 
   const root = document.documentElement;
-  const tabs = ['Overview', 'Timetable', 'Attendance', 'Internal Marks', 'CGPA', 'Exam Seating', 'Fee Payments', 'Profile', 'Settings'];
+  const tabs = ['Overview', 'Timetable', 'Attendance', 'Bunk Planner', 'Internal Marks', 'CGPA', 'Exam Seating', 'Fee Payments', 'Profile', 'Settings'];
   const appearanceKey = 'klattendly.appearance.v1';
   const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
   const byName = name => '.at-side-nav button[data-kl-tab="' + name + '"]';
@@ -50,7 +50,8 @@
 
   function tuneIcon(button, name) {
     const d = name === 'Overview' ? 'M3 10l9-7 9 7v11h-6v-7H9v7H3z'
-      : name === 'Attendance' ? 'M4 20v-7m5 7V8m5 12V4m5 16V10' : null;
+      : name === 'Attendance' ? 'M4 20v-7m5 7V8m5 12V4m5 16V10'
+      : name === 'Bunk Planner' ? 'M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z' : null;
     if (!d || button.querySelector('.kl-icon')) return;
     const ns = 'http://www.w3.org/2000/svg';
     const icon = document.createElementNS(ns, 'svg');

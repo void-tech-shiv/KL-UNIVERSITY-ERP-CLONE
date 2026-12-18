@@ -2,6 +2,11 @@
 
 import { memo } from 'react';
 import { BookOpen, CalendarDays, Clock3, MapPin } from 'lucide-react';
+import {
+  classifyExamDateOnly,
+  formatAcademicDateShortParts,
+  type DateEvaluatedExamItem,
+} from '../lib/schedule_engine';
 
 export type ExamSeatItem = {
   refId: string;
@@ -13,36 +18,29 @@ export type ExamSeatItem = {
 };
 
 export function formatExamDateParts(date: string) {
-  const parsed = new Date(date + 'T12:00:00');
-  if (Number.isNaN(parsed.getTime())) {
-    return { day: date, monthYear: '', full: date };
-  }
-  return {
-    day: parsed.toLocaleDateString('en-IN', { day: '2-digit' }),
-    monthYear: parsed.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }),
-    full: parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-  };
+  return formatAcademicDateShortParts(date);
 }
 
 export const ExamCard = memo(function ExamCard({
   seat,
   courseName,
-  isUpcoming,
+  evaluated,
 }: {
   seat: ExamSeatItem;
   courseName?: string;
-  isUpcoming: boolean;
+  evaluated?: DateEvaluatedExamItem<ExamSeatItem>;
 }) {
-  const dateParts = formatExamDateParts(seat.examDate);
+  const info = evaluated || classifyExamDateOnly(seat);
+  const dateParts = formatAcademicDateShortParts(seat.examDate);
   const displayName = courseName || seat.courseCode;
 
   return (
-    <article className={'at-exam-card ' + (isUpcoming ? 'is-upcoming' : 'is-past')}>
+    <article className={'at-exam-card is-' + info.tone}>
       <div className="at-exam-card-date">
         <CalendarDays size={15} aria-hidden="true" />
         <strong>{dateParts.day}</strong>
         <span>{dateParts.monthYear || dateParts.full}</span>
-        <small>{isUpcoming ? 'Upcoming' : 'Past'}</small>
+        <small className={'at-exam-badge at-exam-badge--' + info.tone}>{info.label}</small>
       </div>
 
       <div className="at-exam-card-info">

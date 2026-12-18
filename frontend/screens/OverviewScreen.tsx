@@ -17,13 +17,22 @@ import {
   DAY_NAMES, groupTimetableSessions, REFERENCE_SLOT_TIMES,
   sessionReferenceTime, type ClassSession, type TimetableSlot,
 } from '../lib/timetable_display';
+import {
+  computeNextScheduleBoundaryMs,
+  evaluateDailyClasses,
+  evaluateExamSeatingByDate,
+  getAcademicDateParts,
+} from '../lib/schedule_engine';
 import { AttendanceDonut } from '../components/AttendanceDonut';
 import { EmptyState } from '../components/EmptyState';
 import type { ExamSeatItem } from '../components/ExamCard';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { StatCard } from '../components/StatCard';
 import { SubjectProgressCard } from '../components/SubjectProgressCard';
-import { TimetableCard, type ClassLiveStatus } from '../components/TimetableCard';
+import {
+  mapScheduleStatusToClassLiveStatus,
+  TimetableCard,
+} from '../components/TimetableCard';
 
 type Terms = { years: string[]; semesters: string[] };
 type Snapshot = {
@@ -143,45 +152,13 @@ function greeting(hour: number): string {
   return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 }
 
-const todayKey = (value: Date) =>
-  ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][value.getDay()];
-
-function localTodayIso(now: Date): string {
-  return [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, '0'),
-    String(now.getDate()).padStart(2, '0'),
-  ].join('-');
-}
-
-function parseClockMinutes(label: string): number {
-  const match = label.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!match) return -1;
-  let hours = Number(match[1]);
-  const mins = Number(match[2]);
-  const period = match[3].toUpperCase();
-  if (period === 'PM' && hours !== 12) hours += 12;
-  if (period === 'AM' && hours === 12) hours = 0;
-  return hours * 60 + mins;
-}
-
-function classifySessionStatus(
-  session: ClassSession,
-  now: Date | null,
-  periodsInferred: boolean,
-  nextTargetPeriod: number | null,
-): ClassLiveStatus {
-  if (!now || periodsInferred) return null;
-  const startRef = REFERENCE_SLOT_TIMES.find((x) => x.slot === session.startPeriod);
-  const endRef = REFERENCE_SLOT_TIMES.find((x) => x.slot === session.endPeriod);
-  if (!startRef || !endRef) return null;
-  const startMins = parseClockMinutes(startRef.start);
-  const endMins = parseClockMinutes(endRef.end);
-  const currentMins = now.getHours() * 60 + now.getMinutes();
-  if (currentMins >= startMins && currentMins <= endMins) return 'ongoing';
-  if (currentMins > endMins) return 'completed';
-  if (nextTargetPeriod !== null && session.startPeriod === nextTargetPeriod) return 'next';
-  return 'upcoming';
+function resolveSubjectName(
+  code: string | null | undefined,
+  fallbackRaw: string,
+  courseNames: ReadonlyMap<string, string>,
+): string {
+  if (!code) return fallbackRaw;
+  return courseNames.get(code.trim().toUpperCase()) || code;
 }
 
 export default memo(function OverviewScreen({
@@ -206,7 +183,8 @@ export default memo(function OverviewScreen({
   onRefreshAttendance,
   onNavigate,
 }: Props) {
-  const now = useVisibleMinuteClock(studentId);
+  const [nextBoundaryMs, setNextBoundaryMs] = useState<number | null>(null);
+  const now = useVisibleMinuteClock(studentId, nextBoundaryMs);
   const [timetable, setTimetable] = useState<{ key: string; value: TimetablePayload } | null>(null);
   const [loadingTimetable, setLoadingTimetable] = useState(false);
   const [timetableError, setTimetableError] = useState('');
@@ -268,7 +246,9 @@ export default memo(function OverviewScreen({
     [shownAttendance],
   );
 
-  const localDay=now?todayKey(now):null;
+  const nowMs = now ? now.getTime() : Date.now();
+  const academicClock = useMemo(() => getAcademicDateParts(nowMs), [nowMs]);
+  const localDay = now ? academicClock.weekday : null;
   const liveTimetable =
     timetable?.key === currentKey
       ? timetable.value
@@ -280,27 +260,41 @@ export default memo(function OverviewScreen({
     [localDay, liveTimetable],
   );
 
-  const nextClass = useMemo(() => {
-    if (!now || !liveTimetable || liveTimetable.periodsInferred || !todaySessions.length)
-      return null;
-    const currentMins = now.getHours() * 60 + now.getMinutes();
-    for (const s of todaySessions) {
-      const ref = REFERENCE_SLOT_TIMES.find((x) => x.slot === s.startPeriod);
-      if (!ref) continue;
-      const mins = parseClockMinutes(ref.start);
-      if (mins >= currentMins) {
-        return { session: s, timeLabel: sessionReferenceTime(s, false) || ref.start };
-      }
-    }
-    return null;
-  }, [now, liveTimetable, todaySessions]);
+  const classEvaluation = useMemo(
+    () =>
+      evaluateDailyClasses({
+        sessions: todaySessions,
+        referenceSlots: REFERENCE_SLOT_TIMES,
+        periodsInferred: Boolean(liveTimetable?.periodsInferred),
+        nowMs,
+      }),
+    [todaySessions, liveTimetable?.periodsInferred, nowMs],
+  );
 
-  const upcomingExams = useMemo(() => {
-    const list = seating || [];
-    const todayIso = now ? localTodayIso(now) : '';
-    const future = todayIso ? list.filter((e) => e.examDate >= todayIso) : list;
-    return [...future].sort((a, b) => a.examDate.localeCompare(b.examDate));
-  }, [seating, now]);
+  const currentClass = classEvaluation.currentClass;
+  const nextClassItem = classEvaluation.nextClass;
+  const remainingClassCount = classEvaluation.remainingClasses.length;
+
+  const examEvaluation = useMemo(
+    () => evaluateExamSeatingByDate(seating || [], nowMs),
+    [seating, nowMs],
+  );
+  const todayExamItem = examEvaluation.todayExams[0] || null;
+  const nextUpcomingExam = examEvaluation.nextUpcomingExam;
+
+  useEffect(() => {
+    const boundary = computeNextScheduleBoundaryMs({
+      classes: classEvaluation.classes,
+      nowMs,
+    });
+    setNextBoundaryMs(boundary);
+  }, [classEvaluation.classes, nowMs]);
+
+  const classEvalByKey = useMemo(() => {
+    const m = new Map<string, (typeof classEvaluation.classes)[number]>();
+    for (const c of classEvaluation.classes) m.set(c.sessionKey, c);
+    return m;
+  }, [classEvaluation.classes]);
 
   const canSync=Boolean(year&&semester&&terms?.years.includes(year)&&
     terms?.semesters.includes(semester));
@@ -617,15 +611,19 @@ export default memo(function OverviewScreen({
             label="Today's Classes"
             meta={
               <span>
-                {nextClass
-                  ? `Next: ${nextClass.timeLabel}`
-                  : liveTimetable
-                    ? localDay
-                      ? `${DAY_NAMES[localDay]} schedule`
-                      : 'Today'
-                    : loadingTimetable
-                      ? 'Loading timetable…'
-                      : 'Current semester'}
+                {currentClass
+                  ? `Ongoing · ${currentClass.countdown}`
+                  : nextClassItem
+                    ? `${nextClassItem.countdown}`
+                    : liveTimetable
+                      ? classEvaluation.allCompleted
+                        ? 'All classes completed for today'
+                        : classEvaluation.noClassesToday
+                          ? 'No classes scheduled today'
+                          : `${DAY_NAMES[localDay || ''] || 'Today'} schedule`
+                      : loadingTimetable
+                        ? 'Loading timetable…'
+                        : 'Current semester'}
               </span>
             }
             action={
@@ -641,16 +639,18 @@ export default memo(function OverviewScreen({
           <StatCard
             tone="peach"
             icon={<Ticket size={20} />}
-            value={seating !== null ? upcomingExams.length : '—'}
+            value={seating !== null ? examEvaluation.summary.upcomingCount : '—'}
             label="Upcoming Exams"
-            alertBorder={upcomingExams.length > 0}
+            alertBorder={examEvaluation.summary.upcomingCount > 0 || examEvaluation.summary.todayCount > 0}
             meta={
               <span>
-                {upcomingExams[0]
-                  ? `Next: ${upcomingExams[0].examDate}`
-                  : seating !== null
-                    ? 'No upcoming exams'
-                    : 'Loading seating…'}
+                {todayExamItem
+                  ? `Today: ${examEvaluation.summary.todayCount} (${todayExamItem.exam.examSlot.toUpperCase()} · Room ${todayExamItem.exam.roomNo})`
+                  : nextUpcomingExam
+                    ? `Next: ${nextUpcomingExam.exam.examDate} · Room ${nextUpcomingExam.exam.roomNo}`
+                    : seating !== null
+                      ? 'No upcoming exams'
+                      : 'Loading seating…'}
               </span>
             }
             action={
@@ -663,6 +663,148 @@ export default memo(function OverviewScreen({
             }
           />
         </div>
+
+        {/* Dynamic Real-Time Schedule Strip (Asia/Kolkata) */}
+        <section className="at-ov-schedule-strip" aria-label="Live academic schedule">
+          <div className={'at-ov-sched-card ' + (currentClass ? 'is-ongoing' : '')}>
+            <span className="at-ov-sched-kicker">CURRENT CLASS</span>
+            {currentClass ? (
+              <>
+                <strong>
+                  {resolveSubjectName(
+                    currentClass.session.courseCode,
+                    currentClass.session.raw,
+                    courseNames,
+                  )}
+                </strong>
+                <span>
+                  {currentClass.timeRangeLabel || 'Time unlisted'}
+                  {currentClass.session.room ? ` · Room: ${currentClass.session.room}` : ''}
+                </span>
+                <small className="at-sched-pill at-sched-pill--ongoing">{currentClass.countdown}</small>
+              </>
+            ) : liveTimetable ? (
+              <>
+                <strong>
+                  {classEvaluation.allCompleted
+                    ? 'All classes completed for today'
+                    : classEvaluation.noClassesToday
+                      ? 'No classes scheduled today'
+                      : 'No ongoing class'}
+                </strong>
+                <span>
+                  {classEvaluation.allCompleted
+                    ? 'Your scheduled sessions for today have finished.'
+                    : classEvaluation.noClassesToday
+                      ? `${DAY_NAMES[academicClock.weekday] || academicClock.weekday} has no scheduled classes.`
+                      : 'Check upcoming sessions below.'}
+                </span>
+              </>
+            ) : (
+              <>
+                <strong>{loadingTimetable ? 'Checking schedule…' : 'Timetable not loaded'}</strong>
+                <span>Sync your current semester to track live classes.</span>
+              </>
+            )}
+          </div>
+
+          <div
+            className={
+              'at-ov-sched-card ' +
+              (nextClassItem?.status === 'STARTING_SOON' ? 'is-starting-soon' : '')
+            }>
+            <span className="at-ov-sched-kicker">NEXT CLASS</span>
+            {nextClassItem ? (
+              <>
+                <strong>
+                  {resolveSubjectName(
+                    nextClassItem.session.courseCode,
+                    nextClassItem.session.raw,
+                    courseNames,
+                  )}
+                </strong>
+                <span>
+                  {nextClassItem.timeRangeLabel || 'Time unlisted'}
+                  {nextClassItem.session.room ? ` · Room: ${nextClassItem.session.room}` : ''}
+                </span>
+                <small
+                  className={
+                    'at-sched-pill at-sched-pill--' + nextClassItem.tone
+                  }>
+                  {nextClassItem.countdown}
+                </small>
+              </>
+            ) : liveTimetable ? (
+              <>
+                <strong>
+                  {classEvaluation.noClassesToday
+                    ? 'No classes scheduled today'
+                    : 'All classes completed for today'}
+                </strong>
+                <span>Remaining today: {remainingClassCount}</span>
+              </>
+            ) : (
+              <>
+                <strong>Not loaded yet</strong>
+                <span>Current semester timetable required.</span>
+              </>
+            )}
+          </div>
+
+          <div className="at-ov-sched-card">
+            <span className="at-ov-sched-kicker">
+              {todayExamItem ? "TODAY'S EXAM" : 'UPCOMING EXAM'}
+            </span>
+            {todayExamItem ? (
+              <>
+                <strong>
+                  {resolveSubjectName(
+                    todayExamItem.exam.courseCode,
+                    todayExamItem.exam.courseCode,
+                    courseNames,
+                  )}
+                </strong>
+                <span>
+                  {todayExamItem.dateFormatted} · {todayExamItem.exam.examSlot.toUpperCase()} · Room: {todayExamItem.exam.roomNo}
+                </span>
+                <small className="at-exam-badge at-exam-badge--today">Today</small>
+              </>
+            ) : nextUpcomingExam ? (
+              <>
+                <strong>
+                  {resolveSubjectName(
+                    nextUpcomingExam.exam.courseCode,
+                    nextUpcomingExam.exam.courseCode,
+                    courseNames,
+                  )}
+                </strong>
+                <span>
+                  {nextUpcomingExam.dateFormatted} · {nextUpcomingExam.exam.examSlot.toUpperCase()} · Room: {nextUpcomingExam.exam.roomNo}
+                </span>
+                <small className="at-exam-badge at-exam-badge--upcoming">Upcoming</small>
+              </>
+            ) : (
+              <>
+                <strong>No upcoming exams</strong>
+                <span>{seating !== null ? 'Verified against ERP seating.' : 'Checking ERP seating…'}</span>
+              </>
+            )}
+          </div>
+
+          <div className="at-ov-sched-card">
+            <span className="at-ov-sched-kicker">TODAY&apos;S REMAINING CLASSES</span>
+            <strong>
+              {liveTimetable
+                ? `${remainingClassCount} ${remainingClassCount === 1 ? 'class' : 'classes'}`
+                : '—'}
+            </strong>
+            <span>
+              {liveTimetable
+                ? `${classEvaluation.completedClasses.length} completed · IST (Asia/Kolkata)`
+                : 'Waiting for timetable sync'}
+            </span>
+          </div>
+        </section>
       </div>
 
       {/* ROW 2: Academic session, Interactive Donut, Subject Progress */}
@@ -789,12 +931,14 @@ export default memo(function OverviewScreen({
                 const name = item.courseCode
                   ? courseNames.get(item.courseCode.trim().toUpperCase())
                   : undefined;
-                const status = classifySessionStatus(
-                  item,
-                  now,
-                  liveTimetable.periodsInferred,
-                  nextClass?.session.startPeriod ?? null,
-                );
+                const sessionKey = `${item.day}:${item.startPeriod}:${item.endPeriod}:${item.courseCode || item.raw}`;
+                const evalItem = classEvalByKey.get(sessionKey);
+                const status = evalItem
+                  ? mapScheduleStatusToClassLiveStatus(
+                      evalItem.status,
+                      nextClassItem?.sessionKey === sessionKey,
+                    )
+                  : null;
                 return (
                     <TimetableCard
                     key={item.day + '-' + item.startPeriod + '-' + item.endPeriod + '-' + item.raw}
@@ -803,6 +947,8 @@ export default memo(function OverviewScreen({
                     periodsInferred={liveTimetable.periodsInferred}
                     referenceLabel={sessionReferenceTime(item,liveTimetable.periodsInferred)}
                     liveStatus={status}
+                    countdown={evalItem?.countdown}
+                    isOverlapping={evalItem?.isOverlapping}
                   />
                 );
               })}

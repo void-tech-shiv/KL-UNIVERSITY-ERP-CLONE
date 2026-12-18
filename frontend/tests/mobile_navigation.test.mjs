@@ -14,11 +14,12 @@ import {
   resolveAdjacentSwipeTarget,
 } from '../lib/client/mobile_navigation_core.mjs';
 
-test('single source of truth main navigation tabs match exact 9-tab grouped order', () => {
+test('single source of truth main navigation tabs match exact 10-tab grouped order', () => {
   assert.deepEqual(MAIN_WORKSPACE_TABS, [
     'overview',
     'timetable',
     'attendance',
+    'bunk-planner',
     'internals',
     'cgpa',
     'seating',
