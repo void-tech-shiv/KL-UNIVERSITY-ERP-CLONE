@@ -11,6 +11,7 @@ import 'package:klattendly/core/providers/core_providers.dart';
 import 'package:klattendly/core/storage/app_database.dart';
 import 'package:klattendly/core/storage/secure_store.dart';
 import 'package:klattendly/features/exam_seating/presentation/exam_seating_screen.dart';
+import 'package:klattendly/features/fee_payments/presentation/fee_payments_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 // Valid 1x1 PNG bytes
@@ -265,8 +266,20 @@ void main() {
     // Navigate to Fee Payments via Drawer and confirm 503 on Fee Structure preserves session
     await tester.tap(find.byTooltip('Open workspace navigation'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Fee Payments'));
     await tester.tap(find.text('Fee Payments'));
     await tester.pumpAndSettle();
+    expect(find.text('Total Paid'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Tuition Fee'),
+      140,
+      scrollable: find
+          .descendant(
+            of: find.byType(FeePaymentsScreen),
+            matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down),
+          )
+          .first,
+    );
     expect(find.text('Tuition Fee'), findsOneWidget);
 
     await tester.tap(find.text('Fee Structure'));
