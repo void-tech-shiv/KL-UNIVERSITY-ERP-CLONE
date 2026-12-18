@@ -788,9 +788,8 @@ export default function Home() {
 
               {showAppDownload && (
                 <a
-                  href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk"
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href="/downloads/KLAttendly.apk"
+                  download="KLAttendly.apk"
                   className="at-apk-download-btn">
                   <Download size={16} aria-hidden="true" /> Download Android App
                 </a>

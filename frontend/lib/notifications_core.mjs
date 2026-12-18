@@ -673,6 +673,7 @@ function isApprovedDownloadUrl(url) {
     return (
       u.hostname === 'github.com' ||
       u.hostname === 'objects.githubusercontent.com' ||
+      u.hostname === 'klattendly.codedev.co.in' ||
       u.hostname === 'klcampus.codedev.co.in' ||
       u.hostname === 'localhost'
     );

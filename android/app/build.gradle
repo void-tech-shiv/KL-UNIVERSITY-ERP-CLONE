@@ -13,8 +13,8 @@ android {
         applicationId = glassPreview ? 'in.voidtech.attendly.preview071' : 'in.voidtech.attendly'
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName = glassPreview ? '0.7.1-preview' : '0.7.1'
+        versionCode 10
+        versionName = glassPreview ? '0.7.2-preview' : '0.7.2'
         manifestPlaceholders = [launcherLabel: glassPreview ? "KLAttendly Preview 2" : "KLAttendly"]
     }
 

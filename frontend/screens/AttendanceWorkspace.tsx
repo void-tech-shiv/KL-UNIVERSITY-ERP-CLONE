@@ -944,9 +944,8 @@ export default function AttendanceWorkspace({
                   <a
                     className="at-nav-item"
                     data-attendly-download="true"
-                    href="https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-9/app-debug.apk"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href="/downloads/KLAttendly.apk"
+                    download="KLAttendly.apk"
                     title="Download Android App">
                     <Download size={18} />
                     <span>Download Android App</span>
