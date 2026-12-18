@@ -1,10 +1,10 @@
 {
-  "status": "no_release",
-  "versionName": null,
-  "versionCode": null,
-  "downloadUrl": null,
-  "releaseDate": null,
-  "releaseNotes": null,
-  "sha256": null,
-  "signingIdentity": "KLAttendly CI Debug Signing"
+  "status": "available",
+  "versionName": "0.7.2",
+  "versionCode": 10,
+  "downloadUrl": "https://klattendly.codedev.co.in/downloads/KLAttendly.apk",
+  "releaseDate": "2026-12-18",
+  "releaseNotes": "KLAttendly Android 0.7.2 (build 10) release. SHA-256: 48e89b8cf1303cc4ca42c71c459ef4dc669f1b81a6e23469490d96db6dce680e.",
+  "sha256": "48e89b8cf1303cc4ca42c71c459ef4dc669f1b81a6e23469490d96db6dce680e",
+  "signingIdentity": "SHA-256: 7ffcbe32c57fc103a8f749511ef3014a353781568f773d9190652321f1a034b9"
 }
