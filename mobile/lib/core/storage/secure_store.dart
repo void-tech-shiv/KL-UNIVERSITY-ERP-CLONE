@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -129,9 +131,34 @@ class SecureStore {
 
   static const _rememberedIdKey = 'attendly.rememberedStudentId.v1';
   static const _lastOfflineIdKey = 'attendly.lastOfflineStudentId.v1';
+  static const _offlineCipherKeyKey = 'attendly.offlineCipherKey.v1';
   static const _prefsPrefix = 'attendly.prefs.v2.';
   static const _notifPrefsPrefix = 'attendly.notifPrefs.v2.';
   static final _studentIdRe = RegExp(r'^[0-9]{5,24}$');
+
+  Future<Uint8List> readOrCreateOfflineCipherKeyBytes() async {
+    final existing = (await _backend.read(_offlineCipherKeyKey) ?? '').trim();
+    if (existing.isNotEmpty) {
+      try {
+        final decoded = base64Url.decode(existing);
+        if (decoded.length == 32) {
+          return Uint8List.fromList(decoded);
+        }
+      } catch (_) {
+        // Regenerate corrupted key cleanly; stale undecryptable cache rows fail closed.
+      }
+    }
+    final rng = Random.secure();
+    final keyBytes = Uint8List.fromList(
+      List<int>.generate(32, (_) => rng.nextInt(256)),
+    );
+    await _backend.write(_offlineCipherKeyKey, base64Url.encode(keyBytes));
+    return keyBytes;
+  }
+
+  Future<void> deleteOfflineCipherKey() async {
+    await _backend.delete(_offlineCipherKeyKey);
+  }
 
   Future<String> readRememberedStudentId() async {
     try {

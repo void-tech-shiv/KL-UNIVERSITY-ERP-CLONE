@@ -75,8 +75,11 @@ export async function validOrigin(): Promise<boolean> {
   return isValidRequestOrigin({
     origin: h.get('origin'),
     host: h.get('host'),
+    referer: h.get('referer'),
     secFetchSite: h.get('sec-fetch-site'),
     secFetchMode: h.get('sec-fetch-mode'),
+    secFetchDest: h.get('sec-fetch-dest'),
+    secFetchUser: h.get('sec-fetch-user'),
     clientHeader: h.get('x-attendly-client'),
     nodeEnv: process.env.NODE_ENV,
   });

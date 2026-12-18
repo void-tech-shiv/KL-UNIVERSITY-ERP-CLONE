@@ -3,12 +3,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:klattendly/core/config/app_config.dart';
 import 'package:klattendly/core/network/api_client.dart';
 import 'package:klattendly/core/network/session_cache.dart';
 import 'package:klattendly/core/storage/app_database.dart';
+import 'package:klattendly/core/storage/offline_cipher.dart';
 import 'package:klattendly/core/storage/secure_store.dart';
 
 class _FakeHttpAdapter implements HttpClientAdapter {
@@ -131,21 +133,40 @@ void main() {
       expect(cache.get<Map<String, dynamic>>('2400099999', 'timetable'), isNull);
     });
 
-    test('AppDatabase stores academic snapshots, blocks financial keys, and wipes on logout', () async {
-      final db = AppDatabase(NativeDatabase.memory());
+    test('AppDatabase encrypts academic snapshots with AES-256-GCM, blocks financial keys, and wipes on logout', () async {
+      final secure = SecureStore(backend: InMemorySecureStorageBackend());
+      final cipher = OfflineCipher(secure);
+      final db = AppDatabase(NativeDatabase.memory(), cipher);
       addTearDown(() => db.close());
 
       await db.upsertAcademicRecord(
         studentId: '2400030199',
         moduleKey: 'attendance:2026-2027:Odd Sem',
-        payload: {'courses': []},
+        payload: {'courses': [{'name': 'SecretCourseName', 'attended': 19}]},
         syncedAtMs: 123456,
       );
+
+      // Verify raw SQLite column holds ciphertext only (never plaintext JSON)
+      final rawRows = await db.customSelect(
+        'SELECT payload_json FROM academic_cache_entries WHERE student_id = ?',
+        variables: [Variable.withString('2400030199')],
+      ).get();
+      expect(rawRows.length, 1);
+      final rawStored = rawRows.first.read<String>('payload_json');
+      expect(rawStored.startsWith('v1:'), true);
+      expect(rawStored.contains('SecretCourseName'), false);
+
+      // Cross-student AAD binding prevents reading another student's cached ciphertext
+      expect(await cipher.decryptString(rawStored, aad: 'academic::9999999999::attendance:2026-2027:Odd Sem'), isNull);
+      // Unencrypted legacy plaintext is rejected fail-closed
+      expect(await cipher.decryptString('{"courses":[]}', aad: 'academic::2400030199::attendance:2026-2027:Odd Sem'), isNull);
+
       final readBack = await db.readAcademicRecord('2400030199', 'attendance:2026-2027:Odd Sem');
       expect(readBack, isNotNull);
       expect(readBack!.syncedAtMs, 123456);
+      expect((readBack.payload['courses'] as List).first['name'], 'SecretCourseName');
 
-      // Financial records must NEVER persist to SQLite
+      // Financial records must NEVER persist to SQLite (even via prefixed/variant keys)
       await db.upsertAcademicRecord(
         studentId: '2400030199',
         moduleKey: 'payments',
@@ -154,12 +175,19 @@ void main() {
       );
       await db.upsertAcademicRecord(
         studentId: '2400030199',
-        moduleKey: 'fee_structure',
+        moduleKey: 'payments:history',
+        payload: {'amount': 50000},
+        syncedAtMs: 123456,
+      );
+      await db.upsertAcademicRecord(
+        studentId: '2400030199',
+        moduleKey: 'payments:fee-structure',
         payload: {'due': 10000},
         syncedAtMs: 123456,
       );
       expect(await db.readAcademicRecord('2400030199', 'payments'), isNull);
-      expect(await db.readAcademicRecord('2400030199', 'fee_structure'), isNull);
+      expect(await db.readAcademicRecord('2400030199', 'payments:history'), isNull);
+      expect(await db.readAcademicRecord('2400030199', 'payments:fee-structure'), isNull);
 
       await db.insertNotification(const StoredNotificationItem(
         id: 'n1',
@@ -171,6 +199,12 @@ void main() {
         createdAtMs: 9999,
         isRead: false,
       ));
+      final rawNotif = await db.customSelect(
+        'SELECT title, body FROM notification_history_entries WHERE id = ?',
+        variables: [Variable.withString('n1')],
+      ).get();
+      expect(rawNotif.first.read<String>('title'), '[encrypted]');
+      expect(rawNotif.first.read<String>('body').startsWith('v1:'), true);
       expect((await db.listNotifications('2400030199')).length, 1);
 
       await db.clearAllOnLogout('2400030199');

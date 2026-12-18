@@ -141,6 +141,7 @@ class AuthController extends StateNotifier<AuthSession> {
     if (activeId.isNotEmpty && clearOfflineCache) {
       await _db.clearAllOnLogout(activeId);
       await _secure.clearAccountSessionState(activeId);
+      await _secure.deleteOfflineCipherKey();
     }
     final remembered = await _secure.readRememberedStudentId();
     final remaining = (!clearOfflineCache && remembered.isNotEmpty)

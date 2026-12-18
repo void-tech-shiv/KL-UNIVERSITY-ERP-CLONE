@@ -6,6 +6,9 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'offline_cipher.dart';
+import 'secure_store.dart';
+
 class StoredNotificationItem {
   const StoredNotificationItem({
     required this.id,
@@ -40,10 +43,15 @@ class StoredNotificationItem {
 }
 
 /// Drift-backed SQLite database for eligible offline academic snapshots and notification history.
+/// All persisted payloads are encrypted at rest with AES-256-GCM (keyed via [SecureStore]).
 /// Sensitive financial modules (`payments`, `fee_structure`) are strictly blocked from persistence.
 class AppDatabase extends GeneratedDatabase {
-  AppDatabase([QueryExecutor? executor])
-      : super(executor ?? _openConnection());
+  AppDatabase([QueryExecutor? executor, OfflineCipher? cipher])
+      : _cipher = cipher ??
+            OfflineCipher(SecureStore(backend: InMemorySecureStorageBackend())),
+        super(executor ?? _openConnection());
+
+  final OfflineCipher _cipher;
 
   @override
   int get schemaVersion => 1;
@@ -89,22 +97,34 @@ class AppDatabase extends GeneratedDatabase {
     'fee_structure',
   };
 
+  static bool isFinancialKey(String moduleKey) {
+    final lower = moduleKey.trim().toLowerCase();
+    return forbiddenFinancialKeys.contains(lower) ||
+        lower.startsWith('payments:') ||
+        lower.contains('fee_structure') ||
+        lower.contains('fee-structure');
+  }
+
   Future<void> upsertAcademicRecord({
     required String studentId,
     required String moduleKey,
     required Map<String, dynamic> payload,
     required int syncedAtMs,
   }) async {
-    if (studentId.isEmpty || forbiddenFinancialKeys.contains(moduleKey)) {
+    if (studentId.isEmpty || isFinancialKey(moduleKey)) {
       return;
     }
+    final ciphertext = await _cipher.encryptString(
+      jsonEncode(payload),
+      aad: 'academic::$studentId::$moduleKey',
+    );
     await customInsert(
       'INSERT OR REPLACE INTO academic_cache_entries '
       '(student_id, module_key, payload_json, synced_at_ms) VALUES (?, ?, ?, ?)',
       variables: [
         Variable.withString(studentId),
         Variable.withString(moduleKey),
-        Variable.withString(jsonEncode(payload)),
+        Variable.withString(ciphertext),
         Variable.withInt(syncedAtMs),
       ],
     );
@@ -114,7 +134,7 @@ class AppDatabase extends GeneratedDatabase {
     String studentId,
     String moduleKey,
   ) async {
-    if (studentId.isEmpty || forbiddenFinancialKeys.contains(moduleKey)) {
+    if (studentId.isEmpty || isFinancialKey(moduleKey)) {
       return null;
     }
     final rows = await customSelect(
@@ -127,8 +147,13 @@ class AppDatabase extends GeneratedDatabase {
     ).get();
     if (rows.isEmpty) return null;
     final row = rows.first;
+    final decrypted = await _cipher.decryptString(
+      row.read<String>('payload_json'),
+      aad: 'academic::$studentId::$moduleKey',
+    );
+    if (decrypted == null) return null;
     try {
-      final decoded = jsonDecode(row.read<String>('payload_json'));
+      final decoded = jsonDecode(decrypted);
       if (decoded is Map<String, dynamic>) {
         return (payload: decoded, syncedAtMs: row.read<int>('synced_at_ms'));
       }
@@ -155,23 +180,41 @@ class AppDatabase extends GeneratedDatabase {
       'ORDER BY created_at_ms DESC LIMIT 80',
       variables: [Variable.withString(studentId)],
     ).get();
-    return rows
-        .map(
-          (r) => StoredNotificationItem(
-            id: r.read<String>('id'),
-            studentId: r.read<String>('student_id'),
-            category: r.read<String>('category'),
-            title: r.read<String>('title'),
-            body: r.read<String>('body'),
-            targetView: r.read<String>('target_view'),
-            createdAtMs: r.read<int>('created_at_ms'),
-            isRead: r.read<int>('is_read') == 1,
-          ),
-        )
-        .toList();
+
+    final out = <StoredNotificationItem>[];
+    for (final r in rows) {
+      final id = r.read<String>('id');
+      final sid = r.read<String>('student_id');
+      final decryptedJson = await _cipher.decryptString(
+        r.read<String>('body'),
+        aad: 'notif::$sid::$id',
+      );
+      if (decryptedJson == null) continue;
+      try {
+        final decoded = jsonDecode(decryptedJson);
+        if (decoded is! Map<String, dynamic>) continue;
+        out.add(StoredNotificationItem(
+          id: id,
+          studentId: sid,
+          category: r.read<String>('category'),
+          title: decoded['title']?.toString() ?? '',
+          body: decoded['body']?.toString() ?? '',
+          targetView: r.read<String>('target_view'),
+          createdAtMs: r.read<int>('created_at_ms'),
+          isRead: r.read<int>('is_read') == 1,
+        ));
+      } catch (_) {
+        // Ignore undecryptable records cleanly.
+      }
+    }
+    return out;
   }
 
   Future<void> insertNotification(StoredNotificationItem item) async {
+    final sealedPayload = await _cipher.encryptString(
+      jsonEncode({'title': item.title, 'body': item.body}),
+      aad: 'notif::${item.studentId}::${item.id}',
+    );
     await customInsert(
       'INSERT OR REPLACE INTO notification_history_entries '
       '(id, student_id, category, title, body, target_view, created_at_ms, is_read) '
@@ -180,8 +223,8 @@ class AppDatabase extends GeneratedDatabase {
         Variable.withString(item.id),
         Variable.withString(item.studentId),
         Variable.withString(item.category),
-        Variable.withString(item.title),
-        Variable.withString(item.body),
+        Variable.withString('[encrypted]'),
+        Variable.withString(sealedPayload),
         Variable.withString(item.targetView),
         Variable.withInt(item.createdAtMs),
         Variable.withInt(item.isRead ? 1 : 0),
@@ -228,6 +271,7 @@ class AppDatabase extends GeneratedDatabase {
   Future<void> clearAllOnLogout(String studentId) async {
     await clearStudentAcademicCache(studentId);
     await clearNotifications(studentId);
+    await _cipher.clearCachedKey();
   }
 }
 

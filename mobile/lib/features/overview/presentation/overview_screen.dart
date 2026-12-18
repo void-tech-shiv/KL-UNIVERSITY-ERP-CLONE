@@ -55,13 +55,17 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
     super.build(context);
     final c = context.colors;
     final session = ref.watch(authControllerProvider);
-    final prefs = ref.watch(settingsControllerProvider);
-    final profileState = ref.watch(profileControllerProvider);
-    final attState = ref.watch(attendanceControllerProvider);
-    final ttState = ref.watch(timetableControllerProvider);
+    final nickname = ref.watch(settingsControllerProvider.select((s) => s.nickname)).trim();
+    final currentSemester =
+        ref.watch(settingsControllerProvider.select((s) => s.currentSemester));
+    final profile = ref.watch(profileControllerProvider.select((s) => s.profile));
+    final attReport = ref.watch(attendanceControllerProvider.select((s) => s.report));
+    final attLoading = ref.watch(attendanceControllerProvider.select((s) => s.loadingReport));
+    final targetPercent = ref.watch(attendanceControllerProvider.select((s) => s.targetPercent));
+    final ttReport = ref.watch(timetableControllerProvider.select((s) => s.report));
+    final ttLoading = ref.watch(timetableControllerProvider.select((s) => s.loadingReport));
 
-    final fullName = (profileState.profile?.fullName ?? '').trim();
-    final nickname = prefs.nickname.trim();
+    final fullName = (profile?.fullName ?? '').trim();
     final displayName = nickname.isNotEmpty
         ? nickname
         : (fullName.isNotEmpty ? fullName : 'Student');
@@ -73,7 +77,6 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
     // Aggregate weighted attendance summary
     double? overallPct;
     int belowTargetCount = 0;
-    final attReport = attState.report;
     if (attReport != null && attReport.courses.isNotEmpty) {
       var sumA = 0.0;
       var sumT = 0.0;
@@ -81,7 +84,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
         final tot = course.weightedTotals;
         sumA += tot.weightedAttended;
         sumT += tot.weightedConducted;
-        if (tot.percentage != null && tot.percentage! < attState.targetPercent) {
+        if (tot.percentage != null && tot.percentage! < targetPercent) {
           belowTargetCount++;
         }
       }
@@ -90,8 +93,8 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
 
     // Today's classes summary in IST
     final todayShort = IstClock.parts().weekdayShort;
-    final todaySessions = ttState.report != null
-        ? ClassSession.groupForDay(ttState.report!.classes, todayShort)
+    final todaySessions = ttReport != null
+        ? ClassSession.groupForDay(ttReport.classes, todayShort)
         : const <ClassSession>[];
 
     ClassSession? activeOrNextClass;
@@ -101,7 +104,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
         dayShort: s.day,
         startPeriod: s.startPeriod,
         endPeriod: s.endPeriod,
-        periodsInferred: ttState.report?.periodsInferred ?? true,
+        periodsInferred: ttReport?.periodsInferred ?? true,
       );
       if (st == ScheduleEventStatus.ongoing ||
           st == ScheduleEventStatus.startingSoon ||
@@ -129,7 +132,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
             child: Row(
               children: [
                 AttendlyAvatar(
-                  photoUrl: profileState.profile?.photoUrl,
+                  photoUrl: profile?.photoUrl,
                   displayName: fullName.isNotEmpty ? fullName : displayName,
                   size: 56,
                 ),
@@ -150,7 +153,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        'ID $maskedId${prefs.currentSemester.isNotEmpty ? ' • ${prefs.currentSemester}' : ''}',
+                        'ID $maskedId${currentSemester.isNotEmpty ? ' • $currentSemester' : ''}',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: Colors.white.withValues(alpha: 0.8),
@@ -199,14 +202,14 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
             children: [
               _OverviewStatTile(
                 title: 'Attendance',
-                value: attState.loadingReport
+                value: attLoading
                     ? '...'
                     : LtpsCalculator.formatPct(overallPct),
                 subtitle: attReport == null
                     ? 'Tap to sync'
                     : (belowTargetCount > 0
-                        ? '$belowTargetCount below ${attState.targetPercent.round()}%'
-                        : 'All above ${attState.targetPercent.round()}%'),
+                        ? '$belowTargetCount below ${targetPercent.round()}%'
+                        : 'All above ${targetPercent.round()}%'),
                 accentBg: c.mint,
                 accentInk: c.mintInk,
                 icon: Icons.check_circle_outline_rounded,
@@ -214,7 +217,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
               ),
               _OverviewStatTile(
                 title: "Today's Classes",
-                value: ttState.loadingReport
+                value: ttLoading
                     ? '...'
                     : '${todaySessions.length}',
                 subtitle: todaySessions.isEmpty
@@ -266,7 +269,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                   ],
                 ),
                 const SizedBox(height: 6),
-                if (ttState.loadingReport && activeOrNextClass == null)
+                if (ttLoading && activeOrNextClass == null)
                   const LinearProgressIndicator(minHeight: 3)
                 else if (activeOrNextClass == null)
                   Text(
@@ -317,11 +320,11 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                               Text(
                                 [
                                   if (activeOrNextClass.timeLabel(
-                                        ttState.report?.periodsInferred ?? true,
+                                        ttReport?.periodsInferred ?? true,
                                       ) !=
                                       null)
                                     activeOrNextClass.timeLabel(
-                                      ttState.report?.periodsInferred ?? true,
+                                      ttReport?.periodsInferred ?? true,
                                     )!,
                                   if ((activeOrNextClass.room ?? '').isNotEmpty)
                                     'Room ${activeOrNextClass.room}',

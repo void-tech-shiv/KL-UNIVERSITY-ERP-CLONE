@@ -3,9 +3,18 @@ name: KLAttendly Flutter APK
 on:
   workflow_dispatch:
     inputs:
-      promote_to_public_release:
-        description: "Promote this verified Flutter release APK to GitHub Releases & /update.json (only enable after physical-device sign-off)"
+      release_channel:
+        description: "Release channel: none (build artifacts only), beta (GitHub Pre-release without replacing 0.7.2 stable), or stable (requires permanent signing secrets + physical-device sign-off)"
         required: true
+        default: "none"
+        type: choice
+        options:
+          - none
+          - beta
+          - stable
+      physical_device_signoff:
+        description: "Confirm physical-device validation passed before promoting to stable"
+        required: false
         default: false
         type: boolean
   push:
@@ -25,13 +34,14 @@ jobs:
       contents: read
     outputs:
       signing_sha256: ${{ steps.sign_verify.outputs.signing_sha256 }}
+      signing_mode: ${{ steps.keystore_setup.outputs.signing_mode }}
       version_code: ${{ steps.meta.outputs.version_code }}
       version_name: ${{ steps.meta.outputs.version_name }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Cache persistent CI Android signing keystore
+      - name: Cache persistent CI Android fallback keystore
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
@@ -57,7 +67,8 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Configure release keystore when secret is provided
+      - name: Configure release keystore from protected secrets or CI fallback
+        id: keystore_setup
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -73,12 +84,16 @@ jobs:
           keyAlias=${KEY_ALIAS_VAL}
           keyPassword=${KEY_PASS}
           EOF
-          elif [ ! -f ~/.android/debug.keystore ]; then
-            mkdir -p ~/.android
-            keytool -genkeypair -v -keystore ~/.android/debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=KLAttendly CI,O=VoidTech,C=IN"
+            echo "signing_mode=permanent_secret" >> "$GITHUB_OUTPUT"
+          else
+            if [ ! -f ~/.android/debug.keystore ]; then
+              mkdir -p ~/.android
+              keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=KLAttendly CI,O=VoidTech,C=IN"
+            fi
+            echo "signing_mode=ci_debug_fallback" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Read Flutter version metadata
@@ -141,15 +156,69 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish-flutter-release:
-    name: Promote verified Flutter APK to GitHub Releases & /update.json
+  publish-beta-release:
+    name: Publish Flutter 1.0 Beta Pre-release (keeps 0.7.2 stable intact)
     needs: build-flutter-apk
-    if: github.event_name == 'workflow_dispatch' && inputs.promote_to_public_release == true
+    if: github.event_name == 'workflow_dispatch' && inputs.release_channel == 'beta'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - name: Download verified Flutter APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: KLAttendly-flutter
+          path: dist
+
+      - name: Publish Beta Pre-release on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ needs.build-flutter-apk.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build-flutter-apk.outputs.version_code }}
+          SIGNER_SHA256: ${{ needs.build-flutter-apk.outputs.signing_sha256 }}
+          SIGNING_MODE: ${{ needs.build-flutter-apk.outputs.signing_mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA_ARM64="$(sha256sum dist/KLAttendly.apk | awk '{print $1}')"
+          SHA_UNIV="$(sha256sum dist/KLAttendly-universal.apk | awk '{print $1}')"
+          TAG="attendly-flutter-v${VERSION_NAME}-b${VERSION_CODE}-beta"
+
+          gh release delete "$TAG" --yes >/dev/null 2>&1 || true
+          gh release create "$TAG" \
+            dist/KLAttendly.apk \
+            dist/KLAttendly-universal.apk \
+            dist/KLAttendly-armeabi-v7a.apk \
+            --target "${GITHUB_SHA}" \
+            --title "KLAttendly Flutter ${VERSION_NAME} (build ${VERSION_CODE}) — Beta" \
+            --notes "Native Flutter Beta release (${VERSION_NAME}, build ${VERSION_CODE}). Signing mode: ${SIGNING_MODE} (cert SHA-256: ${SIGNER_SHA256}). arm64-v8a SHA-256: ${SHA_ARM64} | universal SHA-256: ${SHA_UNIV}. Preserves stable 0.7.2 release." \
+            --prerelease
+
+  promote-stable-release:
+    name: Promote verified Flutter APK to Stable & /update.json
+    needs: build-flutter-apk
+    if: github.event_name == 'workflow_dispatch' && inputs.release_channel == 'stable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Enforce permanent release signing & physical-device sign-off
+        shell: bash
+        env:
+          SIGNING_MODE: ${{ needs.build-flutter-apk.outputs.signing_mode }}
+          SIGNOFF: ${{ inputs.physical_device_signoff }}
+        run: |
+          if [ "$SIGNING_MODE" != "permanent_secret" ]; then
+            echo "Refusing stable promotion without permanent ANDROID_KEYSTORE_BASE64 / password / alias GitHub secrets." >&2
+            exit 1
+          fi
+          if [ "$SIGNOFF" != "true" ]; then
+            echo "Refusing stable promotion without explicit physical_device_signoff=true." >&2
+            exit 1
+          fi
+
       - name: Checkout main repository
         uses: actions/checkout@v4
         with:
@@ -162,18 +231,16 @@ jobs:
           name: KLAttendly-flutter
           path: dist
 
-      - name: Publish GitHub Release
+      - name: Publish Stable GitHub Release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ needs.build-flutter-apk.outputs.version_name }}
           VERSION_CODE: ${{ needs.build-flutter-apk.outputs.version_code }}
-          SIGNER_SHA256: ${{ needs.build-flutter-apk.outputs.signing_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
-          APK_FILE="dist/KLAttendly.apk"
-          APK_SHA256="$(sha256sum "$APK_FILE" | awk '{print $1}')"
+          APK_SHA256="$(sha256sum dist/KLAttendly.apk | awk '{print $1}')"
           TAG="attendly-flutter-v${VERSION_NAME}-b${VERSION_CODE}"
           RELEASE_DATE="$(date -u +%Y-%m-%d)"
 

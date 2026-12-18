@@ -66,6 +66,12 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen>
     final nameByCode = {
       for (final ac in attCourses) ac.code.trim().toUpperCase(): ac.name,
     };
+    final sessionsByDay = report == null
+        ? const <String, List<ClassSession>>{}
+        : {
+            for (final day in days)
+              day: ClassSession.groupForDay(report.classes, day),
+          };
 
     return RefreshIndicator(
       onRefresh: () => ctrl.loadTermsAndReport(forceRefresh: true),
@@ -199,20 +205,22 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen>
                     ),
                     const Spacer(),
                     Text(
-                      '${ClassSession.groupForDay(report.classes, day).length} sessions',
+                      '${(sessionsByDay[day] ?? const []).length} sessions',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
                 ),
               ),
-              for (final session in ClassSession.groupForDay(report.classes, day))
+              for (final session in sessionsByDay[day] ?? const <ClassSession>[])
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: _SessionCard(
-                    session: session,
-                    subjectName: nameByCode[(session.courseCode ?? '').toUpperCase()],
-                    periodsInferred: report.periodsInferred,
-                    c: c,
+                  child: RepaintBoundary(
+                    child: _SessionCard(
+                      session: session,
+                      subjectName: nameByCode[(session.courseCode ?? '').toUpperCase()],
+                      periodsInferred: report.periodsInferred,
+                      c: c,
+                    ),
                   ),
                 ),
             ],
