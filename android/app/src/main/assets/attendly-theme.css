@@ -36,9 +36,8 @@
 [data-kl-glass] button { -webkit-tap-highlight-color:transparent; touch-action:manipulation; transition:transform 100ms ease, opacity 120ms ease; }
 [data-kl-glass] button:active:not(:disabled) { transform:scale(0.97); }
 
-/* Hide web mobile dock & APK download links when native Android dock runs */
+/* Hide web mobile dock ONLY while the native Android dock is actively mounted */
 [data-kl-dock] .at-mobile-dock,
-[data-kl-glass] .at-mobile-dock,
 [data-kl-glass] a[href*=".apk"],
 [data-kl-dock] .at-sidebar>:not(.at-side-nav),
 [data-kl-dock] .at-side-nav>:not(button),

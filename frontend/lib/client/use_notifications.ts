@@ -9,6 +9,7 @@ import {
   buildExamReminderTriggers,
   DEFAULT_NOTIFICATION_PREFS,
   detectAcademicSyncChanges,
+  evaluateAppUpdateManifest,
   evaluateAttendanceThresholdAlerts,
   hashAccountScope,
   isCategoryEnabled,
@@ -16,7 +17,6 @@ import {
   MAX_STORED_NOTIFICATIONS,
   mergeNotifications,
   NOTIFICATION_CATEGORIES,
-  parseReleaseVersionCode,
   resolveLockScreenPayload,
   sanitizeNotificationPrefs,
   type AppNotificationItem,
@@ -28,12 +28,7 @@ const PREFS_KEY_PREFIX = 'attendly:notif:prefs:v1:';
 const ITEMS_KEY_PREFIX = 'attendly:notif:items:v1:';
 const META_KEY_PREFIX = 'attendly:notif:meta:v1:';
 
-export const BUNDLED_APK_VERSION_CODE = 9;
-export const BUNDLED_APK_VERSION_NAME = '0.7.1';
-export const APPROVED_RELEASES_API =
-  'https://api.github.com/repos/void-tech-shiv/ERP/releases?per_page=3';
-export const APPROVED_RELEASES_PAGE =
-  'https://github.com/void-tech-shiv/ERP/releases';
+export const UPDATE_MANIFEST_PATH = '/update.json';
 
 export type NativeNotificationCapabilities = {
   isAndroidApk: boolean;
@@ -46,14 +41,19 @@ export type NativeNotificationCapabilities = {
 };
 
 export type AppUpdateInfo = {
+  state: 'idle' | 'checking' | 'no_release' | 'latest' | 'available' | 'error';
+  statusText: string;
   checked: boolean;
   checking: boolean;
-  currentVersionCode: number;
-  currentVersionName: string;
+  currentVersionCode: number | null;
+  currentVersionName: string | null;
   availableVersionCode: number | null;
   availableVersionName: string | null;
+  releaseDate: string | null;
   releaseNotes: string;
-  downloadUrl: string;
+  downloadUrl: string | null;
+  sha256: string | null;
+  signingIdentity: string;
   updateAvailable: boolean;
   error: string;
 };
@@ -175,14 +175,19 @@ export function useSmartNotifications({
   });
 
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo>({
+    state: 'idle',
+    statusText: 'Check for published APK releases.',
     checked: false,
     checking: false,
-    currentVersionCode: BUNDLED_APK_VERSION_CODE,
-    currentVersionName: BUNDLED_APK_VERSION_NAME,
+    currentVersionCode: null,
+    currentVersionName: null,
     availableVersionCode: null,
     availableVersionName: null,
+    releaseDate: null,
     releaseNotes: '',
-    downloadUrl: APPROVED_RELEASES_PAGE,
+    downloadUrl: null,
+    sha256: null,
+    signingIdentity: '',
     updateAvailable: false,
     error: '',
   });
@@ -475,64 +480,79 @@ export function useSmartNotifications({
   );
 
   const checkAppUpdate = useCallback(async () => {
-    setAppUpdate((prev) => ({ ...prev, checking: true, error: '' }));
+    const installedCode = nativeCaps?.isAndroidApk ? nativeCaps.versionCode : null;
+    const installedName = nativeCaps?.isAndroidApk ? nativeCaps.versionName : null;
+    setAppUpdate((prev) => ({
+      ...prev,
+      state: 'checking',
+      statusText: 'Checking for updates...',
+      checking: true,
+      currentVersionCode: installedCode,
+      currentVersionName: installedName,
+      error: '',
+    }));
     try {
-      const res = await fetch(APPROVED_RELEASES_API, {
-        headers: { Accept: 'application/vnd.github+json' },
+      const res = await fetch(`${UPDATE_MANIFEST_PATH}?ts=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
       });
-      if (!res.ok) throw new Error(`Release check returned HTTP ${res.status}`);
-      const list = (await res.json()) as Array<{
-        tag_name?: string;
-        name?: string;
-        body?: string;
-        html_url?: string;
-        assets?: Array<{ name?: string; browser_download_url?: string }>;
-      }>;
-      const latest = Array.isArray(list) ? list[0] : null;
-      if (!latest?.tag_name) throw new Error('No published APK release metadata found.');
-      const availCode = parseReleaseVersionCode(latest.tag_name);
-      const currCode = nativeCaps?.versionCode || BUNDLED_APK_VERSION_CODE;
-      const apkAsset = latest.assets?.find((a) => String(a.name || '').endsWith('.apk'));
-      const dlUrl = apkAsset?.browser_download_url || latest.html_url || APPROVED_RELEASES_PAGE;
-      const availName = latest.name || latest.tag_name;
-      const notes = String(latest.body || '').trim().slice(0, 400);
-      const isNewer = availCode > currCode;
+      if (res.status === 404) {
+        const evaluated = evaluateAppUpdateManifest({
+          manifest: null,
+          installedVersionCode: installedCode,
+          installedVersionName: installedName,
+        });
+        setAppUpdate({
+          ...evaluated,
+          currentVersionCode: evaluated.installedVersionCode,
+          currentVersionName: evaluated.installedVersionName,
+          checked: true,
+          checking: false,
+          error: '',
+        });
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const manifest = (await res.json()) as Record<string, unknown>;
+      const evaluated = evaluateAppUpdateManifest({
+        manifest,
+        installedVersionCode: installedCode,
+        installedVersionName: installedName,
+      });
 
       setAppUpdate({
+        ...evaluated,
+        currentVersionCode: evaluated.installedVersionCode,
+        currentVersionName: evaluated.installedVersionName,
         checked: true,
         checking: false,
-        currentVersionCode: currCode,
-        currentVersionName: nativeCaps?.versionName || BUNDLED_APK_VERSION_NAME,
-        availableVersionCode: availCode,
-        availableVersionName: availName,
-        releaseNotes: notes,
-        downloadUrl: dlUrl,
-        updateAvailable: isNewer,
         error: '',
       });
 
-      if (isNewer && prefs.appUpdateAlerts) {
+      if (evaluated.updateAvailable && prefs.appUpdateAlerts && evaluated.downloadUrl) {
         enqueueNotifications([
           {
-            id: `app:update:${availCode}`,
+            id: `app:update:${evaluated.availableVersionCode}`,
             category: NOTIFICATION_CATEGORIES.APP_UPDATES,
             title: 'Android App Update Available',
-            body: `${availName} is available (installed build ${currCode}). Tap to review & download.`,
+            body: `${evaluated.availableVersionName} (build ${evaluated.availableVersionCode}) is available. Tap to review & download.`,
             publicTitle: 'App Update Available',
             publicBody: 'A newer KLAttendly Android release is available.',
             createdAtMs: Date.now(),
             read: false,
             targetView: 'settings',
-            releaseUrl: dlUrl,
+            releaseUrl: evaluated.downloadUrl,
           },
         ]);
       }
-    } catch (e) {
+    } catch {
       setAppUpdate((prev) => ({
         ...prev,
+        state: 'error',
+        statusText: 'Unable to check for updates. Please retry.',
         checked: true,
         checking: false,
-        error: e instanceof Error ? e.message : 'Unable to check GitHub releases right now.',
+        error: 'Unable to check for updates. Please retry.',
       }));
     }
   }, [nativeCaps, prefs.appUpdateAlerts, enqueueNotifications]);

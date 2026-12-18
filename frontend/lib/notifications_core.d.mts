@@ -157,4 +157,22 @@ export declare function formatRelativeNotificationTime(
 ): string;
 
 export declare function parseReleaseVersionCode(tagName: string): number;
+export declare function evaluateAppUpdateManifest(input: {
+  manifest: Record<string, unknown> | null;
+  installedVersionCode?: number | null;
+  installedVersionName?: string | null;
+}): {
+  state: 'no_release' | 'latest' | 'available';
+  statusText: string;
+  installedVersionCode: number | null;
+  installedVersionName: string | null;
+  availableVersionCode: number | null;
+  availableVersionName: string | null;
+  releaseDate: string | null;
+  releaseNotes: string;
+  downloadUrl: string | null;
+  sha256: string | null;
+  signingIdentity: string;
+  updateAvailable: boolean;
+};
 export declare function hashAccountScope(studentId: string): string;

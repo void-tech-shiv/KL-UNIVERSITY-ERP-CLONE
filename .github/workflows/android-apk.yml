@@ -75,9 +75,35 @@ jobs:
         run: |
           set -euo pipefail
           TAG="attendly-debug-${GITHUB_RUN_NUMBER}"
+          APK_PATH="android/app/build/outputs/apk/debug/KLAttendly.apk"
+          SHA256="$(sha256sum "${APK_PATH}" | awk '{print $1}')"
+          V_CODE="$(grep -E 'versionCode\s+[0-9]+' android/app/build.gradle | head -n1 | grep -oE '[0-9]+')"
+          V_NAME="$(grep -E "versionName\s*=?\s*'[^']+'" android/app/build.gradle | tail -n1 | sed -E "s/.*'([^']+)'.*/\1/")"
+          RELEASE_DATE="$(date -u +%Y-%m-%d)"
+          NOTES="Android ${V_NAME} (build ${V_CODE}) debug release."
           gh release create "${TAG}" \
-            "android/app/build/outputs/apk/debug/KLAttendly.apk" \
-            --title "KLAttendly Android build ${GITHUB_RUN_NUMBER}" \
-            --notes "Unofficial Android v0.7.1 debug build with liquid-glass navigation and all six hosted Attendly views. Not a Google Play release." \
+            "${APK_PATH}" \
+            --title "KLAttendly Android ${V_NAME} (build ${V_CODE})" \
+            --notes "${NOTES}" \
             --prerelease \
             --target "${GITHUB_SHA}"
+
+          cat > frontend/public/update.json <<EOF
+          {
+            "status": "available",
+            "versionName": "${V_NAME}",
+            "versionCode": ${V_CODE},
+            "downloadUrl": "https://github.com/void-tech-shiv/ERP/releases/download/${TAG}/KLAttendly.apk",
+            "releaseDate": "${RELEASE_DATE}",
+            "releaseNotes": "${NOTES}",
+            "sha256": "${SHA256}",
+            "signingIdentity": "KLAttendly CI Debug Signing"
+          }
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/public/update.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update APK release manifest (${TAG})"
+            git push origin HEAD:main
+          fi

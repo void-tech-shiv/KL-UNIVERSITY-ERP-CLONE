@@ -9,6 +9,7 @@ import {
   CLASS_REMINDER_INTERVALS,
   DEFAULT_NOTIFICATION_PREFS,
   detectAcademicSyncChanges,
+  evaluateAppUpdateManifest,
   evaluateAttendanceThresholdAlerts,
   groupNotificationsByDay,
   hashAccountScope,
@@ -220,4 +221,64 @@ test('daily briefing, quiet hours, grouping, deduplication, and account isolatio
   assert.match(workspaceSrc, /clearAccountNotificationState\(studentId\)/);
   const hookSrc = readFileSync(new URL('../lib/client/use_notifications.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(hookSrc, /setInterval\(/);
+  assert.doesNotMatch(hookSrc, /BUNDLED_APK_VERSION|api\.github\.com/);
+  assert.match(hookSrc, /\/update\.json/);
+});
+
+test('APK update manifest checker validates versionCode, HTTPS URL, sha256, and handles missing releases cleanly', () => {
+  // Missing / 404 / no_release returns clean state without throwing
+  const noRel = evaluateAppUpdateManifest({
+    manifest: { status: 'no_release', versionName: null, versionCode: null, downloadUrl: null },
+    installedVersionCode: 9,
+    installedVersionName: '0.7.1',
+  });
+  assert.equal(noRel.state, 'no_release');
+  assert.equal(noRel.statusText, 'No published release available.');
+  assert.equal(noRel.updateAvailable, false);
+
+  // Older installed APK build sees newer verified manifest
+  const manifestV10 = {
+    status: 'available',
+    versionName: '0.8.0',
+    versionCode: 10,
+    downloadUrl: 'https://github.com/void-tech-shiv/ERP/releases/download/attendly-debug-10/KLAttendly.apk',
+    releaseDate: '2026-12-18',
+    releaseNotes: 'Restored Android dock and V6 notifications.',
+    sha256: 'a'.repeat(64),
+    signingIdentity: 'KLAttendly CI Debug Signing',
+  };
+  const updAvail = evaluateAppUpdateManifest({
+    manifest: manifestV10,
+    installedVersionCode: 9,
+    installedVersionName: '0.7.1',
+  });
+  assert.equal(updAvail.state, 'available');
+  assert.equal(updAvail.statusText, 'New update available.');
+  assert.equal(updAvail.updateAvailable, true);
+  assert.equal(updAvail.availableVersionName, '0.8.0');
+
+  // Matching or newer build shows latest
+  const updLatest = evaluateAppUpdateManifest({
+    manifest: manifestV10,
+    installedVersionCode: 10,
+    installedVersionName: '0.8.0',
+  });
+  assert.equal(updLatest.state, 'latest');
+  assert.equal(updLatest.statusText, 'You are using the latest version.');
+  assert.equal(updLatest.updateAvailable, false);
+
+  // Rejects insecure http URL or malformed sha256
+  const badUrl = evaluateAppUpdateManifest({
+    manifest: { ...manifestV10, downloadUrl: 'http://evil.example/app.apk' },
+    installedVersionCode: 9,
+    installedVersionName: '0.7.1',
+  });
+  assert.equal(badUrl.state, 'no_release');
+
+  const badSha = evaluateAppUpdateManifest({
+    manifest: { ...manifestV10, sha256: 'not-valid-hex' },
+    installedVersionCode: 9,
+    installedVersionName: '0.7.1',
+  });
+  assert.equal(badSha.state, 'no_release');
 });
