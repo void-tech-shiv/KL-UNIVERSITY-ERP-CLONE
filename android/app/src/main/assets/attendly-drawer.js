@@ -6,7 +6,18 @@
   window.__attendlyMobileDrawer = true;
 
   const root = document.documentElement;
-  const tabs = ['Overview', 'Timetable', 'Attendance', 'Bunk Planner', 'Internal Marks', 'CGPA', 'Exam Seating', 'Fee Payments', 'Profile', 'Settings'];
+  const preferredOrder = [
+    'Overview',
+    'Timetable',
+    'Attendance',
+    'Bunk Planner',
+    'Internal Marks',
+    'CGPA',
+    'Exam Seating',
+    'Fee Payments',
+    'Profile',
+    'Settings',
+  ];
   const appearanceKey = 'klattendly.appearance.v1';
   const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
   const byName = name => '.at-side-nav button[data-kl-tab="' + name + '"]';
@@ -77,8 +88,9 @@
       const label = button.querySelector('span:not(.at-nav-active-dot):not(.at-beta-badge)');
       return label ? label.textContent.trim() : '';
     });
-    // Leave the hosted navigation intact if the upstream layout has changed.
-    if (!active || buttons.length !== tabs.length || !tabs.every(name => names.includes(name))) {
+    // Mount flexibly across hosted builds (e.g., 9 or 10 tabs) as long as core navigation exists.
+    const hasCoreTabs = buttons.length >= 5 && names.includes('Overview') && names.includes('Settings');
+    if (!active || !hasCoreTabs) {
       app.removeAttribute('data-kl-dock');
       lastActive = null;
       return;
@@ -89,7 +101,8 @@
         button.dataset.klTab = name;
         button.setAttribute('aria-label', name);
         button.title = name;
-        button.style.order = String(tabs.indexOf(name));
+        const knownOrder = preferredOrder.indexOf(name);
+        button.style.order = String(knownOrder >= 0 ? knownOrder : preferredOrder.length + i);
       }
       if (button.hasAttribute('data-kl-selected') !== (button === active)) {
         if (button === active) button.setAttribute('data-kl-selected', '');
@@ -149,13 +162,22 @@
     queued = true;
     requestAnimationFrame(() => { queued = false; refresh(); });
   }
+
   if (typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) schedule();
-    }, { passive: true });
+    });
   }
-  new MutationObserver(schedule).observe(document.body, {
-    childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current', 'style', 'class']
+
+  if (document.body) refresh();
+  else if (typeof document.addEventListener === 'function') {
+    document.addEventListener('DOMContentLoaded', refresh, { once: true });
+  }
+
+  new MutationObserver(schedule).observe(root, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['aria-current', 'class'],
   });
-  refresh();
 })();

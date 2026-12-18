@@ -663,6 +663,110 @@ export function parseReleaseVersionCode(tagName) {
   return m ? Number(m[1]) : 0;
 }
 
+function isApprovedDownloadUrl(url) {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const u = new URL(trimmed, 'https://klcampus.codedev.co.in');
+    if (u.protocol !== 'https:' && u.hostname !== 'localhost') return false;
+    return (
+      u.hostname === 'github.com' ||
+      u.hostname === 'objects.githubusercontent.com' ||
+      u.hostname === 'klcampus.codedev.co.in' ||
+      u.hostname === 'localhost'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isValidSha256(hash) {
+  if (!hash) return true; // Optional unless supplied; if supplied must be strict 64-hex
+  return /^[a-f0-9]{64}$/i.test(String(hash).trim());
+}
+
+/**
+ * Evaluate public `/update.json` manifest against native installed package version metadata.
+ * Handles missing/404 manifests cleanly as 'no_release' rather than throwing session errors.
+ */
+export function evaluateAppUpdateManifest({
+  manifest,
+  installedVersionCode = null,
+  installedVersionName = null,
+}) {
+  const hasNativeVersion =
+    Number.isSafeInteger(installedVersionCode) && Number(installedVersionCode) > 0;
+
+  if (!manifest || typeof manifest !== 'object') {
+    return {
+      state: 'no_release',
+      statusText: 'No published release available.',
+      installedVersionCode: hasNativeVersion ? Number(installedVersionCode) : null,
+      installedVersionName: hasNativeVersion ? String(installedVersionName || '') : null,
+      availableVersionCode: null,
+      availableVersionName: null,
+      releaseDate: null,
+      releaseNotes: '',
+      downloadUrl: null,
+      sha256: null,
+      signingIdentity: '',
+      updateAvailable: false,
+    };
+  }
+
+  const m = manifest;
+  const code = Number(m.versionCode);
+  const name = typeof m.versionName === 'string' ? m.versionName.trim() : '';
+  const url = typeof m.downloadUrl === 'string' ? m.downloadUrl.trim() : '';
+  const sha = typeof m.sha256 === 'string' ? m.sha256.trim() : null;
+
+  if (
+    m.status === 'no_release' ||
+    !Number.isSafeInteger(code) ||
+    code <= 0 ||
+    !name ||
+    !isApprovedDownloadUrl(url) ||
+    !isValidSha256(sha)
+  ) {
+    return {
+      state: 'no_release',
+      statusText: 'No published release available.',
+      installedVersionCode: hasNativeVersion ? Number(installedVersionCode) : null,
+      installedVersionName: hasNativeVersion ? String(installedVersionName || '') : null,
+      availableVersionCode: null,
+      availableVersionName: null,
+      releaseDate: null,
+      releaseNotes: '',
+      downloadUrl: null,
+      sha256: null,
+      signingIdentity: typeof m.signingIdentity === 'string' ? m.signingIdentity : '',
+      updateAvailable: false,
+    };
+  }
+
+  const updateAvailable = hasNativeVersion ? code > Number(installedVersionCode) : false;
+
+  return {
+    state: updateAvailable ? 'available' : hasNativeVersion ? 'latest' : 'available',
+    statusText: !hasNativeVersion
+      ? `Latest published APK: v${name} (build ${code})`
+      : updateAvailable
+        ? 'New update available.'
+        : 'You are using the latest version.',
+    installedVersionCode: hasNativeVersion ? Number(installedVersionCode) : null,
+    installedVersionName: hasNativeVersion ? String(installedVersionName || '') : null,
+    availableVersionCode: code,
+    availableVersionName: name,
+    releaseDate: typeof m.releaseDate === 'string' ? m.releaseDate : null,
+    releaseNotes: typeof m.releaseNotes === 'string' ? m.releaseNotes.trim() : '',
+    downloadUrl: url,
+    sha256: sha,
+    signingIdentity: typeof m.signingIdentity === 'string' ? m.signingIdentity : '',
+    updateAvailable,
+  };
+}
+
 /** Deterministic non-PII storage suffix so raw university IDs are not used directly in keys. */
 export function hashAccountScope(studentId) {
   const s = String(studentId || '').trim();

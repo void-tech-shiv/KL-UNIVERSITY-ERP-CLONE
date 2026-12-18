@@ -95,9 +95,21 @@ test('original site navigation survives an unexpected menu', () => {
   const { state, buttons, app } = fixture();
   state.signedIn = true;
   state.update();
-  buttons.pop();
+  assert.equal(app.dataset.klDock, 'Overview');
+  // Hosted build with 9 tabs (omitting Bunk Planner) still mounts dock dynamically!
+  buttons.splice(3, 1);
+  state.update();
+  assert.equal(app.dataset.klDock, 'Overview');
+  // Genuinely unrecognized / broken menu (< 5 items) backs off cleanly
+  buttons.length = 3;
   state.update();
   assert.equal(app.dataset.klDock, undefined);
+});
+
+test('fallback web mobile dock is only hidden when native Android dock mounts', () => {
+  const themeCss = readFileSync(new URL('../app/src/main/assets/attendly-theme.css', import.meta.url), 'utf8');
+  assert.match(themeCss, /\[data-kl-dock\]\s*\.at-mobile-dock/);
+  assert.doesNotMatch(themeCss, /\[data-kl-glass\]\s*\.at-mobile-dock/);
 });
 
 test('ring uses the rendered percentage and clears when data disappears', () => {
@@ -220,4 +232,60 @@ test('Android native notifications implement 6 channels, BootReceiver, runtime p
   assert.match(java, /cancelAllNotifications/);
   assert.match(java, /__attendlyOpenNotificationTarget/);
   assert.match(java, /AttendlyNotificationHelper\.cancelAllForLogout/);
+});
+
+test('APK bottom dock mounts even when hosted nav omits Download Android App or adds new tabs, and CSS preserves fallback dock', () => {
+  const hostedNames = ['Overview', 'Timetable', 'Attendance', 'Bunk Planner', 'Internal Marks', 'CGPA', 'Exam Seating', 'Fee Payments', 'Profile', 'Settings'];
+  const state = { index: 0 };
+  const buttons = hostedNames.map((name, i) => ({
+    dataset: {}, style: {}, attrs: new Map(), icons: [],
+    querySelector(selector) {
+      return selector === '.kl-icon' ? this.icons[0] : { textContent: name };
+    },
+    prepend(value) { this.icons.push(value); },
+    getAttribute(key) {
+      return key === 'aria-current' && state.index === i ? 'page' : this.attrs.get(key);
+    },
+    setAttribute(key, value) { this.attrs.set(key, value); },
+    removeAttribute(key) { this.attrs.delete(key); },
+    hasAttribute(key) { return this.attrs.has(key); },
+    click() { state.index = i; },
+  }));
+  const app = {
+    dataset: {},
+    querySelectorAll: () => buttons,
+    removeAttribute(key) { if (key === 'data-kl-dock') delete this.dataset.klDock; },
+    querySelector: () => null,
+  };
+  const doc = {
+    documentElement: { dataset: {} },
+    body: {},
+    querySelector: () => app,
+    createElementNS: () => ({ setAttribute() {}, appendChild() {} }),
+  };
+  const win = { matchMedia: () => ({ matches: false }), scrollTo() {} };
+  const ctx = vm.createContext({
+    document: doc,
+    window: win,
+    location: { origin: 'https://klcampus.codedev.co.in' },
+    requestAnimationFrame: cb => cb(),
+    MutationObserver: class { observe() {} },
+  });
+  vm.runInContext(script, ctx);
+
+  assert.equal(app.dataset.klDock, 'Overview');
+  assert.equal(buttons[0].dataset.klTab, 'Overview');
+  assert.equal(buttons[buttons.length - 1].dataset.klTab, 'Settings');
+
+  const themeCss = readFileSync(new URL('../app/src/main/assets/attendly-theme.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(themeCss, /\[data-kl-glass\]\s+\.at-mobile-dock/);
+  assert.match(themeCss, /\[data-kl-dock\]\s+\.at-mobile-dock/);
+
+  const mainJava = readFileSync(
+    new URL('../app/src/main/java/in/voidtech/attendly/MainActivity.java', import.meta.url),
+    'utf8',
+  );
+  assert.match(mainJava, /getPackageManager\(\)\.getPackageInfo/);
+  assert.match(mainJava, /\\"versionName\\":%s/);
+  assert.match(mainJava, /\\"versionCode\\":%d/);
 });

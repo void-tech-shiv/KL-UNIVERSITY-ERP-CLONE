@@ -357,15 +357,30 @@ export const NotificationSettingsSection = memo(function NotificationSettingsSec
               <Download size={14} /> Android APK Version &amp; Updates
             </strong>
             <small>
-              Current version: {appUpdate.currentVersionName} (build {appUpdate.currentVersionCode})
-              {appUpdate.checked && appUpdate.availableVersionName
-                ? ` · Latest release: ${appUpdate.availableVersionName}`
-                : ''}
+              {nativeCaps?.isAndroidApk && appUpdate.currentVersionName
+                ? `Installed version: ${appUpdate.currentVersionName} (build ${appUpdate.currentVersionCode})`
+                : 'Installed version: Available inside KLAttendly Android APK'}
             </small>
-            {appUpdate.releaseNotes && (
-              <p className="at-notif-release-notes">{appUpdate.releaseNotes}</p>
+            <small className="at-notif-update-status">
+              Status: <strong>{appUpdate.statusText}</strong>
+            </small>
+            {appUpdate.availableVersionName && appUpdate.availableVersionCode && (
+              <small>
+                Latest version: {appUpdate.availableVersionName} (build {appUpdate.availableVersionCode})
+                {appUpdate.releaseDate ? ` · Released ${appUpdate.releaseDate}` : ''}
+              </small>
             )}
-            {appUpdate.error && <p className="at-notif-update-err">{appUpdate.error}</p>}
+            {appUpdate.releaseNotes && (
+              <p className="at-notif-release-notes">
+                <strong>What&apos;s new:</strong> {appUpdate.releaseNotes}
+              </p>
+            )}
+            {(appUpdate.sha256 || appUpdate.signingIdentity) && appUpdate.downloadUrl && (
+              <small className="at-notif-integrity">
+                {appUpdate.signingIdentity ? `Signer: ${appUpdate.signingIdentity}` : ''}
+                {appUpdate.sha256 ? ` · SHA-256: ${appUpdate.sha256.slice(0, 16)}…` : ''}
+              </small>
+            )}
           </div>
           <div className="at-notif-update-btns">
             <button
@@ -374,16 +389,18 @@ export const NotificationSettingsSection = memo(function NotificationSettingsSec
               disabled={appUpdate.checking}
               onClick={onCheckAppUpdate}>
               <RefreshCw size={14} className={appUpdate.checking ? 'at-spin-icon' : ''} />
-              {appUpdate.checking ? 'Checking…' : 'Check for Update'}
+              {appUpdate.checking ? 'Checking for updates...' : 'Check for Update'}
             </button>
-            <a
-              href={appUpdate.downloadUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="at-btn at-btn-primary">
-              <ExternalLink size={14} />
-              Download APK
-            </a>
+            {appUpdate.updateAvailable && appUpdate.downloadUrl && (
+              <a
+                href={appUpdate.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="at-btn at-btn-primary">
+                <ExternalLink size={14} />
+                Download Update
+              </a>
+            )}
           </div>
         </div>
         <p className="at-notif-privacy-footnote">
@@ -393,8 +410,8 @@ export const NotificationSettingsSection = memo(function NotificationSettingsSec
           <span>
             Notification history is stored locally per authenticated account, clears on logout, and
             uses <Info size={12} style={{ display: 'inline', verticalAlign: 'middle' }} /> the{' '}
-            <strong>{target}%</strong> Attendance Target configured above. APK updates always require
-            manual download &amp; consent.
+            <strong>{target}%</strong> Attendance Target configured above. APK updates verify manifest
+            metadata and always require user download &amp; install consent.
           </span>
         </p>
       </div>
