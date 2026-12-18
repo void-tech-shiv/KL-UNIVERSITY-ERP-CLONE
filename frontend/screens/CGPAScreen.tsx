@@ -82,7 +82,17 @@ export default memo(function CGPAScreen() {
           },
         );
         if (!validReport(payload)) throw new Error('ERP returned an unexpected CGPA format.');
-        if (!controller.signal.aborted) setReport(payload);
+        if (!controller.signal.aborted) {
+          setReport(payload);
+          if (typeof window !== 'undefined') {
+            const fp = `${payload.cgpa}:${payload.courses.length}:${payload.obtainedCredits}`;
+            window.dispatchEvent(
+              new CustomEvent('attendly:sync-snapshot', {
+                detail: { domain: 'cgpa', summary: { fingerprint: fp } },
+              }),
+            );
+          }
+        }
       } catch (e) {
         if (!controller.signal.aborted)
           setError(e instanceof Error ? e.message : 'Unable to fetch CGPA.');

@@ -143,6 +143,18 @@ export default memo(function FeePaymentsScreen({
         if (controller.signal.aborted || feeOwnerRef.current !== studentId) return;
         setFeeReport(res);
         setFeeImportError('');
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('attendly:sync-snapshot', {
+              detail: {
+                domain: 'fees',
+                summary: {
+                  fingerprint: `${res.summary?.totalPayableMinor ?? 0}:${res.summary?.totalPaidMinor ?? 0}:${res.summary?.totalOutstandingMinor ?? 0}`,
+                },
+              },
+            }),
+          );
+        }
       })
       .catch((err) => {
         if (controller.signal.aborted || feeOwnerRef.current !== studentId) return;

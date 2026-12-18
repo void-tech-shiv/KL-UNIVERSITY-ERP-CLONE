@@ -172,3 +172,52 @@ test('APK navigation ignores sibling BETA badge span and themes Internal Marks B
   assert.match(themeCss, /\.at-beta-badge/);
   assert.match(themeCss, /\.at-marks-beta-notice/);
 });
+
+test('Android native notifications implement 6 channels, BootReceiver, runtime permissions, and logout cancellation', () => {
+  const manifest = readFileSync(new URL('../app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  const helper = readFileSync(
+    new URL('../app/src/main/java/in/voidtech/attendly/AttendlyNotificationHelper.java', import.meta.url),
+    'utf8',
+  );
+  const receiver = readFileSync(
+    new URL('../app/src/main/java/in/voidtech/attendly/AttendlyNotificationReceiver.java', import.meta.url),
+    'utf8',
+  );
+  const java = readFileSync(
+    new URL('../app/src/main/java/in/voidtech/attendly/MainActivity.java', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(manifest, /android\.permission\.POST_NOTIFICATIONS/);
+  assert.match(manifest, /android\.permission\.RECEIVE_BOOT_COMPLETED/);
+  assert.match(manifest, /AttendlyNotificationReceiver/);
+  assert.match(manifest, /android\.intent\.action\.BOOT_COMPLETED/);
+  assert.match(manifest, /android\.intent\.action\.TIMEZONE_CHANGED/);
+
+  for (const chName of [
+    'Class Reminders',
+    'Exam Alerts',
+    'Attendance Alerts',
+    'Academic Updates',
+    'Fee Reminders',
+    'App Updates',
+  ]) {
+    assert.match(helper, new RegExp(chName));
+  }
+  assert.match(helper, /VISIBILITY_PRIVATE/);
+  assert.match(helper, /setPublicVersion/);
+  assert.match(helper, /cancelAllForLogout/);
+  assert.match(helper, /canScheduleExactAlarms/);
+  assert.match(helper, /setAndAllowWhileIdle/);
+  assert.doesNotMatch(helper, /startForeground/);
+
+  assert.match(receiver, /ACTION_FIRE_REMINDER/);
+  assert.match(receiver, /rescheduleFromStorage/);
+  assert.match(java, /getNotificationCapabilitiesJson/);
+  assert.match(java, /requestNotificationPermission/);
+  assert.match(java, /showNativeNotification/);
+  assert.match(java, /syncScheduledReminders/);
+  assert.match(java, /cancelAllNotifications/);
+  assert.match(java, /__attendlyOpenNotificationTarget/);
+  assert.match(java, /AttendlyNotificationHelper\.cancelAllForLogout/);
+});

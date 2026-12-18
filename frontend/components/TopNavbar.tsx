@@ -2,15 +2,17 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen, Moon, RefreshCw, Search, Sun, X,
+  Bell, BookOpen, Moon, RefreshCw, Search, Sun, X,
 } from 'lucide-react';
 import type { Course } from '../lib/calculator';
+import type { AppNotificationItem } from '../lib/notifications';
 import {
   WORKSPACE_NAV_ITEMS,
   type MainWorkspaceTabId,
 } from '../lib/client/mobile_navigation';
 import { useDebouncedValue } from '../lib/client/use_debounced_value';
 import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
+import { NotificationCenter } from './NotificationCenter';
 import { AvatarMedia } from './profile/ProfileAvatar';
 import { useTheme } from './ThemeProvider';
 
@@ -64,6 +66,13 @@ export const TopNavbar = memo(function TopNavbar({
   onNavigate,
   onRefresh,
   onSelectCourse,
+  notifications = [],
+  unreadNotifications = 0,
+  notificationsEnabled = true,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
+  onDeleteNotification,
+  onClearNotifications,
 }: {
   greeting?: string;
   greetingName?: string;
@@ -76,24 +85,47 @@ export const TopNavbar = memo(function TopNavbar({
   onNavigate: (tab: WorkspaceTab) => void;
   onRefresh?: () => void;
   onSelectCourse?: (code: string) => void;
+  notifications?: readonly AppNotificationItem[];
+  unreadNotifications?: number;
+  notificationsEnabled?: boolean;
+  onMarkNotificationRead?: (id: string) => void;
+  onMarkAllNotificationsRead?: () => void;
+  onDeleteNotification?: (id: string) => void;
+  onClearNotifications?: () => void;
 }) {
   const { resolved, toggle } = useTheme();
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query, 150);
   const [open, setOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement | null>(null);
+  const notifRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onPointerDown = (event: MouseEvent) => {
       if (searchRef.current && !searchRef.current.contains(event.target as Node)) {
         setOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotifOpen(false);
+      }
     };
-    const onCloseDropdown = () => setOpen(false);
+    const onCloseDropdown = () => {
+      setOpen(false);
+      setNotifOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        setNotifOpen(false);
+      }
+    };
     document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
     window.addEventListener('attendly:close-dropdown', onCloseDropdown);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('attendly:close-dropdown', onCloseDropdown);
     };
   }, []);
@@ -223,6 +255,47 @@ export const TopNavbar = memo(function TopNavbar({
             <RefreshCw size={16} className={busy ? 'at-spin-icon' : ''} />
           </button>
         )}
+
+        <div
+          className="at-notif-anchor"
+          ref={notifRef}
+          data-dropdown-open={notifOpen ? 'true' : 'false'}>
+          <button
+            type="button"
+            className={'at-top-icon-btn at-notif-bell-btn ' + (notifOpen ? 'is-open' : '')}
+            onClick={() => {
+              setOpen(false);
+              setNotifOpen((prev) => !prev);
+            }}
+            aria-label={
+              unreadNotifications > 0
+                ? `Notifications (${unreadNotifications} unread)`
+                : 'Notifications'
+            }
+            aria-expanded={notifOpen}
+            title="Notifications">
+            <Bell size={16} />
+            {unreadNotifications > 0 && (
+              <span className="at-notif-badge" aria-hidden="true">
+                {unreadNotifications > 9 ? '9+' : unreadNotifications}
+              </span>
+            )}
+          </button>
+
+          <NotificationCenter
+            open={notifOpen}
+            notifications={notifications}
+            unreadCount={unreadNotifications}
+            masterEnabled={notificationsEnabled}
+            onClose={() => setNotifOpen(false)}
+            onMarkRead={(id) => onMarkNotificationRead?.(id)}
+            onMarkAllRead={() => onMarkAllNotificationsRead?.()}
+            onDelete={(id) => onDeleteNotification?.(id)}
+            onClearAll={() => onClearNotifications?.()}
+            onOpenSettings={() => onNavigate('settings')}
+            onNavigateTarget={onNavigate}
+          />
+        </div>
 
         <button
           type="button"
