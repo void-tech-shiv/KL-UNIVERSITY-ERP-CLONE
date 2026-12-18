@@ -1,4 +1,5 @@
-name: Attendly Mobile CI
+name: Attendly Flutter CI
+
 on:
   push:
     branches: [main, 'android/liquid-glass']
@@ -9,21 +10,26 @@ on:
     paths:
       - 'mobile/**'
       - '.github/workflows/mobile-ci.yml'
+
+permissions: {}
+
 jobs:
-  mobile-check:
-    name: Expo TypeScript and security tests
+  flutter-check:
+    name: Flutter analyze and unit/widget tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: subosito/flutter-action@v2
         with:
-          node-version: '22'
-      - name: Install mobile dependencies
-        run: npm install --no-audit --no-fund
-      - name: Verify TypeScript and URL policies
-        run: npm run check
-      - name: Verify Expo package compatibility
-        run: npx expo install --check
+          flutter-version: '3.50.3'
+          channel: 'stable'
+          cache: true
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-0
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test -r expanded
