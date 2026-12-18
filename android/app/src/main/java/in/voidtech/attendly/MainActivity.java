@@ -37,6 +37,8 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -72,6 +74,15 @@ public class MainActivity extends ComponentActivity {
     private long jankFrames = 0L;
     private double accumulatedFrameMs = 0.0;
     private boolean frameSamplerRunning = false;
+    private volatile String pendingDeepLinkTarget = null;
+    private final ActivityResultLauncher<String> notificationPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (browser != null) {
+                    runOnUiThread(() -> browser.evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('attendly:native-permission',{detail:{granted:" + granted + "}}));",
+                            null));
+                }
+            });
     private final Runnable resetIdleRefreshRunnable = () -> applyRefreshRatePreference(false);
     private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
         @Override
@@ -113,6 +124,7 @@ public class MainActivity extends ComponentActivity {
 
         @JavascriptInterface
         public void onSessionCleared() {
+            AttendlyNotificationHelper.cancelAllForLogout(getApplicationContext());
             runOnUiThread(() -> {
                 lastRootBackAtMs = 0L;
                 if (exitToast != null) {
@@ -121,6 +133,108 @@ public class MainActivity extends ComponentActivity {
                 }
                 if (browser != null) {
                     browser.clearHistory();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getNotificationCapabilitiesJson() {
+            boolean granted = AttendlyNotificationHelper.hasNotificationPermission(getApplicationContext());
+            boolean batteryIgnored = AttendlyNotificationHelper.isIgnoringBatteryOptimizations(getApplicationContext());
+            boolean exactAlarm = AttendlyNotificationHelper.canScheduleExactAlarms(getApplicationContext());
+            String versionName = "0.7.1";
+            int versionCode = 9;
+            try {
+                android.content.pm.PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (pInfo != null) {
+                    if (pInfo.versionName != null) versionName = pInfo.versionName;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        versionCode = (int) pInfo.getLongVersionCode();
+                    } else {
+                        versionCode = pInfo.versionCode;
+                    }
+                }
+            } catch (Exception ignored) {
+                // Keep default version fallback.
+            }
+            return String.format(
+                    java.util.Locale.US,
+                    "{\"isAndroidApk\":true,\"sdkInt\":%d,\"granted\":%s,\"batteryOptimized\":%s,\"canScheduleExactAlarms\":%s,\"versionCode\":%d,\"versionName\":%s}",
+                    Build.VERSION.SDK_INT,
+                    granted,
+                    !batteryIgnored,
+                    exactAlarm,
+                    versionCode,
+                    JSONObject.quote(versionName));
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runOnUiThread(() -> {
+                    if (AttendlyNotificationHelper.hasNotificationPermission(getApplicationContext())) {
+                        if (browser != null) {
+                            browser.evaluateJavascript(
+                                    "window.dispatchEvent(new CustomEvent('attendly:native-permission',{detail:{granted:true}}));",
+                                    null);
+                        }
+                    } else {
+                        notificationPermissionLauncher.launch("android.permission.POST_NOTIFICATIONS");
+                    }
+                });
+            } else if (browser != null) {
+                runOnUiThread(() -> browser.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('attendly:native-permission',{detail:{granted:true}}));",
+                        null));
+            }
+        }
+
+        @JavascriptInterface
+        public void showNativeNotification(String payloadJson) {
+            try {
+                JSONObject obj = new JSONObject(payloadJson);
+                AttendlyNotificationHelper.showNotification(
+                        getApplicationContext(),
+                        obj.optString("id", "instant"),
+                        obj.optString("category", AttendlyNotificationHelper.CH_ACADEMIC),
+                        obj.optString("title", "KLAttendly"),
+                        obj.optString("body", ""),
+                        obj.optString("publicTitle", "KLAttendly Notification"),
+                        obj.optString("publicBody", "Open KLAttendly to view details."),
+                        obj.optString("targetView", "overview"),
+                        obj.optBoolean("lockScreenPrivacy", true),
+                        obj.optBoolean("sound", true),
+                        obj.optBoolean("vibration", true));
+            } catch (Exception ignored) {
+                // Ignore malformed payloads cleanly.
+            }
+        }
+
+        @JavascriptInterface
+        public void syncScheduledReminders(String payloadJson) {
+            AttendlyNotificationHelper.syncScheduledReminders(getApplicationContext(), payloadJson);
+        }
+
+        @JavascriptInterface
+        public void cancelAllNotifications() {
+            AttendlyNotificationHelper.cancelAllForLogout(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void openAppNotificationSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        intent.setAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    } else {
+                        intent.setAction(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        intent.setData(Uri.fromParts("package", getPackageName(), null));
+                    }
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                    // Settings screen unavailable on device.
                 }
             });
         }
@@ -391,6 +505,8 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AttendlyNotificationHelper.ensureChannels(this);
+        captureDeepLink(getIntent());
         preloadAssetsAsync();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
 
@@ -478,6 +594,7 @@ public class MainActivity extends ComponentActivity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 installMobileSkin(view, url);
+                dispatchPendingDeepLink();
                 CookieManager.getInstance().flush();
             }
 
@@ -546,6 +663,34 @@ public class MainActivity extends ComponentActivity {
         }
         CookieManager.getInstance().flush();
         super.onPause();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureDeepLink(intent);
+        dispatchPendingDeepLink();
+    }
+
+    private void captureDeepLink(Intent intent) {
+        if (intent == null) return;
+        String target = intent.getStringExtra(AttendlyNotificationHelper.EXTRA_TARGET_VIEW);
+        if (target != null && !target.trim().isEmpty()) {
+            pendingDeepLinkTarget = target.trim();
+        }
+    }
+
+    private void dispatchPendingDeepLink() {
+        String target = pendingDeepLinkTarget;
+        if (target == null || browser == null) return;
+        String currentUrl = browser.getUrl();
+        Uri uri = currentUrl != null ? Uri.parse(currentUrl) : null;
+        if (uri == null || !inAppHost(uri.getHost())) return;
+        pendingDeepLinkTarget = null;
+        browser.evaluateJavascript(
+                "if(typeof window.__attendlyOpenNotificationTarget==='function'){window.__attendlyOpenNotificationTarget(" + JSONObject.quote(target) + ");}",
+                null);
     }
 
     @Override

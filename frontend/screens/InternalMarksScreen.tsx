@@ -172,6 +172,19 @@ export default memo(function InternalMarksScreen({
         setLoadingDetailIds({});
         setReport(res);
         setImportError('');
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('attendly:sync-snapshot', {
+              detail: {
+                domain: 'internals',
+                summary: {
+                  publishedCount: res.summary?.publishedAssessments ?? 0,
+                  fingerprint: `${res.courses.length}:${res.summary?.publishedAssessments ?? 0}`,
+                },
+              },
+            }),
+          );
+        }
       })
       .catch((e) => {
         if (controller.signal.aborted || ownerRef.current !== studentId) return;

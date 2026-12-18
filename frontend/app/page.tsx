@@ -389,6 +389,8 @@ export default function Home() {
       // Import only after successful logout to avoid storing any ERP tokens in the browser.
       const { clearERP } = await import('../lib/client/erp_cache');
       await clearERP().catch(() => {});
+      const { clearAccountNotificationState } = await import('../lib/client/use_notifications');
+      clearAccountNotificationState(studentId);
       clearProfileSessionMemory();
       (window as unknown as { __attendlyNativeHost?: { onSessionCleared?: () => void } })
         .__attendlyNativeHost?.onSessionCleared?.();

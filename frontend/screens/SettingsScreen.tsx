@@ -7,6 +7,12 @@ import {
 } from 'lucide-react';
 import { useTheme, type PerformanceMode, type ThemeMode } from '../components/ThemeProvider';
 import { AvatarMedia } from '../components/profile/ProfileAvatar';
+import { NotificationSettingsSection } from '../components/settings/NotificationSettingsSection';
+import type {
+  AppUpdateInfo,
+  NativeNotificationCapabilities,
+} from '../lib/client/use_notifications';
+import type { NotificationPreferences } from '../lib/notifications';
 import {
   sanitizeStudentPreferences, type StudentPreferences,
 } from '../lib/client/student_preferences';
@@ -25,6 +31,17 @@ type Props = {
   onLogout?: () => void;
   loggingOut?: boolean;
   onSave: (prefs: StudentPreferences) => void;
+  notificationPrefs?: NotificationPreferences;
+  nativeNotificationCaps?: NativeNotificationCapabilities | null;
+  webNotificationPermission?: NotificationPermission | 'unsupported';
+  appUpdateInfo?: AppUpdateInfo;
+  onUpdateNotificationPrefs?: (
+    updater: (prev: NotificationPreferences) => NotificationPreferences,
+  ) => void;
+  onRequestNotificationPermission?: () => void;
+  onOpenNativeNotificationSettings?: () => void;
+  onSendTestNotification?: () => void;
+  onCheckAppUpdate?: () => void;
 };
 
 export default memo(function SettingsScreen({
@@ -40,6 +57,15 @@ export default memo(function SettingsScreen({
   onLogout,
   loggingOut = false,
   onSave,
+  notificationPrefs,
+  nativeNotificationCaps = null,
+  webNotificationPermission = 'default',
+  appUpdateInfo,
+  onUpdateNotificationPrefs,
+  onRequestNotificationPermission,
+  onOpenNativeNotificationSettings,
+  onSendTestNotification,
+  onCheckAppUpdate,
 }: Props) {
   const { mode, setMode, perfMode, setPerfMode } = useTheme();
   const [draft, setDraft] = useState<StudentPreferences>(preferences);
@@ -377,6 +403,21 @@ export default memo(function SettingsScreen({
         <Settings2 size={15} />
         University login, authentication and academic records are not changed by these settings.
       </div>
+
+      {notificationPrefs && onUpdateNotificationPrefs && appUpdateInfo && (
+        <NotificationSettingsSection
+          prefs={notificationPrefs}
+          target={target}
+          nativeCaps={nativeNotificationCaps}
+          webPermission={webNotificationPermission}
+          appUpdate={appUpdateInfo}
+          onUpdatePrefs={onUpdateNotificationPrefs}
+          onRequestPermission={() => onRequestNotificationPermission?.()}
+          onOpenNativeSettings={() => onOpenNativeNotificationSettings?.()}
+          onSendTestNotification={() => onSendTestNotification?.()}
+          onCheckAppUpdate={() => onCheckAppUpdate?.()}
+        />
+      )}
     </div>
   );
 });

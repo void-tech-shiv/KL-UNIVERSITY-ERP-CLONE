@@ -49,6 +49,10 @@ import { StatCard } from '../components/StatCard';
 import { attendanceTone, SubjectProgressCard } from '../components/SubjectProgressCard';
 import { useTheme } from '../components/ThemeProvider';
 import { TopNavbar, type WorkspaceTab } from '../components/TopNavbar';
+import {
+  clearAccountNotificationState,
+  useSmartNotifications,
+} from '../lib/client/use_notifications';
 import OverviewScreen, { type OverviewTimetableCache } from './OverviewScreen';
 
 const CGPAScreen = dynamic(() => import('./CGPAScreen'), {
@@ -607,11 +611,29 @@ export default function AttendanceWorkspace({
     [navigateTo],
   );
   const handleTimetableLoaded = useCallback(
-    (next: OverviewTimetableCache) => setOverviewTimetable({ ...next, studentId }),
+    (next: OverviewTimetableCache) => {
+      setOverviewTimetable({ ...next, studentId });
+      const fingerprint = `${next.key}:${next.value.classes.length}:${next.value.classes
+        .map((c) => `${c.day}:${c.period}:${c.courseCode || ''}:${c.component || ''}`)
+        .join('|')}`;
+      recordSyncSnapshotRef.current?.('timetable', { fingerprint });
+    },
     [studentId],
   );
   const handleSeatingLoaded = useCallback(
-    (records: ExamSeatItem[]) => setSeatingSnapshot({ studentId, records }),
+    (records: ExamSeatItem[]) => {
+      setSeatingSnapshot({ studentId, records });
+      recordSyncSnapshotRef.current?.('seating', {
+        refIds: records.map((r) => r.refId),
+        records: records.map((r) => ({
+          refId: r.refId,
+          courseCode: r.courseCode,
+          examDate: r.examDate,
+          examSlot: r.examSlot,
+          roomNo: r.roomNo,
+        })),
+      });
+    },
     [studentId],
   );
   const activePrefsRef = useRef(activePreferences);
@@ -815,6 +837,34 @@ export default function AttendanceWorkspace({
   const profilePhotoUrl = erpProfile?.photoUrl || null;
   const sidebarDisplayName = activePreferences.nickname || profileFullName || 'Student';
   const greetingName = activePreferences.nickname || profileFullName || 'Student';
+  const smartNotifs = useSmartNotifications({
+    studentId,
+    greetingName: greetingName === 'Student' ? '' : greetingName,
+    target,
+    courses: selectedDisplay?.courses || [],
+    courseNames,
+    timetable: overviewTimetable?.studentId === studentId ? overviewTimetable.value : null,
+    timetableLoadedAtMs: overviewTimetable?.studentId === studentId ? overviewTimetable.loadedAt : 0,
+    seating: seatingSnapshot?.studentId === studentId ? seatingSnapshot.records : null,
+    onNavigate: navigateTo,
+  });
+  const recordSyncSnapshotRef = useRef(smartNotifs.recordSyncSnapshot);
+  recordSyncSnapshotRef.current = smartNotifs.recordSyncSnapshot;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSyncSnapshot = (evt: Event) => {
+      const detail = (evt as CustomEvent<{
+        domain?: 'cgpa' | 'seating' | 'timetable' | 'internals' | 'fees';
+        summary?: Record<string, unknown>;
+      }>).detail;
+      if (detail?.domain && detail.summary) {
+        recordSyncSnapshotRef.current?.(detail.domain, detail.summary);
+      }
+    };
+    window.addEventListener('attendly:sync-snapshot', onSyncSnapshot);
+    return () => window.removeEventListener('attendly:sync-snapshot', onSyncSnapshot);
+  }, []);
   const termBadge =
     activePreferences.currentYear && activePreferences.currentSemester
       ? `${activePreferences.currentYear} · ${activePreferences.currentSemester}`
@@ -900,7 +950,10 @@ export default function AttendanceWorkspace({
           <AppSidebarFooter
             collapsed={sidebarCollapsed}
             loggingOut={loggingOut}
-            onLogout={onLogout}
+            onLogout={() => {
+              clearAccountNotificationState(studentId);
+              onLogout();
+            }}
           />
         </aside>
       </div>
@@ -916,6 +969,13 @@ export default function AttendanceWorkspace({
           onNavigate={navigateTo}
           onRefresh={handleGlobalRefresh}
           onSelectCourse={handleSelectCourse}
+          notifications={smartNotifs.notifications}
+          unreadNotifications={smartNotifs.unreadCount}
+          notificationsEnabled={smartNotifs.prefs.masterEnabled}
+          onMarkNotificationRead={smartNotifs.markAsRead}
+          onMarkAllNotificationsRead={smartNotifs.markAllAsRead}
+          onDeleteNotification={smartNotifs.deleteNotification}
+          onClearNotifications={smartNotifs.clearHistory}
         />
 
         <main className="at-workspace" ref={workspaceRef}>
@@ -939,9 +999,21 @@ export default function AttendanceWorkspace({
                   studentId={studentId}
                   onTargetChange={updateTarget}
                   onRefreshTerms={handleRefreshTerms}
-                  onLogout={onLogout}
+                  onLogout={() => {
+                    clearAccountNotificationState(studentId);
+                    onLogout();
+                  }}
                   loggingOut={loggingOut}
                   onSave={savePreferences}
+                  notificationPrefs={smartNotifs.prefs}
+                  nativeNotificationCaps={smartNotifs.nativeCaps}
+                  webNotificationPermission={smartNotifs.webPermission}
+                  appUpdateInfo={smartNotifs.appUpdate}
+                  onUpdateNotificationPrefs={smartNotifs.updatePrefs}
+                  onRequestNotificationPermission={() => void smartNotifs.requestPermission()}
+                  onOpenNativeNotificationSettings={smartNotifs.openNativeNotificationSettings}
+                  onSendTestNotification={smartNotifs.sendTestNotification}
+                  onCheckAppUpdate={() => void smartNotifs.checkAppUpdate()}
                 />
               </div>
             )}
