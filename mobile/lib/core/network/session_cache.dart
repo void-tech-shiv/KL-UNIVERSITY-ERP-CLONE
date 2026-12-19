@@ -12,7 +12,8 @@ enum CacheModule {
   internalMarks(Duration(minutes: 10), persistable: true),
   discipline(Duration(minutes: 5), persistable: false),
   feePayments(Duration(minutes: 3), persistable: false),
-  feeStructure(Duration(minutes: 3), persistable: false);
+  feeStructure(Duration(minutes: 3), persistable: false),
+  outpass(Duration(minutes: 3), persistable: false);
 
   const CacheModule(this.freshness, {required this.persistable});
   final Duration freshness;

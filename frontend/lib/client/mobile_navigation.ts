@@ -4,6 +4,7 @@ import {
   CalendarRange,
   ClipboardList,
   Clock3,
+  DoorOpen,
   GraduationCap,
   LayoutDashboard,
   Settings2,
@@ -37,7 +38,7 @@ export {
   type ProfileSubTabId,
 } from './mobile_navigation_core.mjs';
 
-export type WorkspaceNavGroupId = 'MAIN' | 'FINANCIAL' | 'ACCOUNT';
+export type WorkspaceNavGroupId = 'MAIN' | 'FINANCIAL' | 'HOSTEL SERVICES' | 'ACCOUNT';
 
 export type WorkspaceNavItem = {
   id: MainWorkspaceTabId;
@@ -101,6 +102,12 @@ const NAV_METADATA: Record<
     group: 'FINANCIAL',
     icon: Wallet,
   },
+  outpass: {
+    label: 'Hostel Outpass',
+    hint: 'Hourly & multi-day outpasses, approvals',
+    group: 'HOSTEL SERVICES',
+    icon: DoorOpen,
+  },
   profile: {
     label: 'Profile',
     hint: 'Student details, discipline & courses',
@@ -125,7 +132,7 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = MAIN_WORKSPACE_T
 export const WORKSPACE_NAV_GROUPS: ReadonlyArray<{
   group: WorkspaceNavGroupId;
   items: readonly WorkspaceNavItem[];
-}> = (['MAIN', 'FINANCIAL', 'ACCOUNT'] as const).map((group) => ({
+}> = (['MAIN', 'FINANCIAL', 'HOSTEL SERVICES', 'ACCOUNT'] as const).map((group) => ({
   group,
   items: WORKSPACE_NAV_ITEMS.filter((item) => item.group === group),
 }));

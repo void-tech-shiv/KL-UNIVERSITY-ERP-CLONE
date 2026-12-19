@@ -58,6 +58,7 @@ class LocalNotificationService {
         NotificationCategory.attendanceAlerts => 'Attendance Alerts',
         NotificationCategory.academicUpdates => 'Academic Updates',
         NotificationCategory.feeReminders => 'Fee Reminders',
+        NotificationCategory.hostelOutpass => 'Hostel Outpass',
         _ => 'App Updates',
       };
 
@@ -66,7 +67,8 @@ class LocalNotificationService {
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     if (androidPlugin == null) return;
     final isHigh = category == NotificationCategory.classReminders ||
-        category == NotificationCategory.examAlerts;
+        category == NotificationCategory.examAlerts ||
+        category == NotificationCategory.hostelOutpass;
     final isLow = category == NotificationCategory.appUpdates;
     final channel = AndroidNotificationChannel(
       _channelIdFor(category, prefs),
@@ -89,6 +91,7 @@ class LocalNotificationService {
       NotificationCategory.attendanceAlerts,
       NotificationCategory.academicUpdates,
       NotificationCategory.feeReminders,
+      NotificationCategory.hostelOutpass,
       NotificationCategory.appUpdates,
     ]) {
       await _ensureChannelFor(cat, defaultPrefs);

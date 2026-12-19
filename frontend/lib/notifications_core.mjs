@@ -13,6 +13,7 @@ export const NOTIFICATION_CATEGORIES = {
   ATTENDANCE_ALERTS: 'attendance_alerts',
   ACADEMIC_UPDATES: 'academic_updates',
   FEE_REMINDERS: 'fee_reminders',
+  HOSTEL_OUTPASS: 'hostel_outpass',
   APP_UPDATES: 'app_updates',
 };
 
@@ -48,6 +49,12 @@ export const ANDROID_CHANNEL_CONFIG = [
     importance: 'default',
   },
   {
+    id: 'hostel_outpass',
+    name: 'Hostel Outpass',
+    description: 'Outpass approvals, cancellations, and departure/return reminders.',
+    importance: 'high',
+  },
+  {
     id: 'app_updates',
     name: 'App Updates',
     description: 'Manual Android APK release notifications.',
@@ -65,6 +72,7 @@ export const DEFAULT_NOTIFICATION_PREFS = {
   attendanceAlerts: true,
   academicUpdates: true,
   feeReminders: true,
+  hostelOutpass: true,
   dailyBriefing: true,
   appUpdateAlerts: true,
   sound: true,
@@ -111,6 +119,7 @@ export function sanitizeNotificationPrefs(input) {
     attendanceAlerts: src.attendanceAlerts !== false,
     academicUpdates: src.academicUpdates !== false,
     feeReminders: src.feeReminders !== false,
+    hostelOutpass: src.hostelOutpass !== false,
     dailyBriefing: src.dailyBriefing !== false,
     appUpdateAlerts: src.appUpdateAlerts !== false,
     sound: src.sound !== false,
@@ -131,6 +140,7 @@ export function isCategoryEnabled(prefs, category) {
   if (category === NOTIFICATION_CATEGORIES.ATTENDANCE_ALERTS) return Boolean(prefs.attendanceAlerts);
   if (category === NOTIFICATION_CATEGORIES.ACADEMIC_UPDATES) return Boolean(prefs.academicUpdates);
   if (category === NOTIFICATION_CATEGORIES.FEE_REMINDERS) return Boolean(prefs.feeReminders);
+  if (category === NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS) return Boolean(prefs.hostelOutpass);
   if (category === NOTIFICATION_CATEGORIES.APP_UPDATES) return Boolean(prefs.appUpdateAlerts);
   return true;
 }
@@ -778,4 +788,132 @@ export function hashAccountScope(studentId) {
     h = Math.imul(h, 16777619);
   }
   return 'acct_' + (h >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Evaluate verified outpass approval/cancellation changes and upcoming/return-time reminders.
+ * Lock-screen public text omits private outing reasons; only runs when verified data arrives.
+ */
+export function evaluateOutpassAlerts({
+  requests = [],
+  previousSnapshot = null,
+  nowMs = Date.now(),
+}) {
+  const list = Array.isArray(requests) ? requests : [];
+  const nextSnapshot = {};
+  const notifications = [];
+  const scheduled = [];
+
+  for (const rec of list) {
+    const id = String(rec?.requestId || '').trim();
+    if (!id) continue;
+    const approvalStatus = String(rec?.approvalStatus || 'unknown');
+    const cancellationStatus = String(rec?.cancellationStatus || '').trim();
+    nextSnapshot[id] = {
+      approvalStatus,
+      cancellationStatus,
+    };
+
+    const prev = previousSnapshot && typeof previousSnapshot === 'object' ? previousSnapshot[id] : null;
+    if (prev) {
+      if (prev.approvalStatus !== approvalStatus && approvalStatus !== 'unknown') {
+        const label = rec?.approvalLabel || approvalStatus;
+        notifications.push({
+          id: `outpass:status:${id}:${approvalStatus}`,
+          category: NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS,
+          title: `Outpass ${label}`,
+          body: `Your hostel outpass for ${rec?.outingDate || 'the selected date'} is now ${label}.`,
+          publicTitle: 'Hostel Outpass Updated',
+          publicBody: 'Your hostel outpass approval status changed. Open app to view.',
+          createdAtMs: nowMs,
+          read: false,
+          targetView: 'outpass',
+        });
+      }
+      if (cancellationStatus && prev.cancellationStatus !== cancellationStatus) {
+        notifications.push({
+          id: `outpass:cancel:${id}:${cancellationStatus}`,
+          category: NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS,
+          title: 'Outpass Cancellation Updated',
+          body: `Cancellation status for ${rec?.outingDate || 'your request'}: ${cancellationStatus}.`,
+          publicTitle: 'Hostel Outpass Updated',
+          publicBody: 'An outpass cancellation status changed. Open app to view.',
+          createdAtMs: nowMs,
+          read: false,
+          targetView: 'outpass',
+        });
+      }
+    }
+
+    if (approvalStatus === 'approved') {
+      const outMs = typeof rec?.outTimestampMs === 'number' ? rec.outTimestampMs : null;
+      const inMs = typeof rec?.inTimestampMs === 'number' ? rec.inTimestampMs : null;
+
+      if (outMs !== null && outMs > nowMs && outMs - nowMs <= 24 * 3600_000) {
+        const remindAt = Math.max(nowMs, outMs - 30 * 60_000);
+        if (remindAt === nowMs) {
+          notifications.push({
+            id: `outpass:upcoming:${id}`,
+            category: NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS,
+            title: 'Upcoming Approved Outing',
+            body: `Approved departure at ${rec?.outTime || 'scheduled time'} (${rec?.outingDate || ''}).`,
+            publicTitle: 'Upcoming Approved Outing',
+            publicBody: 'You have an approved hostel outing scheduled soon.',
+            createdAtMs: nowMs,
+            read: false,
+            targetView: 'outpass',
+          });
+        } else {
+          scheduled.push({
+            id: `outpass:upcoming:${id}`,
+            category: NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS,
+            title: 'Upcoming Approved Outing',
+            body: `Approved departure at ${rec?.outTime || 'scheduled time'} (${rec?.outingDate || ''}).`,
+            publicTitle: 'Upcoming Approved Outing',
+            publicBody: 'You have an approved hostel outing scheduled soon.',
+            createdAtMs: remindAt,
+            triggerAtMs: remindAt,
+            read: false,
+            targetView: 'outpass',
+          });
+        }
+      }
+
+      if (inMs !== null && inMs > nowMs && inMs - nowMs <= 24 * 3600_000) {
+        const returnRemindAt = Math.max(nowMs, inMs - 30 * 60_000);
+        if (returnRemindAt === nowMs) {
+          notifications.push({
+            id: `outpass:return:${id}`,
+            category: NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS,
+            title: 'Outpass Return Reminder',
+            body: `Approved return time is ${rec?.inTime || 'approaching'}.`,
+            publicTitle: 'Outpass Return Reminder',
+            publicBody: 'Your approved hostel outpass return window is approaching.',
+            createdAtMs: nowMs,
+            read: false,
+            targetView: 'outpass',
+          });
+        } else {
+          scheduled.push({
+            id: `outpass:return:${id}`,
+            category: NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS,
+            title: 'Outpass Return Reminder',
+            body: `Approved return time is ${rec?.inTime || 'approaching'}.`,
+            publicTitle: 'Outpass Return Reminder',
+            publicBody: 'Your approved hostel outpass return window is approaching.',
+            createdAtMs: returnRemindAt,
+            triggerAtMs: returnRemindAt,
+            read: false,
+            targetView: 'outpass',
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    notifications,
+    scheduled,
+    nextSnapshot,
+  };
 }

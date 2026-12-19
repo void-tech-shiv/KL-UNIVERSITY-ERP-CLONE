@@ -17,6 +17,7 @@ export const CACHE_FRESHNESS_MS = {
   discipline: 5 * 60_000,      // 5 minutes (memory only)
   feePayments: 3 * 60_000,     // Session memory only
   feeStructure: 3 * 60_000,    // Session memory only
+  outpass: 3 * 60_000,         // Session memory only
 } as const;
 
 export const CACHE_RETENTION_MS = {
@@ -32,4 +33,5 @@ export const CACHE_RETENTION_MS = {
   discipline: 15 * 60_000,
   feePayments: 10 * 60_000,
   feeStructure: 10 * 60_000,
+  outpass: 10 * 60_000,
 } as const;

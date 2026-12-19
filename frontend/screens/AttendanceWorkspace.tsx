@@ -38,6 +38,7 @@ import {
 import { useHorizontalSwipeNavigation } from '../lib/client/use_swipe_navigation';
 import type { PaymentsResponse } from '../lib/payments_types';
 import type { ProfileResponse } from '../lib/profile_types';
+import type { OutpassSubView } from '../lib/outpass_types';
 import { AppSidebarFooter, AppSidebarHeader } from '../components/AppSidebar';
 import { AttendanceDonut } from '../components/AttendanceDonut';
 import { EmptyState } from '../components/EmptyState';
@@ -73,6 +74,12 @@ const FeePaymentsScreen = dynamic(
   () => retryDynamicImport(() => import('./FeePaymentsScreen')),
   {
     loading: () => <LoadingSkeleton rows={4} label="Loading fee payments" />,
+  },
+);
+const OutpassScreen = dynamic(
+  () => retryDynamicImport(() => import('./OutpassScreen')),
+  {
+    loading: () => <LoadingSkeleton rows={4} label="Loading hostel outpass" />,
   },
 );
 const ProfileScreen = dynamic(() => retryDynamicImport(() => import('./ProfileScreen')), {
@@ -193,18 +200,44 @@ function greetingForHour(hour: number): string {
   return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 }
 
+const ROUTE_PATH_TO_OUTPASS: Record<string, OutpassSubView> = {
+  '/outpass': 'dashboard',
+  '/outpass/apply-hours': 'apply-hours',
+  '/outpass/apply-days': 'apply-days',
+  '/outpass/history': 'history',
+  '/outpass/details': 'details',
+};
+
+function resolveInitialWorkspaceRoute(
+  fallbackView: WorkspaceTab,
+  fallbackSubView: OutpassSubView,
+): { view: WorkspaceTab; subView: OutpassSubView } {
+  if (typeof window !== 'undefined') {
+    const cleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    const matched = ROUTE_PATH_TO_OUTPASS[cleanPath];
+    if (matched) {
+      return { view: 'outpass', subView: matched };
+    }
+  }
+  return { view: fallbackView, subView: fallbackSubView };
+}
+
 export default function AttendanceWorkspace({
   studentId,
   csrfToken,
   onLogout,
   loggingOut,
   logoutError,
+  initialView = 'overview',
+  initialOutpassSubView = 'dashboard',
 }: {
   studentId: string;
   csrfToken: string;
   onLogout: () => void;
   loggingOut: boolean;
   logoutError?: string;
+  initialView?: WorkspaceTab;
+  initialOutpassSubView?: OutpassSubView;
 }) {
   const [showAppDownload, setShowAppDownload] = useState(false);
   useEffect(() => {
@@ -217,7 +250,9 @@ export default function AttendanceWorkspace({
   const maxKeepAliveViews = perfMode === 'battery' ? 3 : perfMode === 'high' ? 6 : 5;
 
   const [view, setView] = useState<WorkspaceTab>('overview');
+  const [outpassRouteSubView, setOutpassRouteSubView] = useState<OutpassSubView>('dashboard');
   const [internalMarksNonce, setInternalMarksNonce] = useState(0);
+  const [outpassNonce, setOutpassNonce] = useState(0);
   const [profileSubTab, setProfileSubTab] = useState<ProfileSubTabId>('overview');
   const [keptViewsOrder, setKeptViewsOrder] = useState<WorkspaceTab[]>(() => ['overview']);
   const visitedViews = useMemo(() => new Set(keptViewsOrder), [keptViewsOrder]);
@@ -269,10 +304,17 @@ export default function AttendanceWorkspace({
   useEffect(() => {
     setErpMemoryCacheOwner(studentId);
     clearDecodedAvatarCache();
-    setView('overview');
+    const resolved = resolveInitialWorkspaceRoute(initialView, initialOutpassSubView);
+    setView(resolved.view);
+    setOutpassRouteSubView(resolved.subView);
     setProfileSubTab('overview');
-    setKeptViewsOrder(['overview']);
-    historyStackRef.current = createInitialNavHistory();
+    if (resolved.view === 'overview') {
+      setKeptViewsOrder(['overview']);
+      historyStackRef.current = createInitialNavHistory();
+    } else {
+      setKeptViewsOrder(['overview', resolved.view]);
+      historyStackRef.current = [{ view: 'overview' }, { view: resolved.view }];
+    }
     preservedSubTabsRef.current = { profile: 'overview' };
     scrollPositionsRef.current = {};
     let restored: StudentPreferences = DEFAULT_STUDENT_PREFERENCES;
@@ -287,6 +329,7 @@ export default function AttendanceWorkspace({
     setSemester(restored.currentSemester);
     setTarget(readTarget(studentId));
     setInternalMarksNonce(0);
+    setOutpassNonce(0);
     setProfileData(null);
     setProfileError('');
     setProfileErrorCode('');
@@ -863,7 +906,7 @@ export default function AttendanceWorkspace({
     if (typeof window === 'undefined') return;
     const onSyncSnapshot = (evt: Event) => {
       const detail = (evt as CustomEvent<{
-        domain?: 'cgpa' | 'seating' | 'timetable' | 'internals' | 'fees';
+        domain?: 'cgpa' | 'seating' | 'timetable' | 'internals' | 'fees' | 'outpass';
         summary?: Record<string, unknown>;
       }>).detail;
       if (detail?.domain && detail.summary) {
@@ -891,6 +934,10 @@ export default function AttendanceWorkspace({
     }
     if (view === 'payments') {
       refreshPayments();
+      return;
+    }
+    if (view === 'outpass') {
+      setOutpassNonce((n) => n + 1);
       return;
     }
     if (view === 'attendance' && terms && year && semester) {
@@ -1166,6 +1213,21 @@ export default function AttendanceWorkspace({
                     error={paymentsError}
                     errorCode={paymentsErrorCode}
                     onRefresh={refreshPayments}
+                  />
+                </FeatureErrorBoundary>
+              </div>
+            )}
+
+            {visitedViews.has('outpass') && (
+              <div className="at-view-pane" hidden={view !== 'outpass'} aria-hidden={view !== 'outpass'}>
+                <FeatureErrorBoundary
+                  featureName="Hostel Outpass"
+                  resetKey={`${studentId}:${outpassNonce}`}>
+                  <OutpassScreen
+                    key={studentId}
+                    studentId={studentId}
+                    refreshNonce={outpassNonce}
+                    initialSubView={outpassRouteSubView}
                   />
                 </FeatureErrorBoundary>
               </div>

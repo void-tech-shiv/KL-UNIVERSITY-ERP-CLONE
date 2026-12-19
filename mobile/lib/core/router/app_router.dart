@@ -57,6 +57,31 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           return WorkspaceShell(initialTabId: tabId);
         },
       ),
+      GoRoute(
+        path: '/outpass',
+        builder: (context, state) =>
+            const WorkspaceShell(initialTabId: 'outpass', initialOutpassSubTab: 0),
+      ),
+      GoRoute(
+        path: '/outpass/apply-hours',
+        builder: (context, state) =>
+            const WorkspaceShell(initialTabId: 'outpass', initialOutpassSubTab: 1),
+      ),
+      GoRoute(
+        path: '/outpass/apply-days',
+        builder: (context, state) =>
+            const WorkspaceShell(initialTabId: 'outpass', initialOutpassSubTab: 2),
+      ),
+      GoRoute(
+        path: '/outpass/history',
+        builder: (context, state) =>
+            const WorkspaceShell(initialTabId: 'outpass', initialOutpassSubTab: 3),
+      ),
+      GoRoute(
+        path: '/outpass/details',
+        builder: (context, state) =>
+            const WorkspaceShell(initialTabId: 'outpass', initialOutpassSubTab: 4),
+      ),
     ],
   );
 });

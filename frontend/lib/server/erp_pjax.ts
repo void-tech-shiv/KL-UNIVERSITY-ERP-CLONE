@@ -119,3 +119,19 @@ export function usesPaymentsSubRouteGet(method: string, targetUrl: string): bool
     return false;
   }
 }
+
+export function usesOutpassListDocumentGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'hostel/hostel-student-outpass-requests-info/my_outpass_list',
+  );
+}
+
+export function usesOutpassHourlyDocumentGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'hostel/hostel-student-outpass-requests-info/apply_outpass',
+  );
+}

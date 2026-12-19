@@ -222,6 +222,16 @@ export const NotificationSettingsSection = memo(function NotificationSettingsSec
             }
           />
           <SwitchRow
+            id="at-notif-outpass"
+            label="Hostel outpass alerts"
+            description="Verified outpass approvals, cancellations, and departure/return reminders."
+            checked={prefs.hostelOutpass}
+            disabled={categoriesDisabled}
+            onToggle={() =>
+              onUpdatePrefs((prev) => ({ ...prev, hostelOutpass: !prev.hostelOutpass }))
+            }
+          />
+          <SwitchRow
             id="at-notif-briefing"
             label="Daily academic briefing"
             description="Optional morning summary of classes, exams, and low-attendance warnings."

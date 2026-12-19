@@ -1,0 +1,670 @@
+import {
+  getAcademicDateParts,
+  IST_OFFSET_MS,
+  parseClockTimeMinutes,
+} from './scheduling_engine.mjs';
+
+export const DEFAULT_MAX_OUTPASS_PAGES = 10;
+
+export const ERP_OUTPASS_HOURLY_URL =
+  'https://newerp.kluniversity.in/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fapply_outpass';
+
+export const ERP_OUTPASS_LIST_URL =
+  'https://newerp.kluniversity.in/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fmy_outpass_list';
+
+export const DAILY_OUTPASS_LIMIT_MESSAGE =
+  'You have already applied for an outpass for this day. Only one outpass request is permitted per day.';
+
+const MONTH_INDEX = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+export function cleanOutpassText(value) {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function cleanNullableOutpassText(value) {
+  const clean = cleanOutpassText(value);
+  if (
+    !clean ||
+    clean === '-' ||
+    clean === '--' ||
+    clean.toLowerCase() === 'null' ||
+    clean.toLowerCase() === 'n/a' ||
+    clean.toLowerCase() === 'na' ||
+    clean.toLowerCase() === '(not set)'
+  ) {
+    return null;
+  }
+  return clean;
+}
+
+export function resolveMaxOutpassPages(rawValue) {
+  const candidate =
+    rawValue === undefined && typeof process !== 'undefined' && process.env
+      ? process.env.MAX_OUTPASS_PAGES
+      : rawValue;
+  const parsed = Number(candidate);
+  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 50) {
+    return parsed;
+  }
+  return DEFAULT_MAX_OUTPASS_PAGES;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function isValidYmd(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
+
+/**
+ * Parse a date string in any common university ERP format into ISO YYYY-MM-DD (Asia/Kolkata calendar).
+ */
+export function parseOutpassDateIso(raw) {
+  const clean = cleanOutpassText(raw);
+  if (!clean) return null;
+
+  // Extract date portion when timestamps like "2026-12-19 14:30:00" or "19-12-2026 09:00 AM" are given
+  let m = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\b|[T\s])/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (isValidYmd(y, mo, d)) return `${y}-${pad2(mo)}-${pad2(d)}`;
+  }
+
+  m = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:\b|[T\s])/);
+  if (m) {
+    const d = Number(m[1]);
+    const mo = Number(m[2]);
+    const y = Number(m[3]);
+    if (isValidYmd(y, mo, d)) return `${y}-${pad2(mo)}-${pad2(d)}`;
+  }
+
+  m = clean.match(/^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})(?:\b|\s)/);
+  if (m) {
+    const d = Number(m[1]);
+    const mo = MONTH_INDEX[m[2].toLowerCase()];
+    const y = Number(m[3]);
+    if (mo && isValidYmd(y, mo, d)) return `${y}-${pad2(mo)}-${pad2(d)}`;
+  }
+
+  m = clean.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})(?:\b|\s)/);
+  if (m) {
+    const mo = MONTH_INDEX[m[1].toLowerCase()];
+    const d = Number(m[2]);
+    const y = Number(m[3]);
+    if (mo && isValidYmd(y, mo, d)) return `${y}-${pad2(mo)}-${pad2(d)}`;
+  }
+
+  return null;
+}
+
+export function formatMinutes12h(totalMinutes) {
+  if (!Number.isFinite(totalMinutes)) return '';
+  const norm = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(norm / 60);
+  const m = norm % 60;
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  let h12 = h24 % 12;
+  if (h12 === 0) h12 = 12;
+  return `${pad2(h12)}:${pad2(m)} ${period}`;
+}
+
+export function formatOutpassDateDisplay(isoDate) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate || 'Not provided';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  return `${d} ${months[m - 1]} ${y}`;
+}
+
+/**
+ * Convert an ISO date + optional raw date/time string into an exact Asia/Kolkata epoch ms timestamp.
+ */
+export function parseOutpassDateTimeMs(dateOrDateTimeRaw, timeRaw = null) {
+  const iso = parseOutpassDateIso(dateOrDateTimeRaw);
+  if (!iso) return null;
+  const [y, mo, d] = iso.split('-').map(Number);
+
+  // Check if timeRaw exists or if dateOrDateTimeRaw carries a clock time substring.
+  let minutes = timeRaw ? parseClockTimeMinutes(timeRaw) : null;
+  if (minutes === null) {
+    const rawStr = cleanOutpassText(dateOrDateTimeRaw);
+    const timeMatch = rawStr.match(/(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)/i);
+    if (timeMatch) {
+      minutes = parseClockTimeMinutes(timeMatch[1]);
+    }
+  }
+  if (minutes === null) return null;
+
+  const hh = Math.floor(minutes / 60);
+  const mm = minutes % 60;
+  return Date.UTC(y, mo - 1, d, hh, mm, 0, 0) - IST_OFFSET_MS;
+}
+
+/**
+ * Generate available 30-minute time slots in Asia/Kolkata (default 06:00 AM - 10:00 PM).
+ */
+export function generateThirtyMinuteSlots(startHour = 6, endHour = 22) {
+  const slots = [];
+  for (let mins = startHour * 60; mins <= endHour * 60; mins += 30) {
+    slots.push({
+      minutes: mins,
+      label: formatMinutes12h(mins),
+      value24: `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`,
+    });
+  }
+  return slots;
+}
+
+export function getAvailableDepartureSlots(selectedDateIso, nowMs = Date.now()) {
+  const all = generateThirtyMinuteSlots(6, 22);
+  const todayIso = getAcademicDateParts(nowMs).dateIso;
+  if (selectedDateIso !== todayIso) {
+    return all;
+  }
+  const nowMinutes = getAcademicDateParts(nowMs).totalMinutes;
+  return all.filter((s) => s.minutes >= nowMinutes);
+}
+
+export function getAvailableReturnSlots(outMinutes) {
+  if (!Number.isFinite(outMinutes)) return [];
+  return generateThirtyMinuteSlots(6, 23).filter((s) => s.minutes > outMinutes);
+}
+
+export function formatDurationMinutes(totalMinutes) {
+  if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) return null;
+  const rounded = Math.round(totalMinutes);
+  const days = Math.floor(rounded / 1440);
+  const remAfterDays = rounded % 1440;
+  const hours = Math.floor(remAfterDays / 60);
+  const mins = remAfterDays % 60;
+
+  const parts = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`);
+  if (mins > 0 && days === 0) parts.push(`${mins} min`);
+  if (parts.length === 0) return '0 min';
+  return parts.join(' ');
+}
+
+/**
+ * Normalize authoritative ERP Approval Status without inventing statuses or inferring from dates.
+ */
+export function normalizeOutpassApprovalStatus(rawApprovalStatus, rawCancellationStatus = null) {
+  const raw = cleanOutpassText(rawApprovalStatus);
+  const cancelRaw = cleanNullableOutpassText(rawCancellationStatus);
+  const lower = raw.toLowerCase();
+
+  // If official approval column explicitly states cancelled, or only cancellation column confirms cancelled when approval is empty
+  if (lower.includes('cancel')) {
+    return {
+      status: 'cancelled',
+      label: raw || 'Cancelled',
+      tone: 'neutral',
+    };
+  }
+  if (lower.includes('reject') || lower.includes('declin') || lower.includes('disapprov')) {
+    return {
+      status: 'rejected',
+      label: raw || 'Rejected',
+      tone: 'danger',
+    };
+  }
+  if (lower === 'approved' || /\bapproved\b/i.test(lower) || lower === 'accept' || lower === 'accepted') {
+    if (cancelRaw && /\bcancel(?:led|ed)?\b/i.test(cancelRaw) && !/\bnot\s+cancel/i.test(cancelRaw)) {
+      return {
+        status: 'cancelled',
+        label: cancelRaw,
+        tone: 'neutral',
+      };
+    }
+    return {
+      status: 'approved',
+      label: raw || 'Approved',
+      tone: 'success',
+    };
+  }
+  if (
+    lower.includes('pending') ||
+    lower.includes('await') ||
+    lower.includes('wait') ||
+    lower.includes('in progress') ||
+    lower.includes('submitted')
+  ) {
+    return {
+      status: 'pending',
+      label: raw || 'Pending',
+      tone: 'warning',
+    };
+  }
+
+  if (!lower && cancelRaw && /\bcancel(?:led|ed)?\b/i.test(cancelRaw) && !/\bnot\s+cancel/i.test(cancelRaw)) {
+    return {
+      status: 'cancelled',
+      label: cancelRaw,
+      tone: 'neutral',
+    };
+  }
+
+  return {
+    status: 'unknown',
+    label: raw || 'Unknown',
+    tone: 'neutral',
+  };
+}
+
+/**
+ * Separate time-based schedule classification strictly in Asia/Kolkata.
+ * Never alters or overrides ERP Approval Status.
+ */
+export function classifyOutpassSchedule(request, nowMs = Date.now()) {
+  const outMs =
+    typeof request?.outTimestampMs === 'number' && Number.isFinite(request.outTimestampMs)
+      ? request.outTimestampMs
+      : parseOutpassDateTimeMs(request?.outDateTime || request?.outingDate, request?.outTime);
+  const inMs =
+    typeof request?.inTimestampMs === 'number' && Number.isFinite(request.inTimestampMs)
+      ? request.inTimestampMs
+      : parseOutpassDateTimeMs(request?.inDateTime || request?.outingDate, request?.inTime);
+
+  if (outMs !== null && inMs !== null) {
+    if (nowMs < outMs) {
+      return { status: 'upcoming', label: 'Upcoming' };
+    }
+    if (nowMs >= outMs && nowMs <= inMs) {
+      return { status: 'currently_valid', label: 'Currently Valid' };
+    }
+    return { status: 'past', label: 'Past' };
+  }
+
+  const outIso =
+    request?.outDateIso || parseOutpassDateIso(request?.outDateTime || request?.outingDate);
+  const inIso =
+    request?.inDateIso || parseOutpassDateIso(request?.inDateTime || request?.outingDate) || outIso;
+  if (outIso && inIso) {
+    const todayIso = getAcademicDateParts(nowMs).dateIso;
+    if (inIso < todayIso) return { status: 'past', label: 'Past' };
+    if (outIso > todayIso) return { status: 'upcoming', label: 'Upcoming' };
+    // Today without exact verifiable times -> cannot assume exact active hour window
+    return { status: 'unavailable', label: 'Time Unavailable' };
+  }
+
+  return { status: 'unavailable', label: 'Time Unavailable' };
+}
+
+export function findCurrentlyValidApprovedOutpass(requests, nowMs = Date.now()) {
+  if (!Array.isArray(requests)) return null;
+  return (
+    requests.find((req) => {
+      if (req?.approvalStatus !== 'approved') return false;
+      const sched = classifyOutpassSchedule(req, nowMs);
+      return sched.status === 'currently_valid';
+    }) || null
+  );
+}
+
+export function validateHourlyOutpassDraft(draft, nowMs = Date.now()) {
+  const errors = {};
+  const todayIso = getAcademicDateParts(nowMs).dateIso;
+  const dateIso = parseOutpassDateIso(draft?.appliedDateIso);
+  if (!dateIso) {
+    errors.appliedDateIso = 'Select a valid outing date.';
+  } else if (dateIso < todayIso) {
+    errors.appliedDateIso = 'Outing date cannot be in the past.';
+  }
+
+  const outMins = parseClockTimeMinutes(draft?.outTime);
+  if (outMins === null) {
+    errors.outTime = 'Select a valid departure time.';
+  } else if (dateIso === todayIso && outMins < getAcademicDateParts(nowMs).totalMinutes) {
+    errors.outTime = 'Departure time for today must be in the future (IST).';
+  }
+
+  const inMins = parseClockTimeMinutes(draft?.inTime);
+  if (inMins === null) {
+    errors.inTime = 'Select a valid return time.';
+  } else if (outMins !== null && inMins <= outMins) {
+    errors.inTime = 'Return time must be strictly after departure time.';
+  }
+
+  const reason = cleanOutpassText(draft?.reason);
+  if (reason.length < 3) {
+    errors.reason = 'Enter a clear outing reason (at least 3 characters).';
+  } else if (reason.length > 300) {
+    errors.reason = 'Reason must be 300 characters or fewer.';
+  }
+
+  const durationMinutes =
+    outMins !== null && inMins !== null && inMins > outMins ? inMins - outMins : null;
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    durationMinutes,
+    durationLabel: durationMinutes ? formatDurationMinutes(durationMinutes) : null,
+  };
+}
+
+export function validateMultiDayOutpassDraft(draft, nowMs = Date.now()) {
+  const errors = {};
+  const todayIso = getAcademicDateParts(nowMs).dateIso;
+
+  const depIso = parseOutpassDateIso(draft?.departureDateIso);
+  const retIso = parseOutpassDateIso(draft?.returnDateIso);
+  const depMins = parseClockTimeMinutes(draft?.departureTime);
+  const retMins = parseClockTimeMinutes(draft?.returnTime);
+
+  if (!depIso) {
+    errors.departureDateIso = 'Select a valid departure date.';
+  } else if (depIso < todayIso) {
+    errors.departureDateIso = 'Departure date cannot be in the past.';
+  }
+
+  if (depMins === null) {
+    errors.departureTime = 'Select a valid departure time.';
+  } else if (depIso === todayIso && depMins < getAcademicDateParts(nowMs).totalMinutes) {
+    errors.departureTime = 'Departure time for today must be in the future (IST).';
+  }
+
+  if (!retIso) {
+    errors.returnDateIso = 'Select a valid return date.';
+  } else if (depIso && retIso < depIso) {
+    errors.returnDateIso = 'Return date must be on or after the departure date.';
+  }
+
+  if (retMins === null) {
+    errors.returnTime = 'Select a valid return time.';
+  }
+
+  const depMs = depIso && depMins !== null ? parseOutpassDateTimeMs(depIso, draft.departureTime) : null;
+  const retMs = retIso && retMins !== null ? parseOutpassDateTimeMs(retIso, draft.returnTime) : null;
+
+  let durationMinutes = null;
+  if (depMs !== null && retMs !== null) {
+    if (retMs <= depMs) {
+      errors.returnTime = 'Return date and time must be after departure date and time.';
+    } else {
+      durationMinutes = Math.round((retMs - depMs) / 60_000);
+    }
+  }
+
+  const reason = cleanOutpassText(draft?.reason);
+  if (reason.length < 3) {
+    errors.reason = 'Enter a clear outing reason (at least 3 characters).';
+  } else if (reason.length > 300) {
+    errors.reason = 'Reason must be 300 characters or fewer.';
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    durationMinutes,
+    durationLabel: durationMinutes ? formatDurationMinutes(durationMinutes) : null,
+  };
+}
+
+/**
+ * Evaluate the university's One Outpass Per Day restriction in Asia/Kolkata.
+ * - Fails closed when eligibilityVerified is false (network/upstream error).
+ * - Checks overlap across hourly and multi-day requests.
+ * - Does NOT assume rejected or cancelled requests restore eligibility.
+ */
+export function evaluateDailyOutpassEligibility({
+  targetDateIso,
+  targetEndDateIso = null,
+  historyRecords = [],
+  eligibilityVerified = false,
+  ineligibleHostel = false,
+  upstreamBlockedMessage = null,
+}) {
+  if (!eligibilityVerified) {
+    return {
+      status: 'error',
+      canApply: false,
+      targetDateIso: targetDateIso || null,
+      targetEndDateIso: targetEndDateIso || targetDateIso || null,
+      message:
+        upstreamBlockedMessage ||
+        'Unable to verify daily outpass eligibility right now. Please retry.',
+      blockingRequest: null,
+    };
+  }
+
+  if (ineligibleHostel) {
+    return {
+      status: 'ineligible',
+      canApply: false,
+      targetDateIso: targetDateIso || null,
+      targetEndDateIso: targetEndDateIso || targetDateIso || null,
+      message:
+        upstreamBlockedMessage ||
+        'Hostel outpass application is unavailable for this account according to ERP.',
+      blockingRequest: null,
+    };
+  }
+
+  const startIso = parseOutpassDateIso(targetDateIso);
+  const endIso = parseOutpassDateIso(targetEndDateIso || targetDateIso) || startIso;
+  if (!startIso) {
+    return {
+      status: 'error',
+      canApply: false,
+      targetDateIso: null,
+      targetEndDateIso: null,
+      message: 'Select a valid outing date to verify daily eligibility.',
+      blockingRequest: null,
+    };
+  }
+
+  const list = Array.isArray(historyRecords) ? historyRecords : [];
+  const blockingRequest =
+    list.find((req) => {
+      const reqStart =
+        req?.outingDateIso ||
+        req?.outDateIso ||
+        parseOutpassDateIso(req?.outingDate || req?.outDateTime);
+      const reqEnd =
+        req?.inDateIso ||
+        parseOutpassDateIso(req?.inDateTime || req?.outingDate) ||
+        reqStart;
+      if (!reqStart) return false;
+      const effectiveReqEnd = reqEnd && reqEnd >= reqStart ? reqEnd : reqStart;
+      const effectiveTargetEnd = endIso && endIso >= startIso ? endIso : startIso;
+      return reqStart <= effectiveTargetEnd && effectiveReqEnd >= startIso;
+    }) || null;
+
+  if (blockingRequest) {
+    return {
+      status: 'blocked_existing',
+      canApply: false,
+      targetDateIso: startIso,
+      targetEndDateIso: endIso,
+      message: DAILY_OUTPASS_LIMIT_MESSAGE,
+      blockingRequest,
+    };
+  }
+
+  if (upstreamBlockedMessage) {
+    return {
+      status: 'blocked_upstream',
+      canApply: false,
+      targetDateIso: startIso,
+      targetEndDateIso: endIso,
+      message: upstreamBlockedMessage,
+      blockingRequest: null,
+    };
+  }
+
+  return {
+    status: 'eligible',
+    canApply: true,
+    targetDateIso: startIso,
+    targetEndDateIso: endIso,
+    message: 'Eligible to prepare an outpass request for this date.',
+    blockingRequest: null,
+  };
+}
+
+export function computeOutpassSummary(records, totalSourceItems = null) {
+  const list = Array.isArray(records) ? records : [];
+  let approved = 0;
+  let pending = 0;
+  let rejected = 0;
+  let cancelled = 0;
+  let unknown = 0;
+
+  for (const r of list) {
+    if (r?.approvalStatus === 'approved') approved += 1;
+    else if (r?.approvalStatus === 'pending') pending += 1;
+    else if (r?.approvalStatus === 'rejected') rejected += 1;
+    else if (r?.approvalStatus === 'cancelled') cancelled += 1;
+    else unknown += 1;
+  }
+
+  const loadedCount = list.length;
+  const totalKnown =
+    typeof totalSourceItems === 'number' && totalSourceItems >= loadedCount
+      ? totalSourceItems
+      : loadedCount;
+  const isPartial = typeof totalSourceItems === 'number' && totalSourceItems > loadedCount;
+
+  return {
+    totalLoaded: loadedCount,
+    totalKnown,
+    isPartial,
+    approved,
+    pending,
+    rejected,
+    cancelled,
+    unknown,
+  };
+}
+
+/**
+ * Incrementally merge new page records with deduplication on verified requestId.
+ */
+export function mergeOutpassPages(existingRecords, incomingRecords, maxStored = 1200) {
+  const merged = [];
+  const seenIds = new Set();
+  let duplicatesRemoved = 0;
+
+  for (const rec of [...(existingRecords || []), ...(incomingRecords || [])]) {
+    const key = cleanOutpassText(rec?.requestId || '');
+    if (!key) continue;
+    if (seenIds.has(key)) {
+      duplicatesRemoved += 1;
+      continue;
+    }
+    seenIds.add(key);
+    merged.push(rec);
+    if (merged.length >= maxStored) break;
+  }
+
+  return {
+    records: merged,
+    duplicatesRemoved,
+  };
+}
+
+export function filterAndSortOutpassRequests(records, filters = {}) {
+  const list = Array.isArray(records) ? [...records] : [];
+  const status = filters.status || 'all';
+  const category = filters.category || 'all';
+  const search = cleanOutpassText(filters.search || '').toLowerCase();
+  const dateFrom = parseOutpassDateIso(filters.dateFrom || '');
+  const dateTo = parseOutpassDateIso(filters.dateTo || '');
+  const sortBy = filters.sortBy === 'oldest' ? 'oldest' : 'newest';
+
+  const filtered = list.filter((rec) => {
+    if (status !== 'all' && rec?.approvalStatus !== status) return false;
+    if (category !== 'all' && rec?.outingCategory !== category) return false;
+
+    const recDate = rec?.outingDateIso || rec?.outDateIso || null;
+    if (dateFrom && (!recDate || recDate < dateFrom)) return false;
+    if (dateTo && (!recDate || recDate > dateTo)) return false;
+
+    if (search) {
+      const hay = [
+        rec?.reason,
+        rec?.requestId,
+        rec?.wardenName,
+        rec?.approvalLabel,
+        rec?.outingDate,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    const ta =
+      typeof a?.outTimestampMs === 'number'
+        ? a.outTimestampMs
+        : Date.parse(a?.outingDateIso || '1970-01-01');
+    const tb =
+      typeof b?.outTimestampMs === 'number'
+        ? b.outTimestampMs
+        : Date.parse(b?.outingDateIso || '1970-01-01');
+    if (tb !== ta) return sortBy === 'oldest' ? ta - tb : tb - ta;
+    return sortBy === 'oldest'
+      ? String(a?.requestId || '').localeCompare(String(b?.requestId || ''), undefined, {
+          numeric: true,
+        })
+      : String(b?.requestId || '').localeCompare(String(a?.requestId || ''), undefined, {
+          numeric: true,
+        });
+  });
+
+  return filtered;
+}

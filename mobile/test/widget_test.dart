@@ -16,6 +16,7 @@ import 'package:klattendly/core/storage/secure_store.dart';
 import 'package:klattendly/features/academic_session/presentation/academic_session_sheet.dart';
 import 'package:klattendly/features/exam_seating/presentation/exam_seating_screen.dart';
 import 'package:klattendly/features/fee_payments/presentation/fee_payments_screen.dart';
+import 'package:klattendly/features/outpass/presentation/outpass_screen.dart';
 import 'package:klattendly/features/profile/presentation/profile_controller.dart';
 import 'package:klattendly/features/profile/presentation/profile_screen.dart';
 import 'package:klattendly/core/theme/app_theme.dart';
@@ -272,6 +273,72 @@ class _MockBackendAdapter implements HttpClientAdapter {
             'totalOutstandingMinor': 0,
             'totalConcessionMinor': 0,
           },
+        });
+      case '/api/erp/outpass':
+        return jsonResp({
+          'source': 'erp',
+          'upstreamVerified': true,
+          'confirmedNoRecords': false,
+          'studentIdMasked': '••••0199',
+          'currentPage': 1,
+          'totalPages': 2,
+          'totalItems': 39,
+          'perPage': 20,
+          'hasNextPage': true,
+          'nextPage': 2,
+          'maxPages': 10,
+          'exceededMaxPages': false,
+          'duplicatesRemoved': 0,
+          'records': [
+            {
+              'requestId': 'OP-9001',
+              'studentId': null,
+              'outingDate': '2026-12-10',
+              'outingDateIso': '2026-12-10',
+              'outTime': '12:00 PM',
+              'inTime': '09:00 PM',
+              'outDateTime': '2026-12-10 12:00 PM',
+              'inDateTime': '2026-12-10 09:00 PM',
+              'outDateIso': '2026-12-10',
+              'inDateIso': '2026-12-10',
+              'outTimestampMs': 1796884200000,
+              'inTimestampMs': 1796916600000,
+              'reason': 'Local errands and groceries',
+              'assignedProfile': 'Hostel Student',
+              'wardenId': 'W01',
+              'wardenName': 'Dr. Hostel Warden',
+              'approvalStatus': 'approved',
+              'approvalLabel': 'Approved',
+              'rawApprovalStatus': 'Approved',
+              'approvedBy': 'Dr. Hostel Warden',
+              'cancellationStatus': null,
+              'cancelledAt': null,
+              'outingCategory': 'hourly',
+              'durationMinutes': 540,
+              'durationLabel': '9 hours',
+              'hasViewDetailsAction': true,
+            },
+          ],
+          'capabilities': {
+            'applyHoursUrl': 'https://newerp.kluniversity.in/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fapply_outpass',
+            'applyDaysPortalUrl': 'https://newerp.kluniversity.in/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fmy_outpass_list',
+            'directSubmissionVerified': false,
+            'directMultiDaySubmissionVerified': false,
+            'directCancellationVerified': false,
+            'directDetailsEndpointVerified': false,
+          },
+        });
+      case '/api/erp/outpass/eligibility':
+        return jsonResp({
+          'source': 'erp',
+          'upstreamVerified': true,
+          'checkedAtMs': 1797676500000,
+          'targetDateIso': options.queryParameters['date']?.toString() ?? '2026-12-19',
+          'upstreamFormAvailable': true,
+          'ineligibleHostel': false,
+          'upstreamMessage': null,
+          'recentRecords': [],
+          'paginationTotalItems': 39,
         });
       default:
         return jsonResp({'status': 'no_release'}, 200);
@@ -641,6 +708,68 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Welcome,'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('More menu navigates to Hostel Outpass dashboard, hourly form, and history cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final adapter = _MockBackendAdapter()..loggedIn = true;
+    final store = SecureStore(backend: InMemorySecureStorageBackend());
+    final api = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: adapter);
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() => db.close());
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          appDatabaseProvider.overrideWithValue(db),
+          secureStoreProvider.overrideWithValue(store),
+        ],
+        child: const KLAttendlyApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Hostel Outpass'));
+    await tester.tap(find.text('Hostel Outpass'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Hostel Outpass'), findsWidgets);
+    expect(find.text('Total Requests'), findsOneWidget);
+    final outpassScroll = find
+        .descendant(
+          of: find.byType(OutpassScreen),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Apply Outpass for Hours'),
+      140,
+      scrollable: outpassScroll,
+    );
+    expect(find.text('Apply Outpass for Hours'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('History'));
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+    expect(find.text('Local errands and groceries'), findsOneWidget);
+    expect(find.text('View Details'), findsOneWidget);
+    await tester.tap(find.text('View Details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Request Details'), findsOneWidget);
+    expect(find.text('OP-9001'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

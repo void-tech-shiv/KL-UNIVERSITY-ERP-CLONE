@@ -350,6 +350,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                title: const Text('Hostel Outpass Alerts'),
+                value: notifState.prefs.hostelOutpassAlerts,
+                onChanged: notifState.prefs.masterEnabled
+                    ? (v) => notifCtrl.updatePrefs(
+                          notifState.prefs.copyWith(hostelOutpassAlerts: v),
+                        )
+                    : null,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
                 title: const Text('Notification Sound'),
                 value: notifState.prefs.sound,
                 onChanged: notifState.prefs.masterEnabled

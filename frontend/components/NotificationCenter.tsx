@@ -8,6 +8,7 @@ import {
   CalendarClock,
   CheckCheck,
   Clock3,
+  DoorOpen,
   Download,
   GraduationCap,
   Settings2,
@@ -34,6 +35,8 @@ function categoryMeta(category: NotificationCategory) {
       return { Icon: AlertTriangle, cls: 'is-att' };
     case NOTIFICATION_CATEGORIES.FEE_REMINDERS:
       return { Icon: Wallet, cls: 'is-fee' };
+    case NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS:
+      return { Icon: DoorOpen, cls: 'is-outpass' };
     case NOTIFICATION_CATEGORIES.APP_UPDATES:
       return { Icon: Download, cls: 'is-app' };
     case NOTIFICATION_CATEGORIES.ACADEMIC_UPDATES:

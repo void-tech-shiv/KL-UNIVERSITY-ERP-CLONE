@@ -22,7 +22,7 @@ import {
   sanitizeNotificationPrefs,
 } from '../lib/notifications_core.mjs';
 
-test('defines all 6 exact Android notification channels and safe defaults', () => {
+test('defines all 7 exact Android notification channels and safe defaults', () => {
   assert.deepEqual(
     ANDROID_CHANNEL_CONFIG.map((c) => c.name),
     [
@@ -31,6 +31,7 @@ test('defines all 6 exact Android notification channels and safe defaults', () =
       'Attendance Alerts',
       'Academic Updates',
       'Fee Reminders',
+      'Hostel Outpass',
       'App Updates',
     ],
   );

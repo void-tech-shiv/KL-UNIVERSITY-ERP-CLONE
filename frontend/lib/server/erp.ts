@@ -7,6 +7,8 @@ import {
   usesDisciplineDocumentGet,
   usesInternalMarksDocumentGet,
   usesInternalMarksSubRouteGet,
+  usesOutpassHourlyDocumentGet,
+  usesOutpassListDocumentGet,
   usesPaymentsDocumentGet,
   usesPaymentsSubRouteGet,
   usesPjaxLogin,
@@ -124,6 +126,8 @@ export async function upstream(
   const paymentsDocumentGet=usesPaymentsDocumentGet(method,target);
   const internalMarksDocumentGet=usesInternalMarksDocumentGet(method,target);
   const internalMarksSubRouteGet=usesInternalMarksSubRouteGet(method,target);
+  const outpassListDocumentGet=usesOutpassListDocumentGet(method,target);
+  const outpassHourlyDocumentGet=usesOutpassHourlyDocumentGet(method,target);
   const paymentsSubRouteGet=usesPaymentsSubRouteGet(method,target);
   const officialLoginPost=usesPjaxLogin(method,target);
   const actorKey =
@@ -167,12 +171,14 @@ export async function upstream(
                 ?ROOT+'/index.php?r=feepayments%2Fstudentfeeorderdetailsinfo%2Fmy_fee_orders'
                 :internalMarksSubRouteGet
                   ?ROOT+'/index.php?r=studentinfo%2Fstudentendexamresult%2Fgetstudentinternalmarks'
-                  :profileDocumentGet||paymentsDocumentGet||internalMarksDocumentGet
-                    ?ROOT+'/index.php'
-                    :ROOT+'/',
+                  :outpassHourlyDocumentGet
+                    ?ROOT+'/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fmy_outpass_list'
+                    :profileDocumentGet||paymentsDocumentGet||internalMarksDocumentGet||outpassListDocumentGet
+                      ?ROOT+'/index.php'
+                      :ROOT+'/',
           ...(timetableDocumentGet?{
             'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          }:coursesDocumentGet||profileDocumentGet||disciplineDocumentGet||paymentsDocumentGet||internalMarksDocumentGet?{
+          }:coursesDocumentGet||profileDocumentGet||disciplineDocumentGet||paymentsDocumentGet||internalMarksDocumentGet||outpassListDocumentGet||outpassHourlyDocumentGet?{
             'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           }:paymentsSubRouteGet?{
             'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,image/webp,*/*;q=0.8',

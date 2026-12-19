@@ -17,6 +17,7 @@ import '../../fee_payments/presentation/fee_payments_screen.dart';
 import '../../internal_marks/presentation/internal_marks_screen.dart';
 import '../../notifications/presentation/notification_center_sheet.dart';
 import '../../notifications/presentation/notifications_controller.dart';
+import '../../outpass/presentation/outpass_screen.dart';
 import '../../overview/presentation/overview_screen.dart';
 import '../../profile/presentation/profile_controller.dart';
 import '../../profile/presentation/profile_screen.dart';
@@ -27,9 +28,14 @@ import '../../settings/presentation/update_sheet.dart';
 import '../../timetable/presentation/timetable_screen.dart';
 
 class WorkspaceShell extends ConsumerStatefulWidget {
-  const WorkspaceShell({super.key, this.initialTabId = 'overview'});
+  const WorkspaceShell({
+    super.key,
+    this.initialTabId = 'overview',
+    this.initialOutpassSubTab = 0,
+  });
 
   final String initialTabId;
+  final int initialOutpassSubTab;
 
   @override
   ConsumerState<WorkspaceShell> createState() => _WorkspaceShellState();
@@ -44,15 +50,20 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   int _currentIndex = 0;
   int _profileSubTab = 0;
   int _paymentsSubTab = 0;
+  int _outpassSubTab = 0;
   bool _suppressPagePush = false;
   int _navEpoch = 0;
 
   @override
   void initState() {
     super.initState();
+    _outpassSubTab = widget.initialOutpassSubTab;
     _currentIndex = NavHistoryStack.indexOfTab(widget.initialTabId);
     if (_currentIndex != 0) {
-      _history.push(NavHistoryEntry(tabId: kWorkspaceTabs[_currentIndex].id));
+      _history.push(NavHistoryEntry(
+        tabId: kWorkspaceTabs[_currentIndex].id,
+        subTab: kWorkspaceTabs[_currentIndex].id == 'outpass' ? _outpassSubTab : 0,
+      ));
     }
     _pageCtrl = PageController(initialPage: _currentIndex);
 
@@ -108,6 +119,8 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       _profileSubTab = subTab;
     } else if (kWorkspaceTabs[nextIdx].id == 'payments') {
       _paymentsSubTab = subTab;
+    } else if (kWorkspaceTabs[nextIdx].id == 'outpass') {
+      _outpassSubTab = subTab;
     }
     _jumpOrAnimateTo(nextIdx);
     if (mounted) {
@@ -254,6 +267,15 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                   onTap: () {
                     Navigator.of(ctx).pop();
                     _navigateToTab('payments', subTab: 1);
+                  },
+                ),
+                _MoreTile(
+                  icon: Icons.meeting_room_outlined,
+                  title: 'Hostel Outpass',
+                  subtitle: 'Hourly & multi-day outpasses, approvals & history',
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _navigateToTab('outpass', subTab: 0);
                   },
                 ),
                 _MoreTile(
@@ -406,6 +428,15 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             const CgpaScreen(),
             const ExamSeatingScreen(),
             FeePaymentsScreen(initialSubTab: _paymentsSubTab),
+            OutpassScreen(
+              initialSubTab: _outpassSubTab,
+              onSubTabChanged: (sub) {
+                _outpassSubTab = sub;
+                if (kWorkspaceTabs[_currentIndex].id == 'outpass') {
+                  _history.push(NavHistoryEntry(tabId: 'outpass', subTab: sub));
+                }
+              },
+            ),
             ProfileScreen(
               initialSubTab: _profileSubTab,
               onSubTabChanged: (sub) {
@@ -623,6 +654,7 @@ class _WorkspaceDrawer extends StatelessWidget {
         'cgpa' => Icons.school_rounded,
         'seating' => Icons.event_seat_rounded,
         'payments' => Icons.account_balance_wallet_rounded,
+        'outpass' => Icons.meeting_room_rounded,
         'profile' => Icons.person_rounded,
         _ => Icons.settings_rounded,
       };
@@ -691,7 +723,7 @@ class _WorkspaceDrawer extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
                       child: Text(
-                        group.name.toUpperCase(),
+                        group.heading,
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,

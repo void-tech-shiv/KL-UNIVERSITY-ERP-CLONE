@@ -5,6 +5,7 @@ import '../../../core/storage/app_database.dart';
 import '../../attendance/domain/attendance_models.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../exam_seating/domain/seating_models.dart';
+import '../../outpass/domain/outpass_models.dart';
 import '../../timetable/domain/timetable_models.dart';
 import '../data/local_notification_service.dart';
 import '../domain/notification_engine.dart';
@@ -48,10 +49,12 @@ class NotificationsController extends StateNotifier<NotificationsState> {
 
   final Ref _ref;
   final Map<String, double> _lastAttendanceByCode = {};
+  final Map<String, ({String approval, String cancel})> _lastOutpassById = {};
   final Set<String> _dispatchedIds = {};
   TimetableReport? _cachedTimetable;
   List<AttendanceCourse>? _cachedAttendance;
   List<SeatRecord>? _cachedSeats;
+  List<OutpassRequest>? _cachedOutpasses;
   double _cachedTargetPercent = 85.0;
 
   String get _studentId => _ref.read(authControllerProvider).activeStudentId;
@@ -108,6 +111,14 @@ class NotificationsController extends StateNotifier<NotificationsState> {
       reminders.addAll(
         NotificationEngine.buildExamReminders(
           seats: _cachedSeats!,
+          prefs: state.prefs,
+        ),
+      );
+    }
+    if (_cachedOutpasses != null) {
+      reminders.addAll(
+        NotificationEngine.buildOutpassReminders(
+          requests: _cachedOutpasses!,
           prefs: state.prefs,
         ),
       );
@@ -203,6 +214,35 @@ class NotificationsController extends StateNotifier<NotificationsState> {
           fireOsNotification: false,
         );
       }
+    }
+  }
+
+  Future<void> syncOutpassRequests(List<OutpassRequest> requests) async {
+    if (!mounted || _studentId.isEmpty) return;
+    _cachedOutpasses = requests;
+    final prevSnapshot =
+        Map<String, ({String approval, String cancel})>.from(_lastOutpassById);
+    for (final req in requests) {
+      _lastOutpassById[req.requestId] = (
+        approval: req.approvalStatus.name,
+        cancel: (req.cancellationStatus ?? '').trim(),
+      );
+    }
+    await _rescheduleAll();
+    if (!mounted) return;
+    final alerts = NotificationEngine.evaluateOutpassAlerts(
+      requests: requests,
+      previousById: prevSnapshot,
+    );
+    for (final a in alerts) {
+      await addInAppAndNotify(
+        id: a.id,
+        category: NotificationCategory.hostelOutpass,
+        title: a.title,
+        body: a.body,
+        targetView: 'outpass',
+        fireOsNotification: false,
+      );
     }
   }
 
