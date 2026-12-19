@@ -19,6 +19,8 @@ final academicCalendarRepositoryProvider = Provider<AcademicCalendarRepository>(
 
 class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> {
   AcademicSessionController(this._ref) : super(null) {
+    _calendar = AcademicCalendarRepository.defaultBundledCalendarSync();
+    recalculate();
     _initialize();
   }
 
@@ -35,8 +37,11 @@ class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> 
 
   Future<void> _initialize() async {
     final repo = _ref.read(academicCalendarRepositoryProvider);
-    _calendar ??= await repo.loadBestAvailableLocalCalendar();
-    recalculate();
+    final loaded = await repo.loadBestAvailableLocalCalendar();
+    if (_calendar == null || loaded.calendarVersion != _calendar!.calendarVersion) {
+      _calendar = loaded;
+      recalculate();
+    }
     if (!_remoteSyncedOnce) {
       _remoteSyncedOnce = true;
       unawaited(syncRemoteCalendarIfUpdated());
