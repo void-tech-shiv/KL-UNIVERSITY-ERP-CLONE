@@ -384,6 +384,8 @@ void main() {
     expect(find.text('Machine Learning'), findsOneWidget);
     expect(find.text('Data Structures Historical'), findsNothing);
 
+    await tester.ensureVisible(find.text('All Courses History'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('All Courses History'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -394,7 +396,7 @@ void main() {
             of: find.byType(ProfileScreen),
             matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down),
           )
-          .first,
+          .last,
     );
     expect(find.text('Data Structures Historical'), findsOneWidget);
     expect(find.byType(ProfileScreen), findsOneWidget);
@@ -430,12 +432,14 @@ void main() {
       ..loggedIn = true
       ..failTimetable = true;
     final failApi = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: failAdapter);
+    final failDb = AppDatabase(NativeDatabase.memory());
+    addTearDown(() => failDb.close());
     await tester.pumpWidget(
       ProviderScope(
         key: UniqueKey(),
         overrides: [
           apiClientProvider.overrideWithValue(failApi),
-          appDatabaseProvider.overrideWithValue(db),
+          appDatabaseProvider.overrideWithValue(failDb),
           secureStoreProvider.overrideWithValue(store),
         ],
         child: const KLAttendlyApp(),
