@@ -280,7 +280,10 @@ void main() {
       (tester) async {
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
 
     final adapter = _MockBackendAdapter()..failFeeStructure = true;
     final store = SecureStore(backend: InMemorySecureStorageBackend());
@@ -429,6 +432,7 @@ void main() {
     final failApi = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: failAdapter);
     await tester.pumpWidget(
       ProviderScope(
+        key: UniqueKey(),
         overrides: [
           apiClientProvider.overrideWithValue(failApi),
           appDatabaseProvider.overrideWithValue(db),
