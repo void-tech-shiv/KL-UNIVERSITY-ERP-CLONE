@@ -12,6 +12,7 @@ import 'package:klattendly/core/storage/app_database.dart';
 import 'package:klattendly/core/storage/encrypted_cookie_storage.dart';
 import 'package:klattendly/core/storage/offline_cipher.dart';
 import 'package:klattendly/core/storage/secure_store.dart';
+import 'package:klattendly/features/academic_session/presentation/academic_session_sheet.dart';
 import 'package:klattendly/features/exam_seating/presentation/exam_seating_screen.dart';
 import 'package:klattendly/features/fee_payments/presentation/fee_payments_screen.dart';
 import 'package:klattendly/features/profile/presentation/profile_controller.dart';
@@ -108,10 +109,10 @@ class _MockBackendAdapter implements HttpClientAdapter {
           'pagination': {'pagesFetched': 2, 'totalSourcePages': 2},
           'groups': [
             {
-              'groupKey': '2026-2027|Odd Sem|25AI2101',
+              'groupKey': '2026-2027|Even Sem|25AI2101',
               'year': '2',
               'academicYear': '2026-2027',
-              'semester': 'Odd Sem',
+              'semester': 'Even Sem',
               'courseCode': '25AI2101',
               'courseName': 'Machine Learning',
               'components': [
@@ -383,6 +384,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Courses'));
     await tester.pumpAndSettle();
+    final coursesScroll = find
+        .descendant(
+          of: find.byType(ProfileScreen),
+          matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down),
+        )
+        .last;
+    await tester.scrollUntilVisible(find.text('Machine Learning'), 140, scrollable: coursesScroll);
     expect(find.text('Machine Learning'), findsOneWidget);
     expect(find.text('Data Structures Historical'), findsNothing);
 
@@ -393,12 +401,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Data Structures Historical'),
       140,
-      scrollable: find
-          .descendant(
-            of: find.byType(ProfileScreen),
-            matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down),
-          )
-          .last,
+      scrollable: coursesScroll,
     );
     expect(find.text('Data Structures Historical'), findsOneWidget);
     expect(find.byType(ProfileScreen), findsOneWidget);
@@ -501,10 +504,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
 
     // Tap Academic Session Pill on Overview to open selector bottom sheet
-    await tester.ensureVisible(find.textContaining('2026-2027 |').first);
-    await tester.tap(find.textContaining('2026-2027 |').first);
+    await tester.ensureVisible(find.byType(AcademicSessionPill).first);
+    await tester.tap(find.byType(AcademicSessionPill).first);
     await tester.pumpAndSettle();
     expect(find.text('Reset to Current Session'), findsOneWidget);
     expect(find.text('Apply'), findsOneWidget);
@@ -515,6 +520,7 @@ void main() {
     // Open More -> Settings and verify Academic Preferences + Application Updates
     await tester.tap(find.text('More').last);
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Settings').last);
     await tester.tap(find.text('Settings').last);
     await tester.pumpAndSettle();
     final settingsScroll = find
