@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -44,7 +46,7 @@ class SettingsController extends StateNotifier<StudentPrefs> {
     if (id.isNotEmpty) {
       await _ref.read(secureStoreProvider).writePrefs(id, next);
     }
-    await _applyPerformanceMode(next.performanceMode);
+    unawaited(_applyPerformanceMode(next.performanceMode));
   }
 
   Future<void> _applyPerformanceMode(String mode) async {

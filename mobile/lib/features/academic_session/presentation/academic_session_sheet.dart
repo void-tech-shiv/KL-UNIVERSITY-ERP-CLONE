@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -299,13 +301,11 @@ class _AcademicSessionBottomSheetState
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () async {
-                      await ctrl.setProgramme(_selectedProgramme);
-                      await ctrl.applyManualSession(
-                        academicYear: null,
-                        termLabel: null,
+                      await ctrl.applySelection(
+                        programmeId: _selectedProgramme,
                         resetToAutomatic: true,
                       );
-                      await _syncModulesAfterSessionChange(ref);
+                      unawaited(_syncModulesAfterSessionChange(ref));
                       if (context.mounted) Navigator.of(context).pop();
                     },
                     child: const Text('Reset to Current Session'),
@@ -315,25 +315,18 @@ class _AcademicSessionBottomSheetState
                 Expanded(
                   child: FilledButton(
                     onPressed: () async {
-                      await ctrl.setProgramme(_selectedProgramme);
-                      if (_selectedYear == '__AUTO__' && _selectedTerm == '__AUTO__') {
-                        await ctrl.applyManualSession(
-                          academicYear: null,
-                          termLabel: null,
-                          resetToAutomatic: true,
-                        );
-                      } else {
-                        await ctrl.applyManualSession(
-                          academicYear: _selectedYear == '__AUTO__'
-                              ? resolved.academicYear
-                              : _selectedYear,
-                          termLabel: _selectedTerm == '__AUTO__'
-                              ? resolved.termLabel
-                              : _selectedTerm,
-                          resetToAutomatic: false,
-                        );
-                      }
-                      await _syncModulesAfterSessionChange(ref);
+                      await ctrl.applySelection(
+                        programmeId: _selectedProgramme,
+                        academicYear: _selectedYear == '__AUTO__'
+                            ? resolved.academicYear
+                            : _selectedYear,
+                        termLabel: _selectedTerm == '__AUTO__'
+                            ? resolved.termLabel
+                            : _selectedTerm,
+                        resetToAutomatic:
+                            _selectedYear == '__AUTO__' && _selectedTerm == '__AUTO__',
+                      );
+                      unawaited(_syncModulesAfterSessionChange(ref));
                       if (context.mounted) Navigator.of(context).pop();
                     },
                     child: const Text('Apply'),
@@ -353,23 +346,22 @@ class _AcademicSessionBottomSheetState
     final im = ref.read(internalMarksControllerProvider);
     final prof = ref.read(profileControllerProvider);
 
+    final attCtrl = ref.read(attendanceControllerProvider.notifier);
+    final ttCtrl = ref.read(timetableControllerProvider.notifier);
+    final imCtrl = ref.read(internalMarksControllerProvider.notifier);
+    final profCtrl = ref.read(profileControllerProvider.notifier);
+
     if (att.terms != null || att.report != null) {
-      await ref
-          .read(attendanceControllerProvider.notifier)
-          .applyGlobalAcademicSession();
+      await attCtrl.applyGlobalAcademicSession();
     }
     if (tt.terms != null || tt.report != null) {
-      await ref
-          .read(timetableControllerProvider.notifier)
-          .applyGlobalAcademicSession();
+      await ttCtrl.applyGlobalAcademicSession();
     }
     if (im.terms != null || im.report != null) {
-      await ref
-          .read(internalMarksControllerProvider.notifier)
-          .applyGlobalAcademicSession();
+      await imCtrl.applyGlobalAcademicSession();
     }
     if (prof.courses != null && !prof.allCoursesMode) {
-      ref.read(profileControllerProvider.notifier).showCurrentSemester();
+      profCtrl.showCurrentSemester();
     }
   }
 }

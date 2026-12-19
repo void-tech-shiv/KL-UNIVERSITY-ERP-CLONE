@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -219,6 +221,13 @@ class ProfileController extends StateNotifier<ProfileState> {
         syncedAtMs: res.syncedAtMs,
         isOfflineStale: res.isStale,
       );
+      unawaited(
+        Future.microtask(
+          () => _ref.read(academicSessionProvider.notifier).updateStudentContext(
+                admissionDate: res.value.admissionDate,
+              ),
+        ),
+      );
     } catch (e) {
       if (e is ApiException && e.triggersLogout) {
         await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
@@ -290,6 +299,24 @@ class ProfileController extends StateNotifier<ProfileState> {
         courses: report,
         courseYear: resolvedYear,
         courseSemester: resolvedSem,
+      );
+      final signals = report.groups
+          .map(
+            (g) => CourseTermSignal(
+              academicYear: g.academicYear,
+              semester: g.semester,
+              studyYear: g.year,
+              courseCode: g.courseCode,
+              courseName: g.courseName,
+            ),
+          )
+          .toList(growable: false);
+      unawaited(
+        Future.microtask(
+          () => _ref.read(academicSessionProvider.notifier).updateStudentContext(
+                courseSignals: signals,
+              ),
+        ),
       );
     } catch (e) {
       if (e is ApiException && e.triggersLogout) {
