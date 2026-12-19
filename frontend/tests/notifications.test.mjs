@@ -285,7 +285,7 @@ test('APK update manifest checker validates versionCode, HTTPS URL, sha256, and 
   assert.equal(badSha.state, 'no_release');
 });
 
-test('Public stable & beta APK manifests and UI download links stay synchronized and unauthenticated-accessible', () => {
+test('Both APK manifests remain valid and only Beta is offered on login and dashboard', () => {
   const stableManifest = JSON.parse(
     readFileSync(new URL('../public/update.json', import.meta.url), 'utf8'),
   );
@@ -329,12 +329,12 @@ test('Public stable & beta APK manifests and UI download links stay synchronized
   assert.equal(evalBeta.updateAvailable, true);
   assert.equal(evalBeta.availableVersionName, betaManifest.versionName);
 
-  // Unauthenticated homepage + sidebar both expose stable and beta buttons cleanly
+  // Unauthenticated homepage + sidebar offer only the beta download
   const pageSrc = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
   const workspaceSrc = readFileSync(new URL('../screens/AttendanceWorkspace.tsx', import.meta.url), 'utf8');
   for (const src of [pageSrc, workspaceSrc]) {
-    assert.match(src, /href="\/downloads\/KLAttendly\.apk"/);
-    assert.match(src, /Download Android App/);
+    assert.doesNotMatch(src, /href="\/downloads\/KLAttendly\.apk"/);
+    assert.doesNotMatch(src, /Download Android App/);
     assert.match(src, /href="\/downloads\/beta\/KLAttendly-beta\.apk"/);
     assert.match(src, /Download Latest Beta/);
   }
