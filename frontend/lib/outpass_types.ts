@@ -51,6 +51,15 @@ export type OutpassSummary = {
   unknown: number;
 };
 
+export type OutpassCapabilities = {
+  applyHoursUrl: string;
+  applyDaysPortalUrl: string;
+  directSubmissionVerified: boolean;
+  directMultiDaySubmissionVerified: boolean;
+  directCancellationVerified: boolean;
+  directDetailsEndpointVerified: boolean;
+};
+
 export type OutpassHistoryPageResponse = {
   source: 'erp';
   upstreamVerified: true;
@@ -66,14 +75,7 @@ export type OutpassHistoryPageResponse = {
   exceededMaxPages: boolean;
   duplicatesRemoved: number;
   records: OutpassRequest[];
-  capabilities: {
-    applyHoursUrl: string;
-    applyDaysPortalUrl: string;
-    directSubmissionVerified: false;
-    directMultiDaySubmissionVerified: false;
-    directCancellationVerified: false;
-    directDetailsEndpointVerified: false;
-  };
+  capabilities: OutpassCapabilities;
 };
 
 export type OutpassEligibilityApiResponse = {
@@ -86,6 +88,32 @@ export type OutpassEligibilityApiResponse = {
   upstreamMessage: string | null;
   recentRecords: OutpassRequest[];
   paginationTotalItems: number;
+  capabilities?: OutpassCapabilities;
+};
+
+export type OutpassSubmissionRequest = {
+  category: 'hourly';
+  appliedDateIso: string;
+  outTime: string;
+  inTime: string;
+  reason: string;
+  meals: OutpassMealPreferences;
+  submissionKey: string;
+};
+
+export type OutpassSubmissionResult = {
+  submitted: boolean;
+  source: 'erp';
+  upstreamVerified: boolean;
+  requestId: string | null;
+  approvalStatus: OutpassApprovalStatus;
+  approvalLabel: string;
+  message: string;
+  appliedDateIso: string;
+  outTime: string;
+  inTime: string;
+  durationLabel: string | null;
+  createdRequest?: OutpassRequest | null;
 };
 
 export type OutpassDailyEligibility = {

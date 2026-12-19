@@ -28,13 +28,18 @@ import {
   fetchOutpassEligibility,
   fetchOutpassHistoryPage,
   OutpassApiError,
+  submitHourlyOutpassRequest,
 } from '../lib/client/outpass_api';
 import {
+  buildHourlyOutpassSubmissionPayload,
   classifyOutpassSchedule,
   computeOutpassSummary,
+  createOutpassSubmissionKey,
   ERP_OUTPASS_HOURLY_URL,
   ERP_OUTPASS_LIST_URL,
   NO_VALID_RETURN_TIME_MESSAGE,
+  OUTPASS_SUBMIT_CONFIRM_PROMPT,
+  OUTPASS_SUBMIT_SUCCESS_MESSAGE,
   evaluateDailyOutpassEligibility,
   filterAndSortOutpassRequests,
   findCurrentlyValidApprovedOutpass,
@@ -51,10 +56,12 @@ import {
   type MealPreferenceValue,
   type MultiDayOutpassDraft,
   type OutpassApprovalStatus,
+  type OutpassCapabilities,
   type OutpassCategory,
   type OutpassEligibilityApiResponse,
   type OutpassMealPreferences,
   type OutpassRequest,
+  type OutpassSubmissionResult,
   type OutpassSubView,
 } from '../lib/outpass_helpers';
 import { getAcademicDateParts, parseClockTimeMinutes } from '../lib/schedule_engine';
@@ -94,15 +101,18 @@ function schedulePillClass(status: string): string {
 
 export default function OutpassScreen({
   studentId,
+  csrfToken = '',
   refreshNonce = 0,
   initialSubView = 'dashboard',
 }: {
   studentId: string;
+  csrfToken?: string;
   refreshNonce?: number;
   initialSubView?: OutpassSubView;
 }) {
   const [subView, setSubView] = useState<OutpassSubView>(initialSubView);
   const [records, setRecords] = useState<OutpassRequest[]>([]);
+  const [capabilities, setCapabilities] = useState<OutpassCapabilities | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<OutpassRequest | null>(null);
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -152,6 +162,13 @@ export default function OutpassScreen({
 
   const [reviewMode, setReviewMode] = useState<'hourly' | 'multiday' | null>(null);
   const [showErrors, setShowErrors] = useState(false);
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [submissionKey, setSubmissionKey] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [submitUncertain, setSubmitUncertain] = useState(false);
+  const [submissionSuccess, setSubmissionSuccess] = useState<OutpassSubmissionResult | null>(null);
+  const submittingRef = useRef(false);
   const launchLockRef = useRef(false);
 
   const abortHistoryRef = useRef<AbortController | null>(null);
@@ -165,6 +182,10 @@ export default function OutpassScreen({
   const navigateSubView = useCallback((next: OutpassSubView, req?: OutpassRequest | null) => {
     if (req !== undefined) setSelectedRequest(req);
     setReviewMode(null);
+    setConfirmSubmitOpen(false);
+    setSubmitError('');
+    setSubmitUncertain(false);
+    if (next !== 'apply-hours') setSubmissionSuccess(null);
     setShowErrors(false);
     setSubView(next);
   }, []);
@@ -193,6 +214,7 @@ export default function OutpassScreen({
         setHasNextPage(res.hasNextPage);
         setNextPage(res.nextPage);
         setExceededMaxPages(res.exceededMaxPages);
+        if (res.capabilities) setCapabilities(res.capabilities);
 
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
@@ -225,6 +247,7 @@ export default function OutpassScreen({
         });
         if (eligCtrl.signal.aborted) return;
         setEligibilityResp(elig);
+        if (elig.capabilities) setCapabilities(elig.capabilities);
       } catch (err) {
         if (eligCtrl.signal.aborted) return;
         setEligibilityError(
@@ -254,6 +277,10 @@ export default function OutpassScreen({
       setHistoryError('');
       setEligibilityError('');
       setPartialPageError('');
+      setSubmissionSuccess(null);
+      setSubmitError('');
+      setSubmitUncertain(false);
+      setConfirmSubmitOpen(false);
       void syncPageOneAndEligibility({ force: false });
     }
     return () => {
@@ -397,6 +424,65 @@ export default function OutpassScreen({
       launchLockRef.current = false;
     }, 900);
   }, []);
+
+  const directSubmissionVerified = Boolean(
+    capabilities?.directSubmissionVerified ?? eligibilityResp?.capabilities?.directSubmissionVerified,
+  );
+
+  const handleConfirmAndSubmit = useCallback(async () => {
+    if (submittingRef.current || submitting) return;
+    const key = submissionKey || createOutpassSubmissionKey();
+    const built = buildHourlyOutpassSubmissionPayload(
+      { ...hourlyDraft, submissionKey: key },
+      Date.now(),
+    );
+    if (!built.ok) {
+      setShowErrors(true);
+      setConfirmSubmitOpen(false);
+      setSubmitError(built.message);
+      return;
+    }
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    setSubmitError('');
+    setSubmitUncertain(false);
+
+    try {
+      let activeCsrf = csrfToken;
+      if (!activeCsrf) {
+        const sRes = await fetch('/api/erp/session', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const sJson = (await sRes.json().catch(() => null)) as { csrfToken?: string } | null;
+        activeCsrf = sJson?.csrfToken || '';
+      }
+
+      const result = await submitHourlyOutpassRequest(built.payload, activeCsrf);
+      setConfirmSubmitOpen(false);
+      setReviewMode(null);
+      setSubmissionSuccess(result);
+      setHourlyDraft((prev) => ({
+        ...prev,
+        outTime: '',
+        inTime: '',
+        reason: '',
+      }));
+      void syncPageOneAndEligibility({ force: true, targetDate: built.payload.appliedDateIso });
+    } catch (err) {
+      setConfirmSubmitOpen(false);
+      if (err instanceof OutpassApiError) {
+        setSubmitError(err.message);
+        setSubmitUncertain(Boolean(err.uncertain));
+      } else {
+        setSubmitError(err instanceof Error ? err.message : 'Unable to submit outpass request.');
+      }
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }, [csrfToken, hourlyDraft, submissionKey, submitting, syncPageOneAndEligibility]);
 
   const renderEligibilityBanner = () => {
     if (eligibilityLoading && !eligibilityResp) {
@@ -666,9 +752,75 @@ export default function OutpassScreen({
 
           {renderEligibilityBanner()}
 
-          {reviewMode === 'hourly' ? (
+          {submissionSuccess ? (
+            <div className="at-outpass-review-box" role="status">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                <CheckCircle2 size={20} />
+                <h3 style={{ margin: 0 }}>Outpass Request Submitted</h3>
+              </div>
+              <p style={{ marginTop: 0 }}>{OUTPASS_SUBMIT_SUCCESS_MESSAGE}</p>
+              <dl className="at-outpass-review-dl">
+                {submissionSuccess.requestId && (
+                  <div>
+                    <dt>Reference</dt>
+                    <dd>{submissionSuccess.requestId}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>Applied Date</dt>
+                  <dd>{formatOutpassDateDisplay(submissionSuccess.appliedDateIso)}</dd>
+                </div>
+                <div>
+                  <dt>Out Time → In Time</dt>
+                  <dd>
+                    {formatOutpassTime24h(submissionSuccess.outTime)} →{' '}
+                    {formatOutpassTime24h(submissionSuccess.inTime)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Official Approval Status</dt>
+                  <dd>
+                    <span className={approvalPillClass(submissionSuccess.approvalStatus)}>
+                      {submissionSuccess.approvalLabel}
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+              <div className="at-outpass-cta-row">
+                <button
+                  type="button"
+                  className="at-btn at-btn-primary"
+                  onClick={() => navigateSubView('history')}>
+                  <History size={15} /> View Request History
+                </button>
+                <button
+                  type="button"
+                  className="at-btn at-btn-ghost"
+                  onClick={() => navigateSubView('dashboard')}>
+                  Back to Overview
+                </button>
+              </div>
+            </div>
+          ) : reviewMode === 'hourly' ? (
             <div className="at-outpass-review-box">
               <h3>Review Hourly Outpass Request</h3>
+              {submitError && (
+                <div className="at-message at-message-error" role="alert" style={{ marginBottom: 12 }}>
+                  <AlertTriangle size={16} />
+                  <div style={{ flex: 1 }}>
+                    <div>{submitError}</div>
+                    {submitUncertain && (
+                      <button
+                        type="button"
+                        className="at-btn at-btn-ghost"
+                        style={{ marginTop: 6 }}
+                        onClick={() => navigateSubView('history')}>
+                        Check Request History
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               <dl className="at-outpass-review-dl">
                 <div>
                   <dt>Applied Date</dt>
@@ -700,23 +852,75 @@ export default function OutpassScreen({
                 </div>
               </dl>
               <div className="at-cache-notice">
-                <Info size={16} /> Direct API write submission is not enabled until confirmed by the university. Continuing opens the verified KL ERP form in a new tab.
+                <Info size={16} />{' '}
+                {directSubmissionVerified
+                  ? 'Submitting sends a permission request using your authenticated student session. Warden approval is required before exit.'
+                  : 'Authorized direct write submission contract is currently unavailable. Continuing opens the official KL ERP form in a new tab.'}
               </div>
               <div className="at-outpass-cta-row">
                 <button
                   type="button"
                   className="at-btn at-btn-ghost"
-                  onClick={() => setReviewMode(null)}>
+                  disabled={submitting}
+                  onClick={() => {
+                    setSubmitError('');
+                    setSubmitUncertain(false);
+                    setReviewMode(null);
+                  }}>
                   Edit Request
                 </button>
-                <button
-                  type="button"
-                  className="at-btn at-btn-primary"
-                  disabled={!dailyEligibility.canApply || !hourlyValidation.valid}
-                  onClick={() => openOfficialErpPortal(ERP_OUTPASS_HOURLY_URL)}>
-                  Continue to Official ERP <ExternalLink size={15} />
-                </button>
+                {directSubmissionVerified ? (
+                  <button
+                    type="button"
+                    className="at-btn at-btn-primary"
+                    disabled={!dailyEligibility.canApply || !hourlyValidation.valid || submitting}
+                    onClick={() => {
+                      setSubmissionKey(createOutpassSubmissionKey());
+                      setSubmitError('');
+                      setConfirmSubmitOpen(true);
+                    }}>
+                    {submitting ? 'Submitting Request…' : 'Submit Outpass Request'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="at-btn at-btn-primary"
+                    disabled={!dailyEligibility.canApply || !hourlyValidation.valid}
+                    onClick={() => openOfficialErpPortal(ERP_OUTPASS_HOURLY_URL)}>
+                    Continue to Official ERP <ExternalLink size={15} />
+                  </button>
+                )}
               </div>
+
+              {confirmSubmitOpen && (
+                <div
+                  className="at-outpass-review-box"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Confirm outpass submission"
+                  style={{ marginTop: 14, borderWidth: 2 }}>
+                  <h4 style={{ marginTop: 0 }}>{OUTPASS_SUBMIT_CONFIRM_PROMPT}</h4>
+                  <p className="at-outpass-muted" style={{ marginTop: 0 }}>
+                    Only a permission request is submitted. Official approval remains with the hostel warden.
+                  </p>
+                  <div className="at-outpass-cta-row">
+                    <button
+                      type="button"
+                      className="at-btn at-btn-ghost"
+                      disabled={submitting}
+                      onClick={() => setConfirmSubmitOpen(false)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="at-btn at-btn-primary"
+                      disabled={submitting}
+                      onClick={() => void handleConfirmAndSubmit()}>
+                      {submitting ? 'Submitting…' : 'Confirm & Submit'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="at-outpass-form-grid">
@@ -875,6 +1079,9 @@ export default function OutpassScreen({
                     onClick={() => {
                       setShowErrors(true);
                       if (hourlyValidation.valid && dailyEligibility.canApply) {
+                        setSubmitError('');
+                        setSubmitUncertain(false);
+                        setConfirmSubmitOpen(false);
                         setReviewMode('hourly');
                       }
                     }}>

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import test from 'node:test';
 import {
   ANDROID_CHANNEL_CONFIG,
@@ -282,4 +283,59 @@ test('APK update manifest checker validates versionCode, HTTPS URL, sha256, and 
     installedVersionName: '0.7.1',
   });
   assert.equal(badSha.state, 'no_release');
+});
+
+test('Public stable & beta APK manifests and UI download links stay synchronized and unauthenticated-accessible', () => {
+  const stableManifest = JSON.parse(
+    readFileSync(new URL('../public/update.json', import.meta.url), 'utf8'),
+  );
+  assert.equal(stableManifest.versionName, '0.7.2');
+  assert.equal(stableManifest.versionCode, 10);
+  assert.equal(stableManifest.downloadUrl, 'https://klattendly.codedev.co.in/downloads/KLAttendly.apk');
+
+  const stableApkBuf = readFileSync(new URL('../public/downloads/KLAttendly.apk', import.meta.url));
+  assert.equal(
+    createHash('sha256').update(stableApkBuf).digest('hex'),
+    stableManifest.sha256,
+  );
+
+  const betaManifest = JSON.parse(
+    readFileSync(new URL('../public/update-beta.json', import.meta.url), 'utf8'),
+  );
+  assert.equal(betaManifest.releaseChannel, 'beta');
+  assert.equal(betaManifest.versionName, '1.1.0');
+  assert.equal(betaManifest.buildNumber, 14);
+  assert.equal(betaManifest.downloadUrl, 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk');
+  assert.ok(!JSON.stringify(betaManifest).includes('github.com/'), 'Public manifest must not expose private GitHub release URLs');
+
+  const betaArm64Url = new URL('../public/downloads/beta/KLAttendly-beta.apk', import.meta.url);
+  const betaArm64Buf = readFileSync(betaArm64Url);
+  assert.equal(statSync(betaArm64Url).size, betaManifest.sizeBytes);
+  assert.equal(createHash('sha256').update(betaArm64Buf).digest('hex'), betaManifest.sha256);
+
+  const betaArmv7Url = new URL('../public/downloads/beta/KLAttendly-armeabi-v7a-beta.apk', import.meta.url);
+  const betaArmv7Buf = readFileSync(betaArmv7Url);
+  const armv7Art = betaManifest.artifacts.find((a) => a.abi === 'armeabi-v7a');
+  assert.ok(armv7Art);
+  assert.equal(statSync(betaArmv7Url).size, armv7Art.sizeBytes);
+  assert.equal(createHash('sha256').update(betaArmv7Buf).digest('hex'), armv7Art.sha256);
+
+  // Manifest evaluation checks cleanly against older builds
+  const evalBeta = evaluateAppUpdateManifest({
+    manifest: betaManifest,
+    installedVersionCode: 13,
+    installedVersionName: '1.0.2',
+  });
+  assert.equal(evalBeta.updateAvailable, true);
+  assert.equal(evalBeta.availableVersionName, '1.1.0');
+
+  // Unauthenticated homepage + sidebar both expose stable and beta buttons cleanly
+  const pageSrc = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  const workspaceSrc = readFileSync(new URL('../screens/AttendanceWorkspace.tsx', import.meta.url), 'utf8');
+  for (const src of [pageSrc, workspaceSrc]) {
+    assert.match(src, /href="\/downloads\/KLAttendly\.apk"/);
+    assert.match(src, /Download Android App/);
+    assert.match(src, /href="\/downloads\/beta\/KLAttendly-beta\.apk"/);
+    assert.match(src, /Download Latest Beta/);
+  }
 });

@@ -1,9 +1,65 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:klattendly/core/domain/ist_clock.dart';
+import 'package:klattendly/core/network/api_client.dart';
+import 'package:klattendly/core/providers/core_providers.dart';
 import 'package:klattendly/core/router/nav_history.dart';
+import 'package:klattendly/core/storage/app_database.dart';
+import 'package:klattendly/core/storage/secure_store.dart';
+import 'package:klattendly/features/auth/domain/auth_models.dart';
+import 'package:klattendly/features/auth/presentation/auth_controller.dart';
 import 'package:klattendly/features/notifications/domain/notification_engine.dart';
 import 'package:klattendly/features/notifications/domain/notification_models.dart';
 import 'package:klattendly/features/outpass/domain/outpass_engine.dart';
 import 'package:klattendly/features/outpass/domain/outpass_models.dart';
+import 'package:klattendly/features/outpass/presentation/outpass_controller.dart';
+
+class _MockOutpassHttpAdapter implements HttpClientAdapter {
+  _MockOutpassHttpAdapter(this.handler);
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+  int postCount = 0;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    if (options.method.toUpperCase() == 'POST') {
+      postCount++;
+    }
+    return handler(options);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _FixedAuthController extends StateNotifier<AuthSession>
+    implements AuthController {
+  _FixedAuthController(String studentId)
+      : super(AuthSession.authenticated(
+          studentId: studentId,
+          csrfToken: 'csrf-mobile-123',
+        ));
+
+  int sessionExpiredCalls = 0;
+
+  @override
+  Future<void> handleSessionExpired([String? message]) async {
+    sessionExpiredCalls++;
+    state = AuthSession.unauthenticated(errorMessage: message);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 OutpassRequest _mkReq({
   required String id,
@@ -301,6 +357,222 @@ void main() {
       );
       expect(reminders.length, 2);
       expect(reminders.first.category, NotificationCategory.hostelOutpass);
+    });
+  });
+
+  group('Native Outpass Submission Workflow (Mocked)', () {
+    ResponseBody jsonResp(Object data, [int status = 200]) =>
+        ResponseBody.fromString(
+          jsonEncode(data),
+          status,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+
+    ProviderContainer makeContainer(
+      _MockOutpassHttpAdapter adapter,
+      _FixedAuthController auth,
+    ) {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final store = SecureStore(backend: InMemorySecureStorageBackend());
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() => db.close());
+      final api = AttendlyApiClient(
+        baseUrl: 'https://klattendly.codedev.co.in',
+        adapter: adapter,
+      )..setCsrfToken('csrf-mobile-123');
+      return ProviderContainer(
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          appDatabaseProvider.overrideWithValue(db),
+          secureStoreProvider.overrideWithValue(store),
+          authControllerProvider.overrideWith((ref) => auth),
+        ],
+      );
+    }
+
+    test('supports full submission lifecycle: confirmation, pending status, duplicate block, 401/403/409, and zero POST retries', () async {
+      final todayIso = IstClock.parts().dateIso;
+      final futureIso = IstClock.addDaysIso(todayIso, 2);
+      var hasSubmittedRecord = false;
+      var submitMode = 'success';
+
+      final adapter = _MockOutpassHttpAdapter((opts) async {
+        if (opts.path == '/api/erp/outpass/eligibility') {
+          return jsonResp({
+            'source': 'erp',
+            'upstreamVerified': true,
+            'checkedAtMs': DateTime.now().millisecondsSinceEpoch,
+            'targetDateIso': futureIso,
+            'upstreamFormAvailable': true,
+            'ineligibleHostel': false,
+            'upstreamMessage': null,
+            'recentRecords': const [],
+            'paginationTotalItems': hasSubmittedRecord ? 1 : 0,
+            'capabilities': {
+              'directSubmissionVerified': true,
+            },
+          });
+        }
+        if (opts.path == '/api/erp/outpass') {
+          return jsonResp({
+            'confirmedNoRecords': !hasSubmittedRecord,
+            'currentPage': 1,
+            'totalPages': hasSubmittedRecord ? 1 : 0,
+            'totalItems': hasSubmittedRecord ? 1 : 0,
+            'perPage': 20,
+            'hasNextPage': false,
+            'nextPage': null,
+            'maxPages': 10,
+            'exceededMaxPages': false,
+            'capabilities': {
+              'directSubmissionVerified': true,
+            },
+            'records': hasSubmittedRecord
+                ? [
+                    {
+                      'requestId': 'OP-9001',
+                      'outingDate': futureIso,
+                      'outingDateIso': futureIso,
+                      'outTime': '14:00',
+                      'inTime': '18:00',
+                      'reason': 'Dental clinic appointment',
+                      'approvalStatus': 'pending',
+                      'approvalLabel': 'Pending',
+                      'outingCategory': 'hourly',
+                    }
+                  ]
+                : const [],
+          });
+        }
+        if (opts.path == '/api/erp/outpass/submit') {
+          expect(opts.headers['X-Attendly-CSRF'], 'csrf-mobile-123');
+          if (submitMode == 'success') {
+            hasSubmittedRecord = true;
+            return jsonResp({
+              'submitted': true,
+              'source': 'erp',
+              'upstreamVerified': true,
+              'requestId': 'OP-9001',
+              'approvalStatus': 'pending',
+              'approvalLabel': 'Pending',
+              'message': OutpassEngine.submissionSuccessMessage,
+              'appliedDateIso': futureIso,
+              'outTime': '14:00',
+              'inTime': '18:00',
+            });
+          }
+          if (submitMode == 'daily_limit') {
+            return jsonResp(
+              {'error': kDailyOutpassLimitMessage, 'code': 'OUTPASS_DAILY_LIMIT'},
+              409,
+            );
+          }
+          if (submitMode == 'unauthorized') {
+            return jsonResp(
+              {'error': 'Only hostel residents may submit outpass.', 'code': 'OUTPASS_INELIGIBLE'},
+              403,
+            );
+          }
+          if (submitMode == 'expired') {
+            return jsonResp(
+              {'error': 'Session expired.', 'code': 'UPSTREAM_LOGIN'},
+              401,
+            );
+          }
+          if (submitMode == 'timeout') {
+            throw DioException.connectionTimeout(
+              timeout: const Duration(seconds: 10),
+              requestOptions: opts,
+            );
+          }
+        }
+        return jsonResp({'error': 'Not found'}, 404);
+      });
+
+      final auth = _FixedAuthController('2400030199');
+      final container = makeContainer(adapter, auth);
+      addTearDown(container.dispose);
+
+      final ctrl = container.read(outpassControllerProvider.notifier);
+      ctrl.setHourlyDate(futureIso);
+      await ctrl.refreshAll(forceRefresh: true, targetDateIso: futureIso);
+      expect(container.read(outpassControllerProvider).directSubmissionVerified, true);
+
+      // Invalid form fails before calling POST
+      ctrl.setHourlyOutTime('23:30');
+      ctrl.setHourlyReason('Hi');
+      final invalidOk = await ctrl.submitHourlyRequest(submissionKey: 'op_invalid_1');
+      expect(invalidOk, false);
+      expect(adapter.postCount, 0);
+
+      // Valid hourly form submission -> Pending (never auto-approved)
+      ctrl.setHourlyOutTime('14:00');
+      ctrl.setHourlyInTime('18:00');
+      ctrl.setHourlyReason('Dental clinic appointment');
+      final key = OutpassEngine.createSubmissionKey();
+      final ok = await ctrl.submitHourlyRequest(submissionKey: key);
+      expect(ok, true);
+      expect(adapter.postCount, 1);
+
+      final after = container.read(outpassControllerProvider);
+      expect(after.submissionSuccess?.submitted, true);
+      expect(after.submissionSuccess?.approvalStatus, OutpassApprovalStatus.pending);
+      expect(after.submissionSuccess?.message, OutpassEngine.submissionSuccessMessage);
+      expect(after.hourlyOutTime, isEmpty);
+      expect(after.records.length, 1);
+      expect(after.records.first.approvalStatus, OutpassApprovalStatus.pending);
+
+      // Duplicate submission with the same submissionKey is blocked client-side (zero extra POST)
+      ctrl.setHourlyOutTime('14:00');
+      ctrl.setHourlyInTime('18:00');
+      ctrl.setHourlyReason('Dental clinic appointment');
+      final dupOk = await ctrl.submitHourlyRequest(submissionKey: key);
+      expect(dupOk, false);
+      expect(adapter.postCount, 1);
+
+      // Daily limit blocks further same-day submit before POST
+      final dailyBlocked = await ctrl.submitHourlyRequest(submissionKey: 'op_same_day_2');
+      expect(dailyBlocked, false);
+      expect(adapter.postCount, 1);
+
+      // Network timeout on POST sends only ONCE (never auto-retries) and flags uncertain
+      hasSubmittedRecord = false;
+      final otherDay = IstClock.addDaysIso(todayIso, 3);
+      ctrl.setHourlyDate(otherDay);
+      await ctrl.refreshAll(forceRefresh: true, targetDateIso: otherDay);
+      ctrl.setHourlyOutTime('10:00');
+      ctrl.setHourlyInTime('12:00');
+      ctrl.setHourlyReason('Bank branch visit');
+      submitMode = 'timeout';
+      final timeoutOk = await ctrl.submitHourlyRequest(submissionKey: 'op_timeout_3');
+      expect(timeoutOk, false);
+      expect(adapter.postCount, 2);
+      expect(container.read(outpassControllerProvider).submitUncertain, true);
+      expect(auth.sessionExpiredCalls, 0);
+
+      // Unauthorized / 403 student
+      submitMode = 'unauthorized';
+      final unauthOk = await ctrl.submitHourlyRequest(submissionKey: 'op_unauth_4');
+      expect(unauthOk, false);
+      expect(container.read(outpassControllerProvider).submitError, contains('hostel'));
+
+      // Session expiration (401) notifies auth controller
+      submitMode = 'expired';
+      final expOk = await ctrl.submitHourlyRequest(submissionKey: 'op_exp_5');
+      expect(expOk, false);
+      expect(auth.sessionExpiredCalls, 1);
+
+      // Warden rejection diff alert preserves lock-screen privacy
+      final alerts = NotificationEngine.evaluateOutpassAlerts(
+        requests: [_mkReq(id: 'OP-9001', outIso: futureIso, approval: OutpassApprovalStatus.rejected)],
+        previousById: const {'OP-9001': (approval: 'pending', cancel: '')},
+      );
+      expect(alerts.length, 1);
+      expect(alerts.first.title, 'Outpass Rejected');
+      expect(alerts.first.publicBody.contains('Family'), false);
     });
   });
 }

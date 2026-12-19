@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { clearERPState, failFromCatch, setERPState, upstream } from '../../../../../lib/server/erp';
 import {
   buildOutpassPagePath,
+  getOutpassCapabilities,
   OUTPASS_HOURLY_FORM_PATH,
   OutpassUpstreamError,
   parseOutpassHistoryPageHtml,
@@ -99,6 +100,7 @@ export async function GET(request: NextRequest) {
       upstreamMessage,
       recentRecords: parsedList.records,
       paginationTotalItems: parsedList.totalItems,
+      capabilities: getOutpassCapabilities(),
     };
 
     return NextResponse.json(body, { status: 200, headers: OUTPASS_HEADERS });

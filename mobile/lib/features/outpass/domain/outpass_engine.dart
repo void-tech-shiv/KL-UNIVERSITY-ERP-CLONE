@@ -7,6 +7,18 @@ class OutpassEngine {
   static const String noValidReturnTimeMessage =
       'No valid same-day return time is available.';
 
+  static const String confirmSubmissionPrompt =
+      'Submit this outpass request for warden approval?';
+
+  static const String submissionSuccessMessage =
+      'Your outpass request has been submitted. Please wait for warden approval.';
+
+  static String createSubmissionKey([int? nowMs]) {
+    final ts = (nowMs ?? DateTime.now().microsecondsSinceEpoch).toRadixString(36);
+    final rand = (DateTime.now().millisecondsSinceEpoch ^ 0x5f3759df).toRadixString(36);
+    return 'op_${ts}_$rand';
+  }
+
   static String formatMinutes24h(int totalMinutes) {
     final norm = ((totalMinutes % 1440) + 1440) % 1440;
     final h = norm ~/ 60;

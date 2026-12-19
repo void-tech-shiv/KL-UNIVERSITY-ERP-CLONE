@@ -770,7 +770,11 @@ export function evaluateAppUpdateManifest({
     availableVersionCode: code,
     availableVersionName: name,
     releaseDate: typeof m.releaseDate === 'string' ? m.releaseDate : null,
-    releaseNotes: typeof m.releaseNotes === 'string' ? m.releaseNotes.trim() : '',
+    releaseNotes: Array.isArray(m.releaseNotes)
+      ? m.releaseNotes.map((line) => String(line || '').trim()).filter(Boolean).join('\n')
+      : typeof m.releaseNotes === 'string'
+        ? m.releaseNotes.trim()
+        : '',
     downloadUrl: url,
     sha256: sha,
     signingIdentity: typeof m.signingIdentity === 'string' ? m.signingIdentity : '',

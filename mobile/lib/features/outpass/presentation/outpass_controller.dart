@@ -23,7 +23,9 @@ class OutpassState {
     this.loadingInitial = false,
     this.loadingMore = false,
     this.loadingEligibility = false,
+    this.submitting = false,
     this.records = const [],
+    this.capabilities,
     this.currentPage = 0,
     this.totalPages = 0,
     this.totalItems = 0,
@@ -34,6 +36,9 @@ class OutpassState {
     this.partialPageError,
     this.eligibilityResp,
     this.eligibilityError,
+    this.submitError,
+    this.submitUncertain = false,
+    this.submissionSuccess,
     this.selectedRequest,
     this.subView = OutpassSubView.dashboard,
     this.statusFilter,
@@ -58,7 +63,9 @@ class OutpassState {
   final bool loadingInitial;
   final bool loadingMore;
   final bool loadingEligibility;
+  final bool submitting;
   final List<OutpassRequest> records;
+  final OutpassCapabilities? capabilities;
   final int currentPage;
   final int totalPages;
   final int totalItems;
@@ -69,7 +76,15 @@ class OutpassState {
   final String? partialPageError;
   final OutpassEligibilityApiResponse? eligibilityResp;
   final Object? eligibilityError;
+  final String? submitError;
+  final bool submitUncertain;
+  final OutpassSubmissionResult? submissionSuccess;
   final OutpassRequest? selectedRequest;
+
+  bool get directSubmissionVerified =>
+      capabilities?.directSubmissionVerified ??
+      eligibilityResp?.capabilities.directSubmissionVerified ??
+      false;
   final OutpassSubView subView;
 
   final OutpassApprovalStatus? statusFilter;
@@ -144,7 +159,9 @@ class OutpassState {
     bool? loadingInitial,
     bool? loadingMore,
     bool? loadingEligibility,
+    bool? submitting,
     List<OutpassRequest>? records,
+    OutpassCapabilities? capabilities,
     int? currentPage,
     int? totalPages,
     int? totalItems,
@@ -160,6 +177,11 @@ class OutpassState {
     bool clearEligibilityResp = false,
     Object? eligibilityError,
     bool clearEligibilityError = false,
+    String? submitError,
+    bool clearSubmitError = false,
+    bool? submitUncertain,
+    OutpassSubmissionResult? submissionSuccess,
+    bool clearSubmissionSuccess = false,
     OutpassRequest? selectedRequest,
     OutpassSubView? subView,
     OutpassApprovalStatus? statusFilter,
@@ -186,7 +208,9 @@ class OutpassState {
       loadingInitial: loadingInitial ?? this.loadingInitial,
       loadingMore: loadingMore ?? this.loadingMore,
       loadingEligibility: loadingEligibility ?? this.loadingEligibility,
+      submitting: submitting ?? this.submitting,
       records: records ?? this.records,
+      capabilities: capabilities ?? this.capabilities,
       currentPage: currentPage ?? this.currentPage,
       totalPages: totalPages ?? this.totalPages,
       totalItems: totalItems ?? this.totalItems,
@@ -200,6 +224,11 @@ class OutpassState {
           clearEligibilityResp ? null : (eligibilityResp ?? this.eligibilityResp),
       eligibilityError:
           clearEligibilityError ? null : (eligibilityError ?? this.eligibilityError),
+      submitError: clearSubmitError ? null : (submitError ?? this.submitError),
+      submitUncertain: submitUncertain ?? this.submitUncertain,
+      submissionSuccess: clearSubmissionSuccess
+          ? null
+          : (submissionSuccess ?? this.submissionSuccess),
       selectedRequest: selectedRequest ?? this.selectedRequest,
       subView: subView ?? this.subView,
       statusFilter: clearStatusFilter ? null : (statusFilter ?? this.statusFilter),
@@ -240,6 +269,7 @@ class OutpassController extends StateNotifier<OutpassState> {
   bool _initialized = false;
   CancelToken? _historyToken;
   CancelToken? _eligToken;
+  final Set<String> _usedSubmissionKeys = <String>{};
 
   @override
   void dispose() {
@@ -285,6 +315,7 @@ class OutpassController extends StateNotifier<OutpassState> {
       state = state.copyWith(
         loadingInitial: false,
         records: page.records,
+        capabilities: page.capabilities,
         currentPage: page.currentPage,
         totalPages: page.totalPages,
         totalItems: page.totalItems,
@@ -363,6 +394,7 @@ class OutpassController extends StateNotifier<OutpassState> {
       state = state.copyWith(
         loadingEligibility: false,
         eligibilityResp: res.value,
+        capabilities: res.value.capabilities,
       );
     } catch (e) {
       if (!mounted || token.isCancelled || _eligToken != token) return;
@@ -384,7 +416,130 @@ class OutpassController extends StateNotifier<OutpassState> {
     state = state.copyWith(
       subView: next,
       selectedRequest: request ?? state.selectedRequest,
+      clearSubmitError: true,
+      submitUncertain: false,
+      clearSubmissionSuccess: next != OutpassSubView.applyHours,
     );
+  }
+
+  void clearSubmissionFeedback() {
+    state = state.copyWith(
+      clearSubmitError: true,
+      submitUncertain: false,
+      clearSubmissionSuccess: true,
+    );
+  }
+
+  Future<bool> submitHourlyRequest({
+    required String submissionKey,
+    int? nowMs,
+  }) async {
+    if (state.submitting) return false;
+    if (_usedSubmissionKeys.contains(submissionKey)) {
+      state = state.copyWith(
+        submitError:
+            'This outpass request has already been submitted or had an uncertain response. Check Request History before trying again.',
+        submitUncertain: true,
+      );
+      return false;
+    }
+
+    final validation = OutpassEngine.validateHourlyDraft(
+      appliedDateIso: state.appliedDateIso,
+      outTime: state.hourlyOutTime,
+      inTime: state.hourlyInTime,
+      reason: state.hourlyReason,
+      nowMs: nowMs,
+    );
+    if (!validation.valid) {
+      state = state.copyWith(
+        submitError: validation.errors.values.first,
+        submitUncertain: false,
+      );
+      return false;
+    }
+
+    final elig = state.dailyEligibility;
+    if (!elig.canApply) {
+      state = state.copyWith(
+        submitError: elig.message,
+        submitUncertain: false,
+      );
+      return false;
+    }
+
+    _usedSubmissionKeys.add(submissionKey);
+    state = state.copyWith(
+      submitting: true,
+      clearSubmitError: true,
+      submitUncertain: false,
+      clearSubmissionSuccess: true,
+    );
+
+    final req = OutpassSubmissionRequest(
+      appliedDateIso: state.appliedDateIso,
+      outTime: OutpassEngine.formatTime24h(state.hourlyOutTime),
+      inTime: OutpassEngine.formatTime24h(state.hourlyInTime),
+      reason: state.hourlyReason.trim(),
+      meals: state.hourlyMeals,
+      submissionKey: submissionKey,
+    );
+
+    try {
+      final res = await _ref.read(outpassRepositoryProvider).submitHourlyOutpass(req);
+      if (!mounted) return false;
+      if (!res.submitted) {
+        state = state.copyWith(
+          submitting: false,
+          submitError: res.message,
+        );
+        return false;
+      }
+
+      final sid = _ref.read(authControllerProvider).activeStudentId;
+      if (sid.isNotEmpty) {
+        _ref.read(sessionCacheProvider).invalidatePrefix(sid, 'outpass:');
+      }
+
+      state = state.copyWith(
+        submitting: false,
+        submissionSuccess: res,
+        hourlyOutTime: '',
+        hourlyInTime: '',
+        hourlyReason: '',
+        clearSubmitError: true,
+        submitUncertain: false,
+      );
+      await refreshAll(forceRefresh: true, targetDateIso: req.appliedDateIso);
+      return true;
+    } on ApiException catch (e) {
+      if (!mounted) return false;
+      if (e.triggersLogout) {
+        await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+        if (mounted) {
+          state = state.copyWith(submitting: false, submitError: e.message);
+        }
+        return false;
+      }
+      final uncertain = e.isConnectivityIssue ||
+          e.code == 'OUTPASS_SUBMIT_TIMEOUT' ||
+          e.code == 'OUTPASS_SUBMIT_NETWORK_ERROR' ||
+          e.code == 'OUTPASS_UNCERTAIN_SUBMISSION';
+      state = state.copyWith(
+        submitting: false,
+        submitError: e.message,
+        submitUncertain: uncertain,
+      );
+      return false;
+    } catch (e) {
+      if (!mounted) return false;
+      state = state.copyWith(
+        submitting: false,
+        submitError: e.toString(),
+        submitUncertain: true,
+      );
+      return false;
+    }
   }
 
   void openDetails(OutpassRequest req) {

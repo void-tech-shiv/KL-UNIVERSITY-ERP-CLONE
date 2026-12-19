@@ -72,11 +72,129 @@ enum OutpassCategory {
 enum OutpassSubView { dashboard, applyHours, applyDays, history, details }
 
 enum MealPreference {
-  required('Required'),
-  notRequired('Not Required');
+  required('Required', 'required'),
+  notRequired('Not Required', 'not_required');
 
-  const MealPreference(this.label);
+  const MealPreference(this.label, this.apiValue);
   final String label;
+  final String apiValue;
+}
+
+class OutpassCapabilities {
+  const OutpassCapabilities({
+    this.applyHoursUrl = kErpOutpassHourlyUrl,
+    this.applyDaysPortalUrl = kErpOutpassListUrl,
+    this.directSubmissionVerified = false,
+    this.directMultiDaySubmissionVerified = false,
+    this.directCancellationVerified = false,
+    this.directDetailsEndpointVerified = false,
+  });
+
+  final String applyHoursUrl;
+  final String applyDaysPortalUrl;
+  final bool directSubmissionVerified;
+  final bool directMultiDaySubmissionVerified;
+  final bool directCancellationVerified;
+  final bool directDetailsEndpointVerified;
+
+  factory OutpassCapabilities.fromJson(dynamic raw) {
+    final json = raw is Map<String, dynamic> ? raw : const <String, dynamic>{};
+    return OutpassCapabilities(
+      applyHoursUrl: json['applyHoursUrl']?.toString() ?? kErpOutpassHourlyUrl,
+      applyDaysPortalUrl:
+          json['applyDaysPortalUrl']?.toString() ?? kErpOutpassListUrl,
+      directSubmissionVerified: json['directSubmissionVerified'] == true,
+      directMultiDaySubmissionVerified:
+          json['directMultiDaySubmissionVerified'] == true,
+      directCancellationVerified: json['directCancellationVerified'] == true,
+      directDetailsEndpointVerified:
+          json['directDetailsEndpointVerified'] == true,
+    );
+  }
+}
+
+class OutpassSubmissionRequest {
+  const OutpassSubmissionRequest({
+    required this.appliedDateIso,
+    required this.outTime,
+    required this.inTime,
+    required this.reason,
+    required this.meals,
+    required this.submissionKey,
+  });
+
+  final String appliedDateIso;
+  final String outTime;
+  final String inTime;
+  final String reason;
+  final OutpassMealPreferences meals;
+  final String submissionKey;
+
+  Map<String, dynamic> toJson() => {
+        'category': 'hourly',
+        'appliedDateIso': appliedDateIso,
+        'outTime': outTime,
+        'inTime': inTime,
+        'reason': reason,
+        'meals': {
+          'breakfast': meals.breakfast.apiValue,
+          'lunch': meals.lunch.apiValue,
+          'snack': meals.snack.apiValue,
+          'dinner': meals.dinner.apiValue,
+        },
+        'submissionKey': submissionKey,
+      };
+}
+
+class OutpassSubmissionResult {
+  const OutpassSubmissionResult({
+    required this.submitted,
+    required this.upstreamVerified,
+    required this.approvalStatus,
+    required this.approvalLabel,
+    required this.message,
+    required this.appliedDateIso,
+    required this.outTime,
+    required this.inTime,
+    this.requestId,
+    this.durationLabel,
+    this.createdRequest,
+  });
+
+  final bool submitted;
+  final bool upstreamVerified;
+  final String? requestId;
+  final OutpassApprovalStatus approvalStatus;
+  final String approvalLabel;
+  final String message;
+  final String appliedDateIso;
+  final String outTime;
+  final String inTime;
+  final String? durationLabel;
+  final OutpassRequest? createdRequest;
+
+  factory OutpassSubmissionResult.fromJson(Map<String, dynamic> json) {
+    final status =
+        OutpassApprovalStatus.fromString(json['approvalStatus']?.toString());
+    final rawLabel = (json['approvalLabel']?.toString() ?? '').trim();
+    final createdRaw = json['createdRequest'];
+    return OutpassSubmissionResult(
+      submitted: json['submitted'] == true,
+      upstreamVerified: json['upstreamVerified'] == true,
+      requestId: json['requestId']?.toString(),
+      approvalStatus: status,
+      approvalLabel: rawLabel.isNotEmpty ? rawLabel : status.defaultLabel,
+      message: json['message']?.toString() ??
+          'Your outpass request has been submitted. Please wait for warden approval.',
+      appliedDateIso: json['appliedDateIso']?.toString() ?? '',
+      outTime: json['outTime']?.toString() ?? '',
+      inTime: json['inTime']?.toString() ?? '',
+      durationLabel: json['durationLabel']?.toString(),
+      createdRequest: createdRaw is Map<String, dynamic>
+          ? OutpassRequest.fromJson(createdRaw)
+          : null,
+    );
+  }
 }
 
 class OutpassMealPreferences {
@@ -217,6 +335,7 @@ class OutpassHistoryPageResponse {
     required this.maxPages,
     required this.exceededMaxPages,
     required this.records,
+    this.capabilities = const OutpassCapabilities(),
   });
 
   final bool confirmedNoRecords;
@@ -229,6 +348,7 @@ class OutpassHistoryPageResponse {
   final int maxPages;
   final bool exceededMaxPages;
   final List<OutpassRequest> records;
+  final OutpassCapabilities capabilities;
 
   factory OutpassHistoryPageResponse.fromJson(Map<String, dynamic> json) {
     final list = (json['records'] as List? ?? const [])
@@ -246,6 +366,7 @@ class OutpassHistoryPageResponse {
       maxPages: (json['maxPages'] as num?)?.toInt() ?? 10,
       exceededMaxPages: json['exceededMaxPages'] == true,
       records: list,
+      capabilities: OutpassCapabilities.fromJson(json['capabilities']),
     );
   }
 }
@@ -260,6 +381,7 @@ class OutpassEligibilityApiResponse {
     required this.recentRecords,
     required this.paginationTotalItems,
     this.upstreamMessage,
+    this.capabilities = const OutpassCapabilities(),
   });
 
   final bool upstreamVerified;
@@ -270,6 +392,7 @@ class OutpassEligibilityApiResponse {
   final String? upstreamMessage;
   final List<OutpassRequest> recentRecords;
   final int paginationTotalItems;
+  final OutpassCapabilities capabilities;
 
   factory OutpassEligibilityApiResponse.fromJson(Map<String, dynamic> json) {
     final list = (json['recentRecords'] as List? ?? const [])
@@ -288,6 +411,7 @@ class OutpassEligibilityApiResponse {
       recentRecords: list,
       paginationTotalItems:
           (json['paginationTotalItems'] as num?)?.toInt() ?? list.length,
+      capabilities: OutpassCapabilities.fromJson(json['capabilities']),
     );
   }
 }

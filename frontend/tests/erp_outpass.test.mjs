@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  buildHourlyOutpassSubmissionPayload,
   classifyOutpassSchedule,
   computeOutpassSummary,
+  createOutpassSubmissionKey,
   DAILY_OUTPASS_LIMIT_MESSAGE,
   evaluateDailyOutpassEligibility,
   filterAndSortOutpassRequests,
@@ -15,6 +17,8 @@ import {
   getAvailableReturnSlots,
   mergeOutpassPages,
   NO_VALID_RETURN_TIME_MESSAGE,
+  OUTPASS_SUBMIT_CONFIRM_PROMPT,
+  OUTPASS_SUBMIT_SUCCESS_MESSAGE,
   resolveReturnTimeAfterOutChange,
   validateHourlyOutpassDraft,
   validateMultiDayOutpassDraft,
@@ -26,11 +30,15 @@ import {
 } from '../lib/notifications_core.mjs';
 import {
   aggregateOutpassPages,
+  getOutpassCapabilities,
   OUTPASS_HOURLY_FORM_PATH,
   OUTPASS_LIST_PATH,
   OutpassUpstreamError,
+  parseHourlyOutpassSubmitResponseHtml,
   parseOutpassHistoryPageHtml,
   parseOutpassHourlyFormHtml,
+  resetOutpassSubmissionGuardForTest,
+  submitHourlyOutpassRequest,
 } from '../lib/server/erp_outpass.ts';
 
 const STUDENT_ID = '2400030199';
@@ -519,4 +527,279 @@ test('Sidebar, navigation source, and privacy invariants include Hostel Outpass 
   const navSrc = readFileSync(new URL('../lib/client/mobile_navigation.ts', import.meta.url), 'utf8');
   assert.match(navSrc, /HOSTEL SERVICES/);
   assert.match(navSrc, /Hostel Outpass/);
+});
+
+test('Native hourly outpass submission workflow covers all 9 mocked scenarios safely', async () => {
+  assert.equal(OUTPASS_SUBMIT_CONFIRM_PROMPT, 'Submit this outpass request for warden approval?');
+  assert.equal(
+    OUTPASS_SUBMIT_SUCCESS_MESSAGE,
+    'Your outpass request has been submitted. Please wait for warden approval.',
+  );
+  assert.equal(getOutpassCapabilities().directSubmissionVerified, false);
+
+  const nowMs = Date.UTC(2026, 11, 20, 4, 30); // 10:00 IST on 2026-12-20
+  const validFormHtml = `
+    <html><body>
+      <div class="navbar-nav">University ID : ${STUDENT_ID}</div>
+      <form id="w0" action="${OUTPASS_HOURLY_FORM_PATH}" method="post">
+        <input type="hidden" name="_csrf" value="erp-csrf-token-123" />
+        <input name="appliedDate" />
+        <select name="outTime"></select>
+        <select name="inTime"></select>
+        <textarea name="reason"></textarea>
+        <select name="breakfast"></select>
+      </form>
+    </body></html>
+  `;
+  const emptyListHtml = buildOutpassHtmlPage({ totalItems: 0 });
+
+  const mockContract = {
+    targetPath: OUTPASS_HOURLY_FORM_PATH,
+    buildFormBody: ({ csrfToken, submission }) =>
+      new URLSearchParams({
+        _csrf: csrfToken,
+        appliedDate: submission.appliedDateIso,
+        outTime: submission.outTime,
+        inTime: submission.inTime,
+        reason: submission.reason,
+        breakfast: submission.meals.breakfast,
+        lunch: submission.meals.lunch,
+        snack: submission.meals.snack,
+        dinner: submission.meals.dinner,
+      }),
+  };
+
+  const basePayload = {
+    appliedDateIso: '2026-12-20',
+    outTime: '14:00',
+    inTime: '18:00',
+    reason: 'Dentist appointment and pharmacy visit',
+    meals: {
+      breakfast: 'not_required',
+      lunch: 'required',
+      snack: 'not_required',
+      dinner: 'required',
+    },
+    submissionKey: createOutpassSubmissionKey(),
+  };
+
+  // 1. Fail-closed fallback when authorized write contract is unavailable
+  resetOutpassSubmissionGuardForTest();
+  const unverified = await submitHourlyOutpassRequest({
+    authenticatedStudentId: STUDENT_ID,
+    rawBody: basePayload,
+    nowMs,
+    fetchGet: async (path) =>
+      new Response(path.includes('apply_outpass') ? validFormHtml : emptyListHtml, { status: 200 }),
+    fetchPost: async () => {
+      throw new Error('Must not POST without verified contract');
+    },
+    submitContract: null,
+  });
+  assert.equal(unverified.ok, false);
+  assert.equal(unverified.status, 501);
+  assert.equal(unverified.code, 'OUTPASS_SUBMIT_UNVERIFIED');
+
+  // 2. Successful submission -> Pending approval (never auto-approved)
+  resetOutpassSubmissionGuardForTest();
+  let postCount = 0;
+  const successHtml = `
+    <html><body>
+      <div class="navbar-nav">University ID : ${STUDENT_ID}</div>
+      <div class="alert alert-success">Your outpass request has been submitted and sent for warden approval.</div>
+      <div id="w0" class="grid-view">
+        <table class="table table-bordered">
+          <thead><tr>
+            <th>Hostotpild</th><th>Student Uni Id</th><th>Outing Date</th>
+            <th>Out Time</th><th>In Time</th><th>Reason</th>
+            <th>Assigned To Profile</th><th>Warden Uni Id</th><th>Warden Name</th>
+            <th>Approval Status</th><th>Approved By</th><th>Cancellation/Status</th>
+            <th>Cancel Date</th><th>View Details</th>
+          </tr></thead>
+          <tbody>
+            <tr>
+              <td>OP-7001</td><td>${STUDENT_ID}</td><td>2026-12-20</td>
+              <td>14:00</td><td>18:00</td><td>Dentist appointment and pharmacy visit</td>
+              <td>Hostel Student</td><td>W-5</td><td>Dr. Hostel Warden</td>
+              <td>Pending</td><td>-</td><td>-</td><td>-</td><td><a href="/view">View Details</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </body></html>
+  `;
+  const okRes = await submitHourlyOutpassRequest({
+    authenticatedStudentId: STUDENT_ID,
+    rawBody: basePayload,
+    nowMs,
+    submitContract: mockContract,
+    fetchGet: async (path) =>
+      new Response(path.includes('apply_outpass') ? validFormHtml : emptyListHtml, { status: 200 }),
+    fetchPost: async (_path, body) => {
+      postCount += 1;
+      assert.equal(body.get('_csrf'), 'erp-csrf-token-123');
+      assert.equal(body.get('outTime'), '14:00');
+      assert.equal(body.get('inTime'), '18:00');
+      return new Response(successHtml, { status: 200 });
+    },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.result.submitted, true);
+  assert.equal(okRes.result.requestId, 'OP-7001');
+  assert.equal(okRes.result.approvalStatus, 'pending');
+  assert.equal(okRes.result.approvalLabel, 'Pending');
+  assert.equal(okRes.result.message, OUTPASS_SUBMIT_SUCCESS_MESSAGE);
+  assert.equal(postCount, 1);
+
+  // 3. Duplicate submission using the same submissionKey is blocked without calling ERP again
+  const dupRes = await submitHourlyOutpassRequest({
+    authenticatedStudentId: STUDENT_ID,
+    rawBody: basePayload,
+    nowMs,
+    submitContract: mockContract,
+    fetchGet: async () => new Response(emptyListHtml, { status: 200 }),
+    fetchPost: async () => new Response(successHtml, { status: 200 }),
+  });
+  assert.equal(dupRes.ok, false);
+  assert.equal(dupRes.status, 409);
+  assert.equal(dupRes.code, 'OUTPASS_DUPLICATE_SUBMISSION');
+  assert.equal(postCount, 1);
+
+  // 4. Daily application limit enforced before POST
+  resetOutpassSubmissionGuardForTest();
+  const sameDayHtml = buildOutpassHtmlPage({
+    totalItems: 1,
+    rowsOverride: () => `
+      <tr>
+        <td>OP-EXISTING</td><td>${STUDENT_ID}</td><td>2026-12-20</td>
+        <td>10:00</td><td>12:00</td><td>Morning outing</td>
+        <td>Hostel Student</td><td>W-1</td><td>Dr. Warden</td>
+        <td>Pending</td><td>-</td><td>-</td><td>-</td><td>View</td>
+      </tr>
+    `,
+  });
+  const limitRes = await submitHourlyOutpassRequest({
+    authenticatedStudentId: STUDENT_ID,
+    rawBody: { ...basePayload, submissionKey: createOutpassSubmissionKey() },
+    nowMs,
+    submitContract: mockContract,
+    fetchGet: async (path) =>
+      new Response(path.includes('apply_outpass') ? validFormHtml : sameDayHtml, { status: 200 }),
+    fetchPost: async () => {
+      throw new Error('Must not POST when daily limit already reached');
+    },
+  });
+  assert.equal(limitRes.ok, false);
+  assert.equal(limitRes.status, 409);
+  assert.equal(limitRes.code, 'OUTPASS_DAILY_LIMIT');
+
+  // 5. Session expiration clears session and returns 401
+  resetOutpassSubmissionGuardForTest();
+  const expiredRes = await submitHourlyOutpassRequest({
+    authenticatedStudentId: STUDENT_ID,
+    rawBody: { ...basePayload, submissionKey: createOutpassSubmissionKey() },
+    nowMs,
+    submitContract: mockContract,
+    fetchGet: async () =>
+      new Response('<form id="login-form"><input name="LoginForm[username]"></form>', {
+        status: 200,
+      }),
+    fetchPost: async () => new Response('', { status: 500 }),
+  });
+  assert.equal(expiredRes.ok, false);
+  assert.equal(expiredRes.status, 401);
+  assert.equal(expiredRes.clearSession, true);
+
+  // 6. Network failure on POST never auto-retries and blocks uncertain replay
+  resetOutpassSubmissionGuardForTest();
+  let netPosts = 0;
+  const uncertainKey = createOutpassSubmissionKey();
+  const netFailRes = await submitHourlyOutpassRequest({
+    authenticatedStudentId: STUDENT_ID,
+    rawBody: { ...basePayload, submissionKey: uncertainKey },
+    nowMs,
+    submitContract: mockContract,
+    fetchGet: async (path) =>
+      new Response(path.includes('apply_outpass') ? validFormHtml : emptyListHtml, { status: 200 }),
+    fetchPost: async () => {
+      netPosts += 1;
+      throw new Error('socket hang up');
+    },
+  });
+  assert.equal(netFailRes.ok, false);
+  assert.equal(netFailRes.status, 502);
+  assert.equal(netFailRes.uncertain, true);
+  assert.equal(netPosts, 1);
+
+  const replayUncertain = await submitHourlyOutpassRequest({
+    authenticatedStudentId: STUDENT_ID,
+    rawBody: { ...basePayload, submissionKey: uncertainKey },
+    nowMs,
+    submitContract: mockContract,
+    fetchGet: async () => new Response(emptyListHtml, { status: 200 }),
+    fetchPost: async () => new Response(successHtml, { status: 200 }),
+  });
+  assert.equal(replayUncertain.ok, false);
+  assert.equal(replayUncertain.status, 409);
+  assert.equal(replayUncertain.code, 'OUTPASS_UNCERTAIN_SUBMISSION');
+  assert.equal(netPosts, 1);
+
+  // 7. Invalid form rejected before hitting upstream
+  resetOutpassSubmissionGuardForTest();
+  const invalidFormRes = await submitHourlyOutpassRequest({
+    authenticatedStudentId: STUDENT_ID,
+    rawBody: { ...basePayload, outTime: '23:30', inTime: '', submissionKey: createOutpassSubmissionKey() },
+    nowMs,
+    submitContract: mockContract,
+    fetchGet: async () => {
+      throw new Error('Must not call upstream on invalid input');
+    },
+    fetchPost: async () => {
+      throw new Error('Must not call upstream on invalid input');
+    },
+  });
+  assert.equal(invalidFormRes.ok, false);
+  assert.equal(invalidFormRes.status, 400);
+  assert.equal(invalidFormRes.code, 'OUTPASS_INVALID_INPUT');
+
+  // 8. Unauthorized / non-hosteller student rejected cleanly with 403
+  resetOutpassSubmissionGuardForTest();
+  const unauthRes = await submitHourlyOutpassRequest({
+    authenticatedStudentId: STUDENT_ID,
+    rawBody: { ...basePayload, submissionKey: createOutpassSubmissionKey() },
+    nowMs,
+    submitContract: mockContract,
+    fetchGet: async (path) =>
+      path.includes('apply_outpass')
+        ? new Response('Access denied', { status: 403 })
+        : new Response(emptyListHtml, { status: 200 }),
+    fetchPost: async () => {
+      throw new Error('Must not POST when student is ineligible');
+    },
+  });
+  assert.equal(unauthRes.ok, false);
+  assert.equal(unauthRes.status, 403);
+  assert.equal(unauthRes.code, 'OUTPASS_INELIGIBLE');
+
+  // 9. Warden rejection notification diff preserves lock-screen privacy
+  const rejectedAlerts = evaluateOutpassAlerts({
+    requests: [
+      {
+        requestId: 'OP-7001',
+        outingDate: '2026-12-20',
+        approvalStatus: 'rejected',
+        approvalLabel: 'Rejected',
+        reason: 'Dentist appointment and pharmacy visit',
+      },
+    ],
+    previousSnapshot: {
+      'OP-7001': { approvalStatus: 'pending', cancellationStatus: '' },
+    },
+    nowMs,
+  });
+  assert.equal(rejectedAlerts.notifications.length, 1);
+  assert.equal(rejectedAlerts.notifications[0].title, 'Outpass Rejected');
+  const maskedReject = resolveLockScreenPayload(rejectedAlerts.notifications[0], true);
+  assert.equal(maskedReject.title, 'Hostel Outpass Updated');
+  assert.equal(maskedReject.body.includes('Dentist'), false);
 });

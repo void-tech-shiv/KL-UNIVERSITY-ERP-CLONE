@@ -1,0 +1,37 @@
+{
+  "status": "available",
+  "versionName": "1.1.0",
+  "versionCode": 2014,
+  "buildNumber": 14,
+  "minimumSupportedVersionCode": 11,
+  "downloadUrl": "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk",
+  "sizeBytes": 24295499,
+  "releaseDate": "2026-12-19",
+  "publishedAt": "2026-12-19T11:39:39Z",
+  "releaseChannel": "beta",
+  "mandatory": false,
+  "releaseNotes": [
+    "KLAttendly Flutter 1.1.0 (build 14) — Beta",
+    "V7 Hostel Outpass management (dashboard, hourly/multi-day forms, history, notifications)",
+    "48-slot 24-hour outpass time selection and dynamic >=30m In Time",
+    "Native Flutter UI with offline encryption, biometric unlock, and verified in-app updates"
+  ],
+  "sha256": "1207042009ad3a012070508432c67d0dbf0932ba4b0c0f7312e21cab81e0519e",
+  "signingIdentity": "SHA-256: 4a72eaa7c82cd74c5041cd02b937e0d5d21430ff9b759d679410a0e50f0184e5",
+  "artifacts": [
+    {
+      "abi": "arm64-v8a",
+      "versionCode": 2014,
+      "downloadUrl": "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk",
+      "sizeBytes": 24295499,
+      "sha256": "1207042009ad3a012070508432c67d0dbf0932ba4b0c0f7312e21cab81e0519e"
+    },
+    {
+      "abi": "armeabi-v7a",
+      "versionCode": 1014,
+      "downloadUrl": "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-armeabi-v7a-beta.apk",
+      "sizeBytes": 22172299,
+      "sha256": "eb7a9940f81ffde78f5ced4676809c4d5a00bf2c438b827de48c2d4628571763"
+    }
+  ]
+}
