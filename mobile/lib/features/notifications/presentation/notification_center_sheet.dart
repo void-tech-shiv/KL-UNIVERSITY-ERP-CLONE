@@ -155,6 +155,7 @@ class _NotificationTile extends ConsumerWidget {
       NotificationCategory.feeReminders => Icons.account_balance_wallet_outlined,
       NotificationCategory.hostelOutpass => Icons.meeting_room_outlined,
       NotificationCategory.appUpdates => Icons.system_update_rounded,
+      NotificationCategory.adminAnnouncement => Icons.campaign_rounded,
       _ => Icons.notifications_active_outlined,
     };
 
@@ -198,6 +199,18 @@ class _NotificationTile extends ConsumerWidget {
                         ),
                       ],
                     ),
+                    if (item.category == NotificationCategory.adminAnnouncement)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3, bottom: 2),
+                        child: Text(
+                          'KLAttendly Team · Service Announcement',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: c.accentDark,
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: 3),
                     Text(item.body, style: const TextStyle(fontSize: 12.5)),
                   ],

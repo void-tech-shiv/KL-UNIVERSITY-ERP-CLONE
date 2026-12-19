@@ -12,6 +12,7 @@ import { submitHourlyOutpassRequest } from '../../../../../lib/server/erp_outpas
 import { classifyERPTransportError } from '../../../../../lib/server/erp_transport';
 import { ERP_OUTPASS_HOURLY_URL } from '../../../../../lib/outpass_helpers_core.mjs';
 import { HOSTEL_OUTPASS_ENABLED } from '../../../../../lib/feature_flags.mjs';
+import { isFeatureFlagEnabled } from '../../../../../lib/server/cloud_v8.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,7 +41,7 @@ function submitError(
 }
 
 export async function POST(request: NextRequest) {
-  if (!HOSTEL_OUTPASS_ENABLED) {
+  if (!HOSTEL_OUTPASS_ENABLED && !(await isFeatureFlagEnabled('hostel_outpass'))) {
     return submitError('Hostel Outpass is temporarily disabled.', 'HOSTEL_OUTPASS_DISABLED', 503);
   }
   if (!(await validOrigin())) {

@@ -2,12 +2,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/feature_flags.dart';
+import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_avatar.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../academic_session/presentation/academic_session_controller.dart';
 import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../../auth/presentation/auth_controller.dart';
+import '../../notifications/data/push_token_service.dart';
 import '../../notifications/presentation/notifications_controller.dart';
 import '../../profile/presentation/profile_controller.dart';
 import '../domain/update_models.dart';
@@ -72,6 +74,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     final notifCtrl = ref.read(notificationsControllerProvider.notifier);
     final updateEval = ref.watch(updateControllerProvider);
     final rememberLogin = ref.watch(rememberLoginProvider).valueOrNull ?? true;
+    final cloudSyncStatus = ref.watch(cloudSyncStatusProvider);
+    final cloudSyncVersion = ref.watch(cloudSettingsVersionProvider);
+    final cloudConflictNotice = ref.watch(cloudConflictNoticeProvider);
+    final pushStatus = ref.watch(pushStatusProvider);
 
     if (!_nicknameDirty && _nicknameCtrl.text != prefs.nickname) {
       _nicknameCtrl.text = prefs.nickname;
@@ -105,6 +111,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        AttendlyCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Cloud Sync & Privacy Notice', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 6),
+              _PrefKvRow('Cloud Sync Status', '$cloudSyncStatus (v$cloudSyncVersion)'),
+              if (cloudConflictNotice.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  cloudConflictNotice,
+                  style: TextStyle(fontSize: 12, color: c.accentDark, fontWeight: FontWeight.w600),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                'Only theme, nickname, attendance target, academic session choices, CGPA toggle, and notification preferences sync under an anonymized ID. Biometric lock and 120Hz display mode stay strictly on this device.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.resetSyncedPreferencesToDefault(),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                    label: const Text('Reset Defaults'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.deleteCloudSyncedPreferences(),
+                    icon: Icon(Icons.cloud_off_rounded, size: 17, color: c.danger),
+                    label: Text('Delete Cloud Copy', style: TextStyle(color: c.danger)),
+                  ),
+                ],
               ),
             ],
           ),
@@ -182,6 +229,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text('Cloud Sync & Privacy Notice', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 6),
+              _PrefKvRow('Cloud Sync Status', '$cloudSyncStatus (v$cloudSyncVersion)'),
+              if (cloudConflictNotice.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  cloudConflictNotice,
+                  style: TextStyle(fontSize: 12, color: c.accentDark, fontWeight: FontWeight.w600),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                'Only theme, nickname, attendance target, academic session choices, CGPA toggle, and notification preferences sync under an anonymized ID. Biometric lock and 120Hz display mode stay strictly on this device.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.resetSyncedPreferencesToDefault(),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                    label: const Text('Reset Defaults'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.deleteCloudSyncedPreferences(),
+                    icon: Icon(Icons.cloud_off_rounded, size: 17, color: c.danger),
+                    label: Text('Delete Cloud Copy', style: TextStyle(color: c.danger)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        AttendlyCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text('Appearance & Adaptive Refresh Rate', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 10),
               SegmentedButton<String>(
@@ -211,6 +299,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 selected: {prefs.performanceMode},
                 onSelectionChanged: (s) =>
                     ctrl.updatePrefs(prefs.copyWith(performanceMode: s.first)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        AttendlyCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Cloud Sync & Privacy Notice', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 6),
+              _PrefKvRow('Cloud Sync Status', '$cloudSyncStatus (v$cloudSyncVersion)'),
+              if (cloudConflictNotice.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  cloudConflictNotice,
+                  style: TextStyle(fontSize: 12, color: c.accentDark, fontWeight: FontWeight.w600),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                'Only theme, nickname, attendance target, academic session choices, CGPA toggle, and notification preferences sync under an anonymized ID. Biometric lock and 120Hz display mode stay strictly on this device.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.resetSyncedPreferencesToDefault(),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                    label: const Text('Reset Defaults'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.deleteCloudSyncedPreferences(),
+                    icon: Icon(Icons.cloud_off_rounded, size: 17, color: c.danger),
+                    label: Text('Delete Cloud Copy', style: TextStyle(color: c.danger)),
+                  ),
+                ],
               ),
             ],
           ),
@@ -362,6 +491,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                title: const Text('KLAttendly Announcements'),
+                subtitle: const Text('Maintenance & release alerts (separate from ERP)'),
+                value: notifState.prefs.adminAnnouncements,
+                onChanged: notifState.prefs.masterEnabled
+                    ? (v) async {
+                        await notifCtrl.updatePrefs(
+                          notifState.prefs.copyWith(adminAnnouncements: v),
+                        );
+                        ctrl.notifyNotificationPrefsChanged();
+                      }
+                    : null,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Android Push Opt-In'),
+                subtitle: Text('Delivery: ${pushStatus.deliveryLabel}'),
+                value: pushStatus.consentGranted,
+                onChanged: (v) async {
+                  await ref.read(secureStoreProvider).writePushConsent(v);
+                  final next = await ref.read(pushTokenServiceProvider).syncDeviceRegistration(
+                        studentId: session.activeStudentId,
+                        pushConsent: v,
+                        appVersion: '1.2.0-beta',
+                      );
+                  ref.read(pushStatusProvider.notifier).state = next;
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
                 title: const Text('Notification Sound'),
                 value: notifState.prefs.sound,
                 onChanged: notifState.prefs.masterEnabled
@@ -465,6 +623,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text('Cloud Sync & Privacy Notice', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 6),
+              _PrefKvRow('Cloud Sync Status', '$cloudSyncStatus (v$cloudSyncVersion)'),
+              if (cloudConflictNotice.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  cloudConflictNotice,
+                  style: TextStyle(fontSize: 12, color: c.accentDark, fontWeight: FontWeight.w600),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                'Only theme, nickname, attendance target, academic session choices, CGPA toggle, and notification preferences sync under an anonymized ID. Biometric lock and 120Hz display mode stay strictly on this device.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.resetSyncedPreferencesToDefault(),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                    label: const Text('Reset Defaults'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.deleteCloudSyncedPreferences(),
+                    icon: Icon(Icons.cloud_off_rounded, size: 17, color: c.danger),
+                    label: Text('Delete Cloud Copy', style: TextStyle(color: c.danger)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        AttendlyCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Row(
                 children: [
                   Expanded(
@@ -555,6 +754,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   icon: const Icon(Icons.restart_alt_rounded, size: 18),
                   label: const Text('Reset to Automatic'),
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        AttendlyCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Cloud Sync & Privacy Notice', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 6),
+              _PrefKvRow('Cloud Sync Status', '$cloudSyncStatus (v$cloudSyncVersion)'),
+              if (cloudConflictNotice.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  cloudConflictNotice,
+                  style: TextStyle(fontSize: 12, color: c.accentDark, fontWeight: FontWeight.w600),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                'Only theme, nickname, attendance target, academic session choices, CGPA toggle, and notification preferences sync under an anonymized ID. Biometric lock and 120Hz display mode stay strictly on this device.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.resetSyncedPreferencesToDefault(),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                    label: const Text('Reset Defaults'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => ctrl.deleteCloudSyncedPreferences(),
+                    icon: Icon(Icons.cloud_off_rounded, size: 17, color: c.danger),
+                    label: Text('Delete Cloud Copy', style: TextStyle(color: c.danger)),
+                  ),
+                ],
               ),
             ],
           ),

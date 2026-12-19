@@ -13,6 +13,7 @@ import { parseOutpassDateIso } from '../../../../../lib/outpass_helpers_core.mjs
 import { getAcademicDateParts } from '../../../../../lib/scheduling_engine.mjs';
 import { classifyERPTransportError } from '../../../../../lib/server/erp_transport';
 import { HOSTEL_OUTPASS_ENABLED } from '../../../../../lib/feature_flags.mjs';
+import { isFeatureFlagEnabled } from '../../../../../lib/server/cloud_v8.mjs';
 import type { OutpassEligibilityApiResponse } from '../../../../../lib/outpass_types';
 
 const OUTPASS_HEADERS = {
@@ -32,7 +33,7 @@ function eligibilityError(message: string, code: string, status = 502) {
 }
 
 export async function GET(request: NextRequest) {
-  if (!HOSTEL_OUTPASS_ENABLED) {
+  if (!HOSTEL_OUTPASS_ENABLED && !(await isFeatureFlagEnabled('hostel_outpass'))) {
     return eligibilityError('Hostel Outpass is temporarily disabled.', 'HOSTEL_OUTPASS_DISABLED', 503);
   }
   const auth = await authorizeProfileRequest(request);

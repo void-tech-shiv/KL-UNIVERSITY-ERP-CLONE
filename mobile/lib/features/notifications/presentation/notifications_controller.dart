@@ -5,6 +5,7 @@ import '../../../core/providers/core_providers.dart';
 import '../../../core/storage/app_database.dart';
 import '../../attendance/domain/attendance_models.dart';
 import '../../auth/presentation/auth_controller.dart';
+import '../../cloud_sync/presentation/cloud_v8_providers.dart';
 import '../../exam_seating/domain/seating_models.dart';
 import '../../outpass/domain/outpass_models.dart';
 import '../../timetable/domain/timetable_models.dart';
@@ -255,10 +256,63 @@ class NotificationsController extends StateNotifier<NotificationsState> {
     }
   }
 
+  Future<void> applySyncedPrefs(Map<String, dynamic> rawJson) async {
+    final merged = NotificationPrefs.fromJson({
+      ...state.prefs.toJson(),
+      ...rawJson,
+    });
+    state = state.copyWith(prefs: merged);
+    final id = _studentId;
+    if (id.isNotEmpty) {
+      await _ref
+          .read(secureStoreProvider)
+          .writeNotificationPrefsJson(id, merged.toJson());
+    }
+    if (mounted && merged.masterEnabled) {
+      await _rescheduleAll();
+    }
+  }
+
+  Future<void> syncCloudAnnouncements() async {
+    final sid = _studentId;
+    if (!mounted || sid.isEmpty || !state.prefs.adminAnnouncements) return;
+    final list = await _ref.read(cloudV8RepositoryProvider).fetchNotifications();
+    if (!mounted || list.isEmpty) return;
+
+    final db = _ref.read(appDatabaseProvider);
+    for (final a in list) {
+      final localId = 'cloud:${a.id}';
+      final entry = StoredNotificationItem(
+        id: localId,
+        studentId: sid,
+        category: NotificationCategory.adminAnnouncement,
+        title: a.title,
+        body: a.message,
+        targetView: a.category == 'app_update' ? 'settings' : 'overview',
+        createdAtMs: a.scheduledAt > 0 ? a.scheduledAt : a.createdAt,
+        isRead: a.read,
+      );
+      await db.insertNotification(entry);
+      if (a.read) {
+        await db.markNotificationRead(sid, localId);
+      }
+      _dispatchedIds.add(localId);
+    }
+    final refreshed = await db.listNotifications(sid);
+    if (mounted) {
+      state = state.copyWith(items: refreshed);
+    }
+  }
+
   Future<void> markRead(String id) async {
     final sid = _studentId;
     if (sid.isEmpty) return;
     await _ref.read(appDatabaseProvider).markNotificationRead(sid, id);
+    if (id.startsWith('cloud:')) {
+      await _ref
+          .read(cloudV8RepositoryProvider)
+          .markNotificationRead(id.substring('cloud:'.length));
+    }
     if (!mounted) return;
     state = state.copyWith(
       items: state.items
@@ -271,6 +325,7 @@ class NotificationsController extends StateNotifier<NotificationsState> {
     final sid = _studentId;
     if (sid.isEmpty) return;
     await _ref.read(appDatabaseProvider).markAllNotificationsRead(sid);
+    await _ref.read(cloudV8RepositoryProvider).markAllNotificationsRead();
     if (!mounted) return;
     state = state.copyWith(
       items: state.items.map((e) => e.copyWith(isRead: true)).toList(),

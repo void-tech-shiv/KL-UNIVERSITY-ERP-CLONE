@@ -10,6 +10,7 @@ class NotificationCategory {
   static const String feeReminders = 'fee_reminders';
   static const String hostelOutpass = 'hostel_outpass';
   static const String appUpdates = 'app_updates';
+  static const String adminAnnouncement = 'admin_announcement';
 }
 
 class NotificationPrefs {
@@ -23,6 +24,7 @@ class NotificationPrefs {
     this.hostelOutpassAlerts = true,
     this.dailyBriefing = true,
     this.appUpdateAlerts = true,
+    this.adminAnnouncements = true,
     this.sound = true,
     this.vibration = true,
     this.lockScreenPrivacy = true,
@@ -42,6 +44,7 @@ class NotificationPrefs {
   final bool hostelOutpassAlerts;
   final bool dailyBriefing;
   final bool appUpdateAlerts;
+  final bool adminAnnouncements;
   final bool sound;
   final bool vibration;
   final bool lockScreenPrivacy;
@@ -61,6 +64,7 @@ class NotificationPrefs {
       NotificationCategory.feeReminders => feeReminders,
       NotificationCategory.hostelOutpass => hostelOutpassAlerts,
       NotificationCategory.appUpdates => appUpdateAlerts,
+      NotificationCategory.adminAnnouncement => adminAnnouncements,
       _ => true,
     };
   }
@@ -88,6 +92,7 @@ class NotificationPrefs {
     bool? hostelOutpassAlerts,
     bool? dailyBriefing,
     bool? appUpdateAlerts,
+    bool? adminAnnouncements,
     bool? sound,
     bool? vibration,
     bool? lockScreenPrivacy,
@@ -107,6 +112,7 @@ class NotificationPrefs {
       hostelOutpassAlerts: hostelOutpassAlerts ?? this.hostelOutpassAlerts,
       dailyBriefing: dailyBriefing ?? this.dailyBriefing,
       appUpdateAlerts: appUpdateAlerts ?? this.appUpdateAlerts,
+      adminAnnouncements: adminAnnouncements ?? this.adminAnnouncements,
       sound: sound ?? this.sound,
       vibration: vibration ?? this.vibration,
       lockScreenPrivacy: lockScreenPrivacy ?? this.lockScreenPrivacy,
@@ -128,6 +134,7 @@ class NotificationPrefs {
         'hostelOutpassAlerts': hostelOutpassAlerts,
         'dailyBriefing': dailyBriefing,
         'appUpdateAlerts': appUpdateAlerts,
+        'adminAnnouncements': adminAnnouncements,
         'sound': sound,
         'vibration': vibration,
         'lockScreenPrivacy': lockScreenPrivacy,
@@ -149,6 +156,7 @@ class NotificationPrefs {
         hostelOutpassAlerts: json['hostelOutpassAlerts'] != false,
         dailyBriefing: json['dailyBriefing'] != false,
         appUpdateAlerts: json['appUpdateAlerts'] != false,
+        adminAnnouncements: json['adminAnnouncements'] != false,
         sound: json['sound'] != false,
         vibration: json['vibration'] != false,
         lockScreenPrivacy: json['lockScreenPrivacy'] != false,

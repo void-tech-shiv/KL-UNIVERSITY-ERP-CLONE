@@ -209,6 +209,49 @@ class AttendlyApiClient {
     return _decodeJsonMap(response);
   }
 
+  Future<({int statusCode, Map<String, dynamic> body})> patchJsonWithConflict(
+    String path, {
+    required Map<String, dynamic> body,
+    CancelToken? cancelToken,
+  }) async {
+    final headers = _csrfHeaderMap();
+    final response = await _executeOnce(
+      () => _dio.patch<dynamic>(
+        path,
+        data: body,
+        cancelToken: cancelToken,
+        options: Options(
+          headers: headers,
+          contentType: Headers.jsonContentType,
+          validateStatus: (s) => s != null && ((s >= 200 && s < 300) || s == 409),
+        ),
+      ),
+    );
+    final status = response.statusCode ?? 0;
+    final dynamic data = response.data;
+    final map = data is Map<String, dynamic>
+        ? data
+        : (data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{});
+    return (statusCode: status, body: map);
+  }
+
+  Future<Map<String, dynamic>> deleteJson(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) async {
+    final headers = _csrfHeaderMap();
+    final response = await _executeOnce(
+      () => _dio.delete<dynamic>(
+        path,
+        queryParameters: queryParameters,
+        cancelToken: cancelToken,
+        options: Options(headers: headers),
+      ),
+    );
+    return _decodeJsonMap(response);
+  }
+
   Map<String, String> _csrfHeaderMap({String? overrideCsrf}) {
     final token = overrideCsrf ?? _csrfToken;
     if (token == null || token.isEmpty) return const {};

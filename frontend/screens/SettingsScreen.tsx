@@ -42,6 +42,12 @@ type Props = {
   onOpenNativeNotificationSettings?: () => void;
   onSendTestNotification?: () => void;
   onCheckAppUpdate?: () => void;
+  cloudSyncEnabled?: boolean;
+  cloudSyncStatus?: string;
+  cloudSyncVersion?: number;
+  cloudConflictMessage?: string;
+  onResetCloudSettings?: () => void;
+  onDeleteCloudSettings?: () => void;
 };
 
 export default memo(function SettingsScreen({
@@ -66,6 +72,12 @@ export default memo(function SettingsScreen({
   onOpenNativeNotificationSettings,
   onSendTestNotification,
   onCheckAppUpdate,
+  cloudSyncEnabled = true,
+  cloudSyncStatus = 'Local only',
+  cloudSyncVersion = 1,
+  cloudConflictMessage = '',
+  onResetCloudSettings,
+  onDeleteCloudSettings,
 }: Props) {
   const { mode, setMode, perfMode, setPerfMode } = useTheme();
   const [draft, setDraft] = useState<StudentPreferences>(preferences);
@@ -370,6 +382,52 @@ export default memo(function SettingsScreen({
             {message}
           </p>
         )}
+
+        {cloudConflictMessage && (
+          <div role="status" className="at-message" style={{ marginBottom: 12 }}>
+            {cloudConflictMessage}
+          </div>
+        )}
+
+        <section className="at-panel at-settings-panel">
+          <div className="at-settings-panel-head">
+            <div className="at-settings-icon">
+              <ShieldCheck size={19} />
+            </div>
+            <div>
+              <h2>Cloud settings sync &amp; privacy notice</h2>
+              <p>
+                {cloudSyncEnabled
+                  ? `Status: ${cloudSyncStatus} (version ${cloudSyncVersion})`
+                  : 'Cloud synchronization is disabled remotely; preferences remain saved on this device.'}
+              </p>
+            </div>
+          </div>
+          <p className="at-settings-privacy-tip" style={{ marginTop: 8 }}>
+            <LockKeyhole size={15} />
+            Only low-sensitivity UI settings (theme, nickname, attendance target, semester selection,
+            CGPA visibility, and notification toggles) sync under an anonymized HMAC identifier.
+            University ERP passwords, session cookies, marks, and financial records are never stored in D1.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
+            {onResetCloudSettings && (
+              <button
+                type="button"
+                className="at-btn at-btn-outline"
+                onClick={onResetCloudSettings}>
+                Reset preferences to default
+              </button>
+            )}
+            {onDeleteCloudSettings && (
+              <button
+                type="button"
+                className="at-btn at-btn-danger"
+                onClick={onDeleteCloudSettings}>
+                Delete cloud synced settings
+              </button>
+            )}
+          </div>
+        </section>
 
         <div className="at-settings-actions">
           <p>Settings apply to this browser and your signed-in student account.</p>

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/config/feature_flags.dart';
+import '../../../core/providers/core_providers.dart';
 import '../../../core/router/nav_history.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_avatar.dart';
@@ -13,9 +14,11 @@ import '../../attendance/presentation/attendance_screen.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../bunk_planner/presentation/bunk_planner_screen.dart';
 import '../../cgpa/presentation/cgpa_screen.dart';
+import '../../cloud_sync/presentation/cloud_v8_providers.dart';
 import '../../exam_seating/presentation/exam_seating_screen.dart';
 import '../../fee_payments/presentation/fee_payments_screen.dart';
 import '../../internal_marks/presentation/internal_marks_screen.dart';
+import '../../notifications/data/push_token_service.dart';
 import '../../notifications/presentation/notification_center_sheet.dart';
 import '../../notifications/presentation/notifications_controller.dart';
 import '../../outpass/presentation/outpass_screen.dart';
@@ -77,6 +80,21 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       if (!mounted) return;
       final session = ref.read(authControllerProvider);
       if (session.isAuthenticated) {
+        final consent = await ref.read(secureStoreProvider).readPushConsent();
+        await Future.wait([
+          ref.read(settingsControllerProvider.notifier).syncFromCloud(),
+          ref.read(notificationsControllerProvider.notifier).syncCloudAnnouncements(),
+          ref.read(pushTokenServiceProvider)
+              .syncDeviceRegistration(
+                studentId: session.activeStudentId,
+                pushConsent: consent,
+                appVersion: '1.2.0-beta',
+              )
+              .then((st) {
+            if (mounted) ref.read(pushStatusProvider.notifier).state = st;
+          }),
+        ]);
+        if (!mounted) return;
         final updateCtrl = ref.read(updateControllerProvider.notifier);
         final eval = await updateCtrl.checkOnStartupOnce();
         if (mounted &&
@@ -419,39 +437,60 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             await ref.read(authControllerProvider.notifier).logout();
           },
         ),
-        body: PageView(
-          controller: _pageCtrl,
-          physics: const ClampingScrollPhysics(),
-          onPageChanged: _handleSwipePageChanged,
+        body: Column(
           children: [
-            OverviewScreen(onNavigateTab: (t) => _navigateToTab(t)),
-            const TimetableScreen(),
-            const AttendanceScreen(),
-            const BunkPlannerScreen(),
-            const InternalMarksScreen(),
-            const CgpaScreen(),
-            const ExamSeatingScreen(),
-            FeePaymentsScreen(initialSubTab: _paymentsSubTab),
-            if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
-              OutpassScreen(
-                initialSubTab: _outpassSubTab,
-                onSubTabChanged: (sub) {
-                  _outpassSubTab = sub;
-                  if (kWorkspaceTabs[_currentIndex].id == 'outpass') {
-                    _history.push(NavHistoryEntry(tabId: 'outpass', subTab: sub));
-                  }
-                },
+            if (ref.watch(remoteFeatureFlagsProvider).maintenanceMode &&
+                ref.watch(remoteFeatureFlagsProvider).maintenanceMessage.isNotEmpty)
+              Container(
+                width: double.infinity,
+                color: c.warningSoft,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Text(
+                  ref.watch(remoteFeatureFlagsProvider).maintenanceMessage,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: c.warning,
+                  ),
+                ),
               ),
-            ProfileScreen(
-              initialSubTab: _profileSubTab,
-              onSubTabChanged: (sub) {
-                _profileSubTab = sub;
-                if (kWorkspaceTabs[_currentIndex].id == 'profile') {
-                  _history.push(NavHistoryEntry(tabId: 'profile', subTab: sub));
-                }
-              },
+            Expanded(
+              child: PageView(
+                controller: _pageCtrl,
+                physics: const ClampingScrollPhysics(),
+                onPageChanged: _handleSwipePageChanged,
+                children: [
+                  OverviewScreen(onNavigateTab: (t) => _navigateToTab(t)),
+                  const TimetableScreen(),
+                  const AttendanceScreen(),
+                  const BunkPlannerScreen(),
+                  const InternalMarksScreen(),
+                  const CgpaScreen(),
+                  const ExamSeatingScreen(),
+                  FeePaymentsScreen(initialSubTab: _paymentsSubTab),
+                  if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
+                    OutpassScreen(
+                      initialSubTab: _outpassSubTab,
+                      onSubTabChanged: (sub) {
+                        _outpassSubTab = sub;
+                        if (kWorkspaceTabs[_currentIndex].id == 'outpass') {
+                          _history.push(NavHistoryEntry(tabId: 'outpass', subTab: sub));
+                        }
+                      },
+                    ),
+                  ProfileScreen(
+                    initialSubTab: _profileSubTab,
+                    onSubTabChanged: (sub) {
+                      _profileSubTab = sub;
+                      if (kWorkspaceTabs[_currentIndex].id == 'profile') {
+                        _history.push(NavHistoryEntry(tabId: 'profile', subTab: sub));
+                      }
+                    },
+                  ),
+                  const SettingsScreen(),
+                ],
+              ),
             ),
-            const SettingsScreen(),
           ],
         ),
         bottomNavigationBar: _AttendlyBottomBar(

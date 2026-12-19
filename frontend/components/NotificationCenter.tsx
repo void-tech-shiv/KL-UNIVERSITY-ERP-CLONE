@@ -11,6 +11,7 @@ import {
   DoorOpen,
   Download,
   GraduationCap,
+  Megaphone,
   Settings2,
   Trash2,
   Wallet,
@@ -40,6 +41,8 @@ function categoryMeta(category: NotificationCategory) {
       return { Icon: DoorOpen, cls: 'is-outpass' };
     case NOTIFICATION_CATEGORIES.APP_UPDATES:
       return { Icon: Download, cls: 'is-app' };
+    case NOTIFICATION_CATEGORIES.ADMIN_ANNOUNCEMENT:
+      return { Icon: Megaphone, cls: 'is-admin' };
     case NOTIFICATION_CATEGORIES.ACADEMIC_UPDATES:
     default:
       return { Icon: GraduationCap, cls: 'is-acad' };
@@ -203,6 +206,11 @@ export const NotificationCenter = memo(function NotificationCenter({
                             <strong>{item.title}</strong>
                             <small>{formatRelativeNotificationTime(item.createdAtMs)}</small>
                           </div>
+                          {item.category === NOTIFICATION_CATEGORIES.ADMIN_ANNOUNCEMENT && (
+                            <span className="at-notif-source-pill">
+                              KLAttendly Team · {(item.announcementCategory || 'Announcement').replace(/_/g, ' ')}
+                            </span>
+                          )}
                           <p>{item.body}</p>
                         </div>
                       </button>

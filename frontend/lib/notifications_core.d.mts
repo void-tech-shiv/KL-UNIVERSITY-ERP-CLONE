@@ -8,7 +8,8 @@ export type NotificationCategory =
   | 'academic_updates'
   | 'fee_reminders'
   | 'hostel_outpass'
-  | 'app_updates';
+  | 'app_updates'
+  | 'admin_announcement';
 
 export type NotificationPreferences = {
   masterEnabled: boolean;
@@ -20,6 +21,7 @@ export type NotificationPreferences = {
   hostelOutpass: boolean;
   dailyBriefing: boolean;
   appUpdateAlerts: boolean;
+  adminAnnouncements: boolean;
   sound: boolean;
   vibration: boolean;
   lockScreenPrivacy: boolean;
@@ -43,6 +45,8 @@ export type AppNotificationItem = {
   subTab?: string;
   triggerAtMs?: number;
   releaseUrl?: string;
+  sourceType?: 'erp' | 'admin';
+  announcementCategory?: string;
 };
 
 export type ScheduledReminderItem = AppNotificationItem & {
@@ -57,6 +61,7 @@ export declare const NOTIFICATION_CATEGORIES: {
   FEE_REMINDERS: 'fee_reminders';
   HOSTEL_OUTPASS: 'hostel_outpass';
   APP_UPDATES: 'app_updates';
+  ADMIN_ANNOUNCEMENT: 'admin_announcement';
 };
 
 export declare const ANDROID_CHANNEL_CONFIG: ReadonlyArray<{

@@ -27,7 +27,9 @@ import { AttendanceDonut } from '../components/AttendanceDonut';
 import { EmptyState } from '../components/EmptyState';
 import type { ExamSeatItem } from '../components/ExamCard';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { SponsoredAdSlot } from '../components/SponsoredAdSlot';
 import { StatCard } from '../components/StatCard';
+import type { PublicAdItem } from '../lib/client/cloud_sync';
 import { SubjectProgressCard } from '../components/SubjectProgressCard';
 import {
   mapScheduleStatusToClassLiveStatus,
@@ -78,6 +80,7 @@ type Props = {
   attendanceError: string;
   onRefreshAttendance: () => Promise<void>;
   onNavigate: (view: View) => void;
+  ads?: readonly PublicAdItem[];
 };
 
 async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
@@ -182,6 +185,7 @@ export default memo(function OverviewScreen({
   attendanceError,
   onRefreshAttendance,
   onNavigate,
+  ads = [],
 }: Props) {
   const [nextBoundaryMs, setNextBoundaryMs] = useState<number | null>(null);
   const now = useVisibleMinuteClock(studentId, nextBoundaryMs);
@@ -806,6 +810,13 @@ export default memo(function OverviewScreen({
           </div>
         </section>
       </div>
+
+      {ads.length > 0 && (
+        <div className="at-ov-ads-row">
+          <SponsoredAdSlot ads={ads} placement="overview_banner" />
+          <SponsoredAdSlot ads={ads} placement="sponsored_announcement" compact />
+        </div>
+      )}
 
       {/* ROW 2: Academic session, Interactive Donut, Subject Progress */}
       <div className="at-ov-row2">

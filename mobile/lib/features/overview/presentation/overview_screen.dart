@@ -10,6 +10,7 @@ import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../academic_session/presentation/academic_session_controller.dart';
 import '../../academic_session/presentation/academic_session_sheet.dart';
+import '../../ads/presentation/sponsored_ad_card.dart';
 import '../../attendance/presentation/attendance_controller.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../exam_seating/presentation/seating_controller.dart';
@@ -250,7 +251,9 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
           ),
           const SizedBox(height: 10),
           const AcademicSessionPill(),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          const SponsoredAdCard(placement: 'mobile_dashboard'),
+          const SizedBox(height: 10),
           RepaintBoundary(
             child: GridView.count(
               crossAxisCount: 2,
