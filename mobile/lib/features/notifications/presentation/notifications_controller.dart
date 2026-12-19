@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/feature_flags.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/storage/app_database.dart';
 import '../../attendance/domain/attendance_models.dart';
@@ -73,10 +74,17 @@ class NotificationsController extends StateNotifier<NotificationsState> {
         : const NotificationPrefs();
     final history = await _ref.read(appDatabaseProvider).listNotifications(id);
     if (!mounted) return;
-    for (final item in history) {
+    final visibleHistory = FeatureFlags.HOSTEL_OUTPASS_ENABLED
+        ? history
+        : history
+            .where((i) =>
+                i.category != NotificationCategory.hostelOutpass &&
+                i.targetView != 'outpass')
+            .toList(growable: false);
+    for (final item in visibleHistory) {
       _dispatchedIds.add(item.id);
     }
-    state = state.copyWith(prefs: prefs, items: history);
+    state = state.copyWith(prefs: prefs, items: visibleHistory);
   }
 
   Future<void> updatePrefs(NotificationPrefs next) async {
@@ -115,7 +123,7 @@ class NotificationsController extends StateNotifier<NotificationsState> {
         ),
       );
     }
-    if (_cachedOutpasses != null) {
+    if (FeatureFlags.HOSTEL_OUTPASS_ENABLED && _cachedOutpasses != null) {
       reminders.addAll(
         NotificationEngine.buildOutpassReminders(
           requests: _cachedOutpasses!,
@@ -218,6 +226,7 @@ class NotificationsController extends StateNotifier<NotificationsState> {
   }
 
   Future<void> syncOutpassRequests(List<OutpassRequest> requests) async {
+    if (!FeatureFlags.HOSTEL_OUTPASS_ENABLED) return;
     if (!mounted || _studentId.isEmpty) return;
     _cachedOutpasses = requests;
     final prevSnapshot =

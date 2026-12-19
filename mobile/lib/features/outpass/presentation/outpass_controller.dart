@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/feature_flags.dart';
 import '../../../core/domain/ist_clock.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/providers/core_providers.dart';
@@ -253,7 +254,13 @@ class OutpassState {
 }
 
 class OutpassController extends StateNotifier<OutpassState> {
-  OutpassController(this._ref) : super(_initialState());
+  OutpassController(this._ref, {bool? outpassEnabled})
+      : _outpassEnabled = outpassEnabled,
+        super(_initialState());
+
+  final bool? _outpassEnabled;
+  bool get isFeatureEnabled =>
+      _outpassEnabled ?? FeatureFlags.HOSTEL_OUTPASS_ENABLED;
 
   static OutpassState _initialState() {
     final today = IstClock.parts().dateIso;
@@ -279,12 +286,14 @@ class OutpassController extends StateNotifier<OutpassState> {
   }
 
   Future<void> ensureLoaded({bool forceRefresh = false}) async {
+    if (!isFeatureEnabled) return;
     if (_initialized && !forceRefresh && state.records.isNotEmpty) return;
     _initialized = true;
     await refreshAll(forceRefresh: forceRefresh);
   }
 
   Future<void> refreshAll({bool forceRefresh = false, String? targetDateIso}) async {
+    if (!isFeatureEnabled) return;
     await Future.wait([
       _fetchFirstPage(forceRefresh: forceRefresh),
       checkEligibility(
@@ -339,6 +348,7 @@ class OutpassController extends StateNotifier<OutpassState> {
   }
 
   Future<void> loadNextPage() async {
+    if (!isFeatureEnabled) return;
     if (state.loadingMore ||
         state.loadingInitial ||
         !state.hasNextPage ||
@@ -379,6 +389,7 @@ class OutpassController extends StateNotifier<OutpassState> {
   }
 
   Future<void> checkEligibility({required String dateIso, bool forceRefresh = false}) async {
+    if (!isFeatureEnabled) return;
     final repo = _ref.read(outpassRepositoryProvider);
     _eligToken?.cancel();
     final token = CancelToken();
@@ -434,6 +445,13 @@ class OutpassController extends StateNotifier<OutpassState> {
     required String submissionKey,
     int? nowMs,
   }) async {
+    if (!isFeatureEnabled) {
+      state = state.copyWith(
+        submitError: 'Hostel Outpass is temporarily disabled.',
+        submitUncertain: false,
+      );
+      return false;
+    }
     if (state.submitting) return false;
     if (_usedSubmissionKeys.contains(submissionKey)) {
       state = state.copyWith(

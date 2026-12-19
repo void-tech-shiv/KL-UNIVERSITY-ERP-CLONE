@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/config/feature_flags.dart';
 import '../../../core/router/nav_history.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_avatar.dart';
@@ -108,7 +109,9 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   }
 
   void _navigateToTab(String tabId, {int subTab = 0, bool recordHistory = true}) {
-    final nextIdx = NavHistoryStack.indexOfTab(tabId);
+    final safeTabId =
+        !FeatureFlags.HOSTEL_OUTPASS_ENABLED && tabId == 'outpass' ? 'overview' : tabId;
+    final nextIdx = NavHistoryStack.indexOfTab(safeTabId);
     if (recordHistory) {
       _history.push(NavHistoryEntry(
         tabId: kWorkspaceTabs[nextIdx].id,
@@ -269,15 +272,16 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                     _navigateToTab('payments', subTab: 1);
                   },
                 ),
-                _MoreTile(
-                  icon: Icons.meeting_room_outlined,
-                  title: 'Hostel Outpass',
-                  subtitle: 'Hourly & multi-day outpasses, approvals & history',
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _navigateToTab('outpass', subTab: 0);
-                  },
-                ),
+                if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
+                  _MoreTile(
+                    icon: Icons.meeting_room_outlined,
+                    title: 'Hostel Outpass',
+                    subtitle: 'Hourly & multi-day outpasses, approvals & history',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _navigateToTab('outpass', subTab: 0);
+                    },
+                  ),
                 _MoreTile(
                   icon: Icons.person_outline_rounded,
                   title: 'Student Profile',
@@ -428,15 +432,16 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             const CgpaScreen(),
             const ExamSeatingScreen(),
             FeePaymentsScreen(initialSubTab: _paymentsSubTab),
-            OutpassScreen(
-              initialSubTab: _outpassSubTab,
-              onSubTabChanged: (sub) {
-                _outpassSubTab = sub;
-                if (kWorkspaceTabs[_currentIndex].id == 'outpass') {
-                  _history.push(NavHistoryEntry(tabId: 'outpass', subTab: sub));
-                }
-              },
-            ),
+            if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
+              OutpassScreen(
+                initialSubTab: _outpassSubTab,
+                onSubTabChanged: (sub) {
+                  _outpassSubTab = sub;
+                  if (kWorkspaceTabs[_currentIndex].id == 'outpass') {
+                    _history.push(NavHistoryEntry(tabId: 'outpass', subTab: sub));
+                  }
+                },
+              ),
             ProfileScreen(
               initialSubTab: _profileSubTab,
               onSubTabChanged: (sub) {
@@ -719,20 +724,21 @@ class _WorkspaceDrawer extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 children: [
-                  for (final group in WorkspaceGroup.values) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
-                      child: Text(
-                        group.heading,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.0,
-                          color: Colors.white.withValues(alpha: 0.58),
+                  for (final group in WorkspaceGroup.values)
+                    if (kWorkspaceTabs.any((t) => t.group == group)) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                        child: Text(
+                          group.heading,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.0,
+                            color: Colors.white.withValues(alpha: 0.58),
+                          ),
                         ),
                       ),
-                    ),
-                    for (final tab in kWorkspaceTabs.where((t) => t.group == group))
+                      for (final tab in kWorkspaceTabs.where((t) => t.group == group))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 3),
                         child: ListTile(

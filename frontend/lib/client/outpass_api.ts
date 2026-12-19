@@ -1,4 +1,5 @@
 import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from './cache_policy';
+import { HOSTEL_OUTPASS_ENABLED } from '../feature_flags.mjs';
 import { fetchWithErpCache, invalidateErpMemoryPrefix } from './erp_memory_cache';
 import { dashboardFetch } from './sessionExpiry';
 import type {
@@ -67,6 +68,13 @@ export function classifyOutpassClientError(
 }
 
 async function fetchOutpassJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  if (!HOSTEL_OUTPASS_ENABLED) {
+    throw new OutpassApiError(
+      'Hostel Outpass is temporarily disabled.',
+      503,
+      'HOSTEL_OUTPASS_DISABLED',
+    );
+  }
   let response: Response;
   try {
     response = await dashboardFetch(
@@ -131,6 +139,13 @@ export async function fetchOutpassHistoryPage(
   page = 1,
   options: { signal?: AbortSignal; forceRefresh?: boolean } = {},
 ): Promise<OutpassHistoryPageResponse> {
+  if (!HOSTEL_OUTPASS_ENABLED) {
+    throw new OutpassApiError(
+      'Hostel Outpass is temporarily disabled.',
+      503,
+      'HOSTEL_OUTPASS_DISABLED',
+    );
+  }
   const cacheKey = `erp:outpass:page:${page}`;
   if (options.forceRefresh) {
     invalidateErpMemoryPrefix('erp:outpass:page:');
@@ -155,6 +170,13 @@ export async function fetchOutpassEligibility(
   dateIso: string,
   options: { signal?: AbortSignal; forceRefresh?: boolean } = {},
 ): Promise<OutpassEligibilityApiResponse> {
+  if (!HOSTEL_OUTPASS_ENABLED) {
+    throw new OutpassApiError(
+      'Hostel Outpass is temporarily disabled.',
+      503,
+      'HOSTEL_OUTPASS_DISABLED',
+    );
+  }
   const cacheKey = `erp:outpass:elig:${dateIso}`;
   if (options.forceRefresh) {
     invalidateErpMemoryPrefix('erp:outpass:elig:');
@@ -184,6 +206,13 @@ export async function submitHourlyOutpassRequest(
   csrfToken: string,
   signal?: AbortSignal,
 ): Promise<OutpassSubmissionResult> {
+  if (!HOSTEL_OUTPASS_ENABLED) {
+    throw new OutpassApiError(
+      'Hostel Outpass is temporarily disabled.',
+      503,
+      'HOSTEL_OUTPASS_DISABLED',
+    );
+  }
   let response: Response;
   try {
     response = await dashboardFetch(

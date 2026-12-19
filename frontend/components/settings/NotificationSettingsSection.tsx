@@ -17,6 +17,7 @@ import {
   CLASS_REMINDER_INTERVALS,
   type NotificationPreferences,
 } from '../../lib/notifications';
+import { HOSTEL_OUTPASS_ENABLED } from '../../lib/feature_flags.mjs';
 import type {
   AppUpdateInfo,
   NativeNotificationCapabilities,
@@ -221,16 +222,18 @@ export const NotificationSettingsSection = memo(function NotificationSettingsSec
               onUpdatePrefs((prev) => ({ ...prev, feeReminders: !prev.feeReminders }))
             }
           />
-          <SwitchRow
-            id="at-notif-outpass"
-            label="Hostel outpass alerts"
-            description="Verified outpass approvals, cancellations, and departure/return reminders."
-            checked={prefs.hostelOutpass}
-            disabled={categoriesDisabled}
-            onToggle={() =>
-              onUpdatePrefs((prev) => ({ ...prev, hostelOutpass: !prev.hostelOutpass }))
-            }
-          />
+          {HOSTEL_OUTPASS_ENABLED && (
+            <SwitchRow
+              id="at-notif-outpass"
+              label="Hostel outpass alerts"
+              description="Verified outpass approvals, cancellations, and departure/return reminders."
+              checked={prefs.hostelOutpass}
+              disabled={categoriesDisabled}
+              onToggle={() =>
+                onUpdatePrefs((prev) => ({ ...prev, hostelOutpass: !prev.hostelOutpass }))
+              }
+            />
+          )}
           <SwitchRow
             id="at-notif-briefing"
             label="Daily academic briefing"

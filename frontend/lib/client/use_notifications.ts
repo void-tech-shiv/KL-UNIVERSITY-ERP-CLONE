@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Course } from '../calculator';
+import { HOSTEL_OUTPASS_ENABLED } from '../feature_flags.mjs';
 import type { MainWorkspaceTabId } from './mobile_navigation';
 import {
   buildClassReminderTriggers,
@@ -468,6 +469,7 @@ export function useSmartNotifications({
   const recordSyncSnapshot = useCallback(
     (domain: 'cgpa' | 'seating' | 'timetable' | 'internals' | 'fees' | 'outpass', payloadSummary: Record<string, unknown>) => {
       if (domain === 'outpass') {
+        if (!HOSTEL_OUTPASS_ENABLED) return;
         const records = Array.isArray(payloadSummary.records)
           ? (payloadSummary.records as ReadonlyArray<Record<string, unknown>>)
           : [];
@@ -640,15 +642,26 @@ export function useSmartNotifications({
     setNotifications([]);
   }, []);
 
-  const unreadCount = useMemo(
-    () => notifications.reduce((acc, n) => acc + (n.read ? 0 : 1), 0),
+  const visibleNotifications = useMemo(
+    () =>
+      HOSTEL_OUTPASS_ENABLED
+        ? notifications
+        : notifications.filter(
+            (n) =>
+              n.category !== NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS && n.targetView !== 'outpass',
+          ),
     [notifications],
+  );
+
+  const unreadCount = useMemo(
+    () => visibleNotifications.reduce((acc, n) => acc + (n.read ? 0 : 1), 0),
+    [visibleNotifications],
   );
 
   return {
     prefs,
     updatePrefs,
-    notifications,
+    notifications: visibleNotifications,
     unreadCount,
     markAsRead,
     markAllAsRead,

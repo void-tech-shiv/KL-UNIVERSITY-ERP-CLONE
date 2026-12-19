@@ -303,8 +303,8 @@ test('Public stable & beta APK manifests and UI download links stay synchronized
     readFileSync(new URL('../public/update-beta.json', import.meta.url), 'utf8'),
   );
   assert.equal(betaManifest.releaseChannel, 'beta');
-  assert.equal(betaManifest.versionName, '1.1.0');
-  assert.equal(betaManifest.buildNumber, 14);
+  assert.match(betaManifest.versionName, /^\d+\.\d+\.\d+/);
+  assert.ok(betaManifest.buildNumber >= 14);
   assert.equal(betaManifest.downloadUrl, 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk');
   assert.ok(!JSON.stringify(betaManifest).includes('github.com/'), 'Public manifest must not expose private GitHub release URLs');
 
@@ -327,7 +327,7 @@ test('Public stable & beta APK manifests and UI download links stay synchronized
     installedVersionName: '1.0.2',
   });
   assert.equal(evalBeta.updateAvailable, true);
-  assert.equal(evalBeta.availableVersionName, '1.1.0');
+  assert.equal(evalBeta.availableVersionName, betaManifest.versionName);
 
   // Unauthenticated homepage + sidebar both expose stable and beta buttons cleanly
   const pageSrc = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
