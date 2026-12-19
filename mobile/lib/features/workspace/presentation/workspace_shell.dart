@@ -176,6 +176,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     final c = context.colors;
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: c.cardBg,
       shape: const RoundedRectangleBorder(
@@ -184,7 +185,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       builder: (ctx) {
         return SafeArea(
           top: false,
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -542,7 +543,14 @@ class _MoreTile extends StatelessWidget {
       ),
       title: Row(
         children: [
-          Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          Flexible(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+            ),
+          ),
           if (badge != null) ...[
             const SizedBox(width: 8),
             StatusPill(

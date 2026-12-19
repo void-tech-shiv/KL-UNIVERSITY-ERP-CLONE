@@ -35,7 +35,10 @@ class _FeePaymentsScreenState extends ConsumerState<FeePaymentsScreen>
       initialIndex: widget.initialSubTab.clamp(0, 1),
     );
     _tabCtrl.addListener(() {
-      if (!_tabCtrl.indexIsChanging && _tabCtrl.index == 1) {
+      if (_tabCtrl.indexIsChanging) return;
+      if (_tabCtrl.index == 0) {
+        ref.read(feePaymentsControllerProvider.notifier).loadHistory();
+      } else if (_tabCtrl.index == 1) {
         ref.read(feePaymentsControllerProvider.notifier).loadFeeStructure();
       }
     });
@@ -55,6 +58,11 @@ class _FeePaymentsScreenState extends ConsumerState<FeePaymentsScreen>
       final target = widget.initialSubTab.clamp(0, 1);
       if (_tabCtrl.index != target) {
         _tabCtrl.animateTo(target);
+      }
+      if (target == 0) {
+        ref.read(feePaymentsControllerProvider.notifier).loadHistory();
+      } else {
+        ref.read(feePaymentsControllerProvider.notifier).loadFeeStructure();
       }
     }
   }
