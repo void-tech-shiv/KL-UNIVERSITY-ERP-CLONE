@@ -94,6 +94,7 @@ class CgpaController extends StateNotifier<CgpaState> {
       final res = await _ref
           .read(cgpaRepositoryProvider)
           .fetchCgpa(forceRefresh: forceRefresh);
+      if (!mounted) return;
       state = state.copyWith(
         loading: false,
         report: res.value,
@@ -101,6 +102,7 @@ class CgpaController extends StateNotifier<CgpaState> {
         isOfflineStale: res.isStale,
       );
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(loading: false, error: e);
     }
   }

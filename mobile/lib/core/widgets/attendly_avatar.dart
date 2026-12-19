@@ -8,7 +8,7 @@ import '../theme/app_theme.dart';
 /// Circular white-backed avatar matching KLAttendly avatar fix (#19):
 /// always uses a solid white fill, cyan border, BoxFit.contain to prevent zooming/side-gaps,
 /// and falls back cleanly to student initials when no photo data URI is available.
-class AttendlyAvatar extends StatelessWidget {
+class AttendlyAvatar extends StatefulWidget {
   const AttendlyAvatar({
     super.key,
     required this.photoUrl,
@@ -23,28 +23,49 @@ class AttendlyAvatar extends StatelessWidget {
   final double borderWidth;
 
   @override
+  State<AttendlyAvatar> createState() => _AttendlyAvatarState();
+}
+
+class _AttendlyAvatarState extends State<AttendlyAvatar> {
+  Uint8List? _decodedBytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _decodedBytes = _decodeDataUri(widget.photoUrl);
+  }
+
+  @override
+  void didUpdateWidget(covariant AttendlyAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.photoUrl != widget.photoUrl) {
+      _decodedBytes = _decodeDataUri(widget.photoUrl);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final bytes = _decodeDataUri(photoUrl);
 
     return Container(
-      width: size,
-      height: size,
+      width: widget.size,
+      height: widget.size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: Colors.white,
-        border: Border.all(color: c.accent, width: borderWidth),
+        border: Border.all(color: c.accent, width: widget.borderWidth),
       ),
       clipBehavior: Clip.antiAlias,
-      child: bytes != null
+      child: _decodedBytes != null
           ? Image.memory(
-              bytes,
+              _decodedBytes!,
               fit: BoxFit.contain,
               alignment: Alignment.center,
               gaplessPlayback: true,
-              errorBuilder: (_, _, _) => _InitialsFallback(name: displayName, size: size),
+              errorBuilder: (_, _, _) =>
+                  _InitialsFallback(name: widget.displayName, size: widget.size),
             )
-          : _InitialsFallback(name: displayName, size: size),
+          : _InitialsFallback(name: widget.displayName, size: widget.size),
     );
   }
 

@@ -105,11 +105,17 @@ function mergeCookies(out: Record<string,string>, res: Response) {
     const index = pair.indexOf('=');
     if (index < 1) continue;
     const name = pair.slice(0,index).trim(), value = pair.slice(index+1).trim();
-    if (/^[\w-]{1,100}$/.test(name) && value.length <= 2000 && Object.keys(out).length <= 15)
+    if (/^[\w-]{1,100}$/.test(name) && value.length <= 2000 && (name in out || Object.keys(out).length <= 15))
       out[name] = value;
   }
 }
-export async function upstream(path: string, state: ERPState | {upstream: Record<string,string>; csrf?: string}, method = 'GET', body?: URLSearchParams | FormData) {
+export async function upstream(
+  path: string,
+  state: ERPState | {upstream: Record<string,string>; csrf?: string},
+  method = 'GET',
+  body?: URLSearchParams | FormData,
+  options?: { actorKey?: string },
+) {
   const target=url(path);
   const timetableDocumentGet=usesTimetableDocumentGet(method,target);
   const coursesDocumentGet=usesCoursesDocumentGet(method,target);
@@ -120,7 +126,12 @@ export async function upstream(path: string, state: ERPState | {upstream: Record
   const internalMarksSubRouteGet=usesInternalMarksSubRouteGet(method,target);
   const paymentsSubRouteGet=usesPaymentsSubRouteGet(method,target);
   const officialLoginPost=usesPjaxLogin(method,target);
-  const actorKey = typeof state.csrf === 'string' ? state.csrf.slice(0, 16) : '';
+  const actorKey =
+    (typeof options?.actorKey === 'string' && options.actorKey.length > 0
+      ? options.actorKey
+      : typeof state.csrf === 'string'
+        ? state.csrf.slice(0, 16)
+        : '');
   const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const response = await executeWithUpstreamResilience({
     actorKey,

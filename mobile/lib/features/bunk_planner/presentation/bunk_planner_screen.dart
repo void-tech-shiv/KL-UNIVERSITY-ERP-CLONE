@@ -307,21 +307,26 @@ class _DayPlanSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 4,
             children: [
-              Expanded(
-                child: Text(label, style: Theme.of(context).textTheme.titleMedium),
-              ),
-              if (items.isNotEmpty) ...[
-                TextButton(
-                  onPressed: () => onActionDay(items, PlanAction.attend),
-                  child: const Text('Attend All'),
+              Text(label, style: Theme.of(context).textTheme.titleMedium),
+              if (items.isNotEmpty)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: () => onActionDay(items, PlanAction.attend),
+                      child: const Text('Attend All'),
+                    ),
+                    TextButton(
+                      onPressed: () => onActionDay(items, PlanAction.bunk),
+                      child: const Text('Bunk Day'),
+                    ),
+                  ],
                 ),
-                TextButton(
-                  onPressed: () => onActionDay(items, PlanAction.bunk),
-                  child: const Text('Bunk Day'),
-                ),
-              ],
             ],
           ),
           if (items.isEmpty)
@@ -376,14 +381,17 @@ class _DayPlanSection extends StatelessWidget {
                     style: TextStyle(fontSize: 11.5, color: c.textSecondary),
                   ),
                   const SizedBox(height: 8),
-                  SegmentedButton<PlanAction>(
-                    segments: const [
-                      ButtonSegment(value: PlanAction.attend, label: Text('Attend')),
-                      ButtonSegment(value: PlanAction.bunk, label: Text('Bunk')),
-                      ButtonSegment(value: PlanAction.unplanned, label: Text('Unplanned')),
-                    ],
-                    selected: {item.action},
-                    onSelectionChanged: (s) => onActionItem(item.id, s.first),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SegmentedButton<PlanAction>(
+                      segments: const [
+                        ButtonSegment(value: PlanAction.attend, label: Text('Attend')),
+                        ButtonSegment(value: PlanAction.bunk, label: Text('Bunk')),
+                        ButtonSegment(value: PlanAction.unplanned, label: Text('Unplanned')),
+                      ],
+                      selected: {item.action},
+                      onSelectionChanged: (s) => onActionItem(item.id, s.first),
+                    ),
                   ),
                 ],
               ),

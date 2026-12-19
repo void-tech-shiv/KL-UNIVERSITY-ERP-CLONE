@@ -89,8 +89,10 @@ class FeePaymentsController extends StateNotifier<FeePaymentsState> {
             preferredYear: preferredYear,
             forceRefresh: forceRefresh,
           );
+      if (!mounted) return;
       state = state.copyWith(loadingHistory: false, history: res.value);
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(loadingHistory: false, historyError: e);
     }
   }
@@ -104,8 +106,10 @@ class FeePaymentsController extends StateNotifier<FeePaymentsState> {
       final res = await _ref
           .read(feePaymentsRepositoryProvider)
           .fetchFeeStructure(forceRefresh: forceRefresh);
+      if (!mounted) return;
       state = state.copyWith(loadingStructure: false, structure: res.value);
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(loadingStructure: false, structureError: e);
     }
   }

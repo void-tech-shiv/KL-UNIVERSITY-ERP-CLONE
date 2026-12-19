@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { fail, getERPState, setERPState, testingEnabled, upstream } from '../../../../../lib/server/erp';
+import { fail, getERPState, setERPState, testingEnabled, upstream, UpstreamResilienceError } from '../../../../../lib/server/erp';
 import {
   InternalMarksUpstreamError,
   openInternalMarksDetailToken,
@@ -80,6 +80,15 @@ export async function GET(request: NextRequest) {
     await setERPState(state);
     return NextResponse.json(detail, { headers: PRIVATE_HEADERS });
   } catch (error) {
+    if (error instanceof UpstreamResilienceError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        {
+          status: error.status,
+          headers: { ...PRIVATE_HEADERS, 'Retry-After': String(error.retryAfterSec) },
+        },
+      );
+    }
     if (error instanceof InternalMarksUpstreamError) {
       return NextResponse.json(
         { error: error.message, code: error.code },
@@ -95,7 +104,7 @@ export async function GET(request: NextRequest) {
             : 'Unable to retrieve assessment details from ERP.',
         code: transport === 'timeout' ? 'IM_DETAIL_TIMEOUT' : 'IM_DETAIL_UPSTREAM_ERROR',
       },
-      { status: 502, headers: PRIVATE_HEADERS },
+      { status: transport === 'timeout' ? 504 : 502, headers: PRIVATE_HEADERS },
     );
   }
 }

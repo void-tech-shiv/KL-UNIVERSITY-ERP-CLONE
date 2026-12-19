@@ -47,7 +47,7 @@ class NotificationEngine {
         );
         final startEpoch = startUtc.millisecondsSinceEpoch - IstClock.istOffsetMs;
         final triggerAt = startEpoch - (prefs.classReminderMinutes * 60 * 1000);
-        if (triggerAt <= now) continue;
+        if (triggerAt <= now || prefs.isWithinQuietHours(triggerAt)) continue;
 
         final code = (session.courseCode ?? '').trim().toUpperCase();
         final subject = nameByCode[code] ?? (code.isNotEmpty ? code : 'Scheduled Class');
@@ -91,7 +91,7 @@ class NotificationEngine {
       final morningMs = DateTime.utc(dt.year, dt.month, dt.day, 7, 0)
               .millisecondsSinceEpoch -
           IstClock.istOffsetMs;
-      if (morningMs > now) {
+      if (morningMs > now && !prefs.isWithinQuietHours(morningMs)) {
         reminders.add(ScheduledReminderItem(
           id: 'exm:day:${seat.refId}:$examIso',
           triggerAtMs: morningMs,
@@ -108,7 +108,7 @@ class NotificationEngine {
       final prevDt = DateTime.utc(dt.year, dt.month, dt.day - 1, 19, 30)
               .millisecondsSinceEpoch -
           IstClock.istOffsetMs;
-      if (prevDt > now) {
+      if (prevDt > now && !prefs.isWithinQuietHours(prevDt)) {
         reminders.add(ScheduledReminderItem(
           id: 'exm:prev:${seat.refId}:$examIso',
           triggerAtMs: prevDt,
@@ -120,6 +120,71 @@ class NotificationEngine {
           targetView: 'seating',
         ));
       }
+    }
+    return reminders;
+  }
+
+  static List<ScheduledReminderItem> buildDailyBriefingReminders({
+    TimetableReport? timetable,
+    List<SeatRecord>? seats,
+    required NotificationPrefs prefs,
+    int? nowMs,
+  }) {
+    if (!prefs.masterEnabled || !prefs.dailyBriefing) {
+      return const [];
+    }
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final todayParts = IstClock.parts(now);
+    final briefMin = IstClock.parseClockTimeMinutes(prefs.dailyBriefingTime) ?? (7 * 60 + 30);
+    final reminders = <ScheduledReminderItem>[];
+
+    for (var dayOffset = 0; dayOffset <= 1; dayOffset++) {
+      final dateIso = IstClock.addDaysIso(todayParts.dateIso, dayOffset);
+      final dt = IstClock.parseIsoDate(dateIso);
+      if (dt == null) continue;
+      final triggerAt = DateTime.utc(
+            dt.year,
+            dt.month,
+            dt.day,
+            briefMin ~/ 60,
+            briefMin % 60,
+          ).millisecondsSinceEpoch -
+          IstClock.istOffsetMs;
+      if (triggerAt <= now || prefs.isWithinQuietHours(triggerAt)) continue;
+
+      final weekday = IstClock.weekdayForIso(dateIso);
+      final classCount = timetable == null
+          ? null
+          : ClassSession.groupForDay(timetable.classes, weekday).length;
+      final examCount = seats == null
+          ? 0
+          : seats
+              .where((s) => !s.cancelled && IstClock.normalizeExamDateIso(s.examDate) == dateIso)
+              .length;
+
+      final parts = <String>[];
+      if (classCount != null) {
+        parts.add(classCount == 0
+            ? 'No classes scheduled today'
+            : '$classCount scheduled ${classCount == 1 ? 'session' : 'sessions'}');
+      }
+      if (examCount > 0) {
+        parts.add('$examCount ${examCount == 1 ? 'exam' : 'exams'} today');
+      }
+      final body = parts.isEmpty
+          ? 'Review your timetable, attendance targets, and upcoming exams.'
+          : parts.join(' • ');
+
+      reminders.add(ScheduledReminderItem(
+        id: 'brief:$dateIso',
+        triggerAtMs: triggerAt,
+        category: NotificationCategory.academicUpdates,
+        title: 'Daily Academic Briefing',
+        body: body,
+        publicTitle: 'KLAttendly Daily Briefing',
+        publicBody: 'Open KLAttendly for your daily schedule summary.',
+        targetView: 'overview',
+      ));
     }
     return reminders;
   }

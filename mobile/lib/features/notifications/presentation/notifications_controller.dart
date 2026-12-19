@@ -48,21 +48,31 @@ class NotificationsController extends StateNotifier<NotificationsState> {
 
   final Ref _ref;
   final Map<String, double> _lastAttendanceByCode = {};
+  final Set<String> _dispatchedIds = {};
+  TimetableReport? _cachedTimetable;
+  List<AttendanceCourse>? _cachedAttendance;
+  List<SeatRecord>? _cachedSeats;
+  double _cachedTargetPercent = 85.0;
 
   String get _studentId => _ref.read(authControllerProvider).activeStudentId;
 
   Future<void> _load() async {
     final id = _studentId;
     if (id.isEmpty) {
-      state = const NotificationsState();
+      if (mounted) state = const NotificationsState();
       return;
     }
     final prefsJson =
         await _ref.read(secureStoreProvider).readNotificationPrefsJson(id);
+    if (!mounted) return;
     final prefs = prefsJson != null
         ? NotificationPrefs.fromJson(prefsJson)
         : const NotificationPrefs();
     final history = await _ref.read(appDatabaseProvider).listNotifications(id);
+    if (!mounted) return;
+    for (final item in history) {
+      _dispatchedIds.add(item.id);
+    }
     state = state.copyWith(prefs: prefs, items: history);
   }
 
@@ -74,9 +84,44 @@ class NotificationsController extends StateNotifier<NotificationsState> {
           .read(secureStoreProvider)
           .writeNotificationPrefsJson(id, next.toJson());
     }
+    if (!mounted) return;
     if (!next.masterEnabled) {
       await _ref.read(localNotificationServiceProvider).cancelAll();
+      return;
     }
+    await _rescheduleAll();
+  }
+
+  Future<void> _rescheduleAll() async {
+    if (!mounted || _studentId.isEmpty) return;
+    final reminders = <ScheduledReminderItem>[];
+    if (_cachedTimetable != null) {
+      reminders.addAll(
+        NotificationEngine.buildUpcomingClassReminders(
+          timetable: _cachedTimetable!,
+          attendanceCourses: _cachedAttendance ?? const [],
+          prefs: state.prefs,
+        ),
+      );
+    }
+    if (_cachedSeats != null) {
+      reminders.addAll(
+        NotificationEngine.buildExamReminders(
+          seats: _cachedSeats!,
+          prefs: state.prefs,
+        ),
+      );
+    }
+    reminders.addAll(
+      NotificationEngine.buildDailyBriefingReminders(
+        timetable: _cachedTimetable,
+        seats: _cachedSeats,
+        prefs: state.prefs,
+      ),
+    );
+    await _ref
+        .read(localNotificationServiceProvider)
+        .scheduleReminders(reminders, state.prefs);
   }
 
   Future<void> addInAppAndNotify({
@@ -90,7 +135,8 @@ class NotificationsController extends StateNotifier<NotificationsState> {
     final studentId = _studentId;
     if (studentId.isEmpty) return;
     if (!state.prefs.isCategoryEnabled(category)) return;
-    if (state.items.any((e) => e.id == id)) return;
+    if (_dispatchedIds.contains(id) || state.items.any((e) => e.id == id)) return;
+    _dispatchedIds.add(id);
 
     final entry = StoredNotificationItem(
       id: id,
@@ -104,6 +150,7 @@ class NotificationsController extends StateNotifier<NotificationsState> {
     );
 
     await _ref.read(appDatabaseProvider).insertNotification(entry);
+    if (!mounted) return;
     final next = [entry, ...state.items].take(80).toList();
     state = state.copyWith(items: next);
 
@@ -122,36 +169,29 @@ class NotificationsController extends StateNotifier<NotificationsState> {
   Future<void> syncFromAcademicData({
     TimetableReport? timetable,
     List<AttendanceCourse>? attendanceCourses,
-    double targetPercent = 85.0,
+    double? targetPercent,
     List<SeatRecord>? seats,
   }) async {
-    final reminders = <ScheduledReminderItem>[];
-    if (timetable != null) {
-      reminders.addAll(
-        NotificationEngine.buildUpcomingClassReminders(
-          timetable: timetable,
-          attendanceCourses: attendanceCourses ?? const [],
-          prefs: state.prefs,
-        ),
-      );
-    }
-    if (seats != null) {
-      reminders.addAll(
-        NotificationEngine.buildExamReminders(
-          seats: seats,
-          prefs: state.prefs,
-        ),
-      );
-    }
-    await _ref
-        .read(localNotificationServiceProvider)
-        .scheduleReminders(reminders, state.prefs);
+    if (!mounted || _studentId.isEmpty) return;
+    if (timetable != null) _cachedTimetable = timetable;
+    if (attendanceCourses != null) _cachedAttendance = attendanceCourses;
+    if (targetPercent != null) _cachedTargetPercent = targetPercent;
+    if (seats != null) _cachedSeats = seats;
+
+    await _rescheduleAll();
+    if (!mounted) return;
 
     if (attendanceCourses != null) {
+      final effTarget = targetPercent ?? _cachedTargetPercent;
+      final prevSnapshot = Map<String, double>.from(_lastAttendanceByCode);
+      for (final c in attendanceCourses) {
+        final pct = c.weightedTotals.percentage;
+        if (pct != null) _lastAttendanceByCode[c.code] = pct;
+      }
       final alerts = NotificationEngine.evaluateAttendanceAlerts(
         courses: attendanceCourses,
-        targetPercent: targetPercent,
-        previousPercentages: _lastAttendanceByCode,
+        targetPercent: effTarget,
+        previousPercentages: prevSnapshot,
       );
       for (final a in alerts) {
         await addInAppAndNotify(
@@ -163,10 +203,6 @@ class NotificationsController extends StateNotifier<NotificationsState> {
           fireOsNotification: false,
         );
       }
-      for (final c in attendanceCourses) {
-        final pct = c.weightedTotals.percentage;
-        if (pct != null) _lastAttendanceByCode[c.code] = pct;
-      }
     }
   }
 
@@ -174,6 +210,7 @@ class NotificationsController extends StateNotifier<NotificationsState> {
     final sid = _studentId;
     if (sid.isEmpty) return;
     await _ref.read(appDatabaseProvider).markNotificationRead(sid, id);
+    if (!mounted) return;
     state = state.copyWith(
       items: state.items
           .map((e) => e.id == id ? e.copyWith(isRead: true) : e)
@@ -185,6 +222,7 @@ class NotificationsController extends StateNotifier<NotificationsState> {
     final sid = _studentId;
     if (sid.isEmpty) return;
     await _ref.read(appDatabaseProvider).markAllNotificationsRead(sid);
+    if (!mounted) return;
     state = state.copyWith(
       items: state.items.map((e) => e.copyWith(isRead: true)).toList(),
     );
@@ -194,6 +232,7 @@ class NotificationsController extends StateNotifier<NotificationsState> {
     final sid = _studentId;
     if (sid.isEmpty) return;
     await _ref.read(appDatabaseProvider).deleteNotification(sid, id);
+    if (!mounted) return;
     state = state.copyWith(
       items: state.items.where((e) => e.id != id).toList(),
     );
@@ -203,6 +242,7 @@ class NotificationsController extends StateNotifier<NotificationsState> {
     final sid = _studentId;
     if (sid.isEmpty) return;
     await _ref.read(appDatabaseProvider).clearNotifications(sid);
+    if (!mounted) return;
     state = state.copyWith(items: const []);
   }
 

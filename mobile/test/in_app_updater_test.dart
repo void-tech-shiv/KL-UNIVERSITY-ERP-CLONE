@@ -329,6 +329,30 @@ void main() {
       );
       expect(cancelled.ok, false);
       expect(cancelled.errorMessage, contains('cancelled'));
+
+      // 8. Prefixed sha256: hashes normalize cleanly in manifest selection
+      expect(AppUpdateEvaluation.isValidSha256('sha256:${'ab' * 32}'), true);
+      expect(AppUpdateEvaluation.isValidSha256('not-a-hash'), false);
+
+      // 9. Missing both installed signer and manifest signingIdentity pins against CI cert
+      bridge.installedSigner = '';
+      final missingPinResult = await repo.downloadAndVerifyUpdate(
+        evaluation: AppUpdateEvaluation(
+          state: UpdateCheckState.available,
+          statusText: 'Update available',
+          installedVersionName: '1.0.1',
+          installedVersionCode: 12,
+          availableVersionName: '1.0.2',
+          availableVersionCode: 13,
+          downloadUrl: baseEval.downloadUrl,
+          sha256: validSha,
+          sizeBytes: apkBytes.length,
+          signingIdentity: '',
+        ),
+        onProgress: (_, _) {},
+      );
+      expect(missingPinResult.ok, false);
+      expect(missingPinResult.isVerificationFailure, true);
     });
   });
 }

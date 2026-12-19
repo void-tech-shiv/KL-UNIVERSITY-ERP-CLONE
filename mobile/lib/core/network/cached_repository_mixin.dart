@@ -99,18 +99,21 @@ class CachedErpLoader {
         final json = await fetchRemoteJson(cancelToken);
         final parsed = parse(json);
         final nowMs = DateTime.now().millisecondsSinceEpoch;
-        cache.put<T>(studentId, cacheKey, parsed,
-            fromOfflineCache: false, syncedAtMs: nowMs);
+        final currentActive = _ref.read(authControllerProvider).activeStudentId;
+        if (currentActive == studentId) {
+          cache.put<T>(studentId, cacheKey, parsed,
+              fromOfflineCache: false, syncedAtMs: nowMs);
 
-        if (module.persistable && prefs.offlineModeEnabled) {
-          unawaited(
-            db.upsertAcademicRecord(
-              studentId: studentId,
-              moduleKey: cacheKey,
-              payload: json,
-              syncedAtMs: nowMs,
-            ),
-          );
+          if (module.persistable && prefs.offlineModeEnabled) {
+            unawaited(
+              db.upsertAcademicRecord(
+                studentId: studentId,
+                moduleKey: cacheKey,
+                payload: json,
+                syncedAtMs: nowMs,
+              ),
+            );
+          }
         }
         return SyncedData<T>(
           value: parsed,

@@ -45,6 +45,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   int _profileSubTab = 0;
   int _paymentsSubTab = 0;
   bool _suppressPagePush = false;
+  int _navEpoch = 0;
 
   @override
   void initState() {
@@ -82,7 +83,9 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     if (oldWidget.initialTabId != widget.initialTabId) {
       final targetIdx = NavHistoryStack.indexOfTab(widget.initialTabId);
       if (targetIdx != _currentIndex) {
-        _jumpOrAnimateTo(targetIdx);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _jumpOrAnimateTo(targetIdx);
+        });
       }
     }
   }
@@ -116,6 +119,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     if (!mounted) return;
     setState(() => _currentIndex = nextIdx);
     if (!_pageCtrl.hasClients) return;
+    final op = ++_navEpoch;
     _suppressPagePush = true;
     final dist = (nextIdx - (_pageCtrl.page?.round() ?? _currentIndex)).abs();
     if (dist <= 2) {
@@ -125,7 +129,11 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
           )
-          .whenComplete(() => _suppressPagePush = false);
+          .whenComplete(() {
+        if (mounted && _navEpoch == op) {
+          _suppressPagePush = false;
+        }
+      });
     } else {
       _pageCtrl.jumpToPage(nextIdx);
       _suppressPagePush = false;
@@ -462,61 +470,67 @@ class _AttendlyBottomBar extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: 64,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 64),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-            child: Row(
-              children: [
-                for (var i = 0; i < _items.length; i++)
-                  Expanded(
-                    flex: i == selectedIndex ? 16 : 9,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => onSelect(i),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutCubic,
-                        margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: i == selectedIndex ? 6 : 2,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: i == selectedIndex ? c.accentSoft : Colors.transparent,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              i == selectedIndex ? _items[i].activeIcon : _items[i].icon,
-                              size: 20,
-                              color: i == selectedIndex ? c.accentDark : c.textSecondary,
-                            ),
-                            const SizedBox(height: 2),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                _items[i].label,
-                                maxLines: 1,
-                                softWrap: false,
-                                style: TextStyle(
-                                  fontSize: i == selectedIndex ? 10.5 : 9.5,
-                                  fontWeight:
-                                      i == selectedIndex ? FontWeight.w700 : FontWeight.w500,
-                                  color: i == selectedIndex
-                                      ? c.accentDark
-                                      : c.textSecondary,
+            child: IntrinsicHeight(
+              child: Row(
+                children: [
+                  for (var i = 0; i < _items.length; i++)
+                    Expanded(
+                      flex: i == selectedIndex ? 16 : 9,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => onSelect(i),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: i == selectedIndex ? 6 : 2,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: i == selectedIndex ? c.accentSoft : Colors.transparent,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                i == selectedIndex ? _items[i].activeIcon : _items[i].icon,
+                                size: 20,
+                                color: i == selectedIndex ? c.accentDark : c.textSecondary,
+                              ),
+                              const SizedBox(height: 2),
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    _items[i].label,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: TextStyle(
+                                      fontSize: i == selectedIndex ? 10.5 : 9.5,
+                                      fontWeight: i == selectedIndex
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: i == selectedIndex
+                                          ? c.accentDark
+                                          : c.textSecondary,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

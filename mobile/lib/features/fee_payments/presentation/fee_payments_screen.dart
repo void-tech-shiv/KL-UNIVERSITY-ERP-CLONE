@@ -1,11 +1,15 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/domain/currency_format.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/skeleton_loader.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../auth/presentation/auth_controller.dart';
 import '../domain/payments_models.dart';
 import 'fee_payments_controller.dart';
 import 'fee_structure_tab.dart';
@@ -147,10 +151,15 @@ class _PaymentHistoryTab extends ConsumerWidget {
 
     final report = state.history;
     if (report == null) {
-      return const EmptyStateView(
+      return EmptyStateView(
         icon: Icons.receipt_long_outlined,
         title: 'Payment History Unavailable',
-        subtitle: 'Pull down to retry loading verified fee orders.',
+        subtitle: 'Tap Retry to load your verified fee orders.',
+        action: FilledButton.icon(
+          onPressed: () => ctrl.loadHistory(forceRefresh: true),
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Retry'),
+        ),
       );
     }
 
@@ -178,11 +187,38 @@ class _PaymentHistoryTab extends ConsumerWidget {
       onRefresh: () => ctrl.loadHistory(forceRefresh: true),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 96),
-        itemCount: filtered.length + 2,
+        itemCount: filtered.isEmpty ? 3 : filtered.length + 2,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Column(
               children: [
+                if (!report.complete)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: AttendlyCard(
+                      color: c.warningSoft,
+                      borderColor: c.warning.withValues(alpha: 0.45),
+                      padding: const EdgeInsets.all(10),
+                      child: Row(
+                        children: [
+                          Icon(Icons.warning_amber_rounded, size: 18, color: c.warning),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              report.partialError?.isNotEmpty == true
+                                  ? report.partialError!
+                                  : 'Some payment pages could not be fetched. Totals shown may be partial.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (summary != null)
                   GridView.count(
                     crossAxisCount: 2,
@@ -190,7 +226,8 @@ class _PaymentHistoryTab extends ConsumerWidget {
                     physics: const NeverScrollableScrollPhysics(),
                     mainAxisSpacing: 8,
                     crossAxisSpacing: 8,
-                    childAspectRatio: 2.0,
+                    childAspectRatio:
+                        MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 1.5 : 2.0,
                     children: [
                       _PayStatCard(
                         'Total Paid',
@@ -333,27 +370,43 @@ class _PaymentTransactionCard extends ConsumerWidget {
     final token = liveStatus ? tx.actions.statusToken : tx.actions.detailsToken;
     if (token == null || token.isEmpty) return;
 
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    var dialogOpen = true;
     showDialog<void>(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (_) => const Center(child: CircularProgressIndicator()),
-    );
+    ).then((_) => dialogOpen = false);
+
     try {
       final repo = ref.read(feePaymentsRepositoryProvider);
       if (liveStatus) {
         final res = await repo.fetchLiveStatus(token);
+        if (dialogOpen) {
+          dialogOpen = false;
+          rootNav.pop();
+        }
         if (!context.mounted) return;
-        Navigator.of(context, rootNavigator: true).pop();
         _showEntriesDialog(context, 'Live Status • ${res.statusLabel}', res.entries);
       } else {
         final res = await repo.fetchDetails(token);
+        if (dialogOpen) {
+          dialogOpen = false;
+          rootNav.pop();
+        }
         if (!context.mounted) return;
-        Navigator.of(context, rootNavigator: true).pop();
         _showEntriesDialog(context, res.title, res.entries);
       }
     } catch (e) {
+      if (dialogOpen) {
+        dialogOpen = false;
+        rootNav.pop();
+      }
+      if (e is ApiException && e.triggersLogout) {
+        await ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+        return;
+      }
       if (!context.mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.toString())),
       );
@@ -363,20 +416,34 @@ class _PaymentTransactionCard extends ConsumerWidget {
   Future<void> _openReceipt(BuildContext context, WidgetRef ref) async {
     final token = tx.actions.receiptToken;
     if (token == null || token.isEmpty) return;
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    var dialogOpen = true;
     showDialog<void>(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (_) => const Center(child: CircularProgressIndicator()),
-    );
+    ).then((_) => dialogOpen = false);
+
     try {
       final bytes = await ref.read(feePaymentsRepositoryProvider).downloadReceiptBytes(token);
+      if (dialogOpen) {
+        dialogOpen = false;
+        rootNav.pop();
+      }
       if (!context.mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
+
       final isPdf = bytes.length >= 4 &&
           bytes[0] == 0x25 &&
           bytes[1] == 0x50 &&
           bytes[2] == 0x44 &&
           bytes[3] == 0x46;
+      final headPreview = !isPdf && bytes.isNotEmpty
+          ? utf8.decode(bytes.take(256).toList(), allowMalformed: true).trimLeft().toLowerCase()
+          : '';
+      final isHtml = headPreview.startsWith('<!doctype') ||
+          headPreview.startsWith('<html') ||
+          headPreview.startsWith('<div') ||
+          headPreview.startsWith('<table');
 
       showDialog<void>(
         context: context,
@@ -386,9 +453,19 @@ class _PaymentTransactionCard extends ConsumerWidget {
               ? Text(
                   'Verified PDF receipt retrieved (${(bytes.length / 1024).toStringAsFixed(1)} KB). Sensitive receipt bytes remain in session memory only.',
                 )
-              : InteractiveViewer(
-                  child: Image.memory(bytes, fit: BoxFit.contain),
-                ),
+              : isHtml
+                  ? Text(
+                      'Verified HTML receipt retrieved (${(bytes.length / 1024).toStringAsFixed(1)} KB) for order ${tx.orderNumber}. Sensitive receipt bytes remain in session memory only.',
+                    )
+                  : InteractiveViewer(
+                      child: Image.memory(
+                        bytes,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Text(
+                          'Verified receipt retrieved, but preview format is unsupported.',
+                        ),
+                      ),
+                    ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
@@ -398,8 +475,15 @@ class _PaymentTransactionCard extends ConsumerWidget {
         ),
       );
     } catch (e) {
+      if (dialogOpen) {
+        dialogOpen = false;
+        rootNav.pop();
+      }
+      if (e is ApiException && e.triggersLogout) {
+        await ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+        return;
+      }
       if (!context.mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
     }
   }

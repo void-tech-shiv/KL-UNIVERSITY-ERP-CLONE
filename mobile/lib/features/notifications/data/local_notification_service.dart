@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
@@ -50,52 +49,49 @@ class LocalNotificationService {
     }
   }
 
-  Future<void> _createChannels() async {
+  String _channelIdFor(String category, NotificationPrefs prefs) =>
+      '${category}_s${prefs.sound ? 1 : 0}_v${prefs.vibration ? 1 : 0}';
+
+  String _channelLabelFor(String category) => switch (category) {
+        NotificationCategory.classReminders => 'Class Reminders',
+        NotificationCategory.examAlerts => 'Exam Alerts',
+        NotificationCategory.attendanceAlerts => 'Attendance Alerts',
+        NotificationCategory.academicUpdates => 'Academic Updates',
+        NotificationCategory.feeReminders => 'Fee Reminders',
+        _ => 'App Updates',
+      };
+
+  Future<void> _ensureChannelFor(String category, NotificationPrefs prefs) async {
     final androidPlugin = _plugin
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     if (androidPlugin == null) return;
+    final isHigh = category == NotificationCategory.classReminders ||
+        category == NotificationCategory.examAlerts;
+    final isLow = category == NotificationCategory.appUpdates;
+    final channel = AndroidNotificationChannel(
+      _channelIdFor(category, prefs),
+      _channelLabelFor(category),
+      description: 'KLAttendly ${ _channelLabelFor(category).toLowerCase()} notifications.',
+      importance: isHigh
+          ? Importance.high
+          : (isLow ? Importance.low : Importance.defaultImportance),
+      playSound: prefs.sound,
+      enableVibration: prefs.vibration,
+    );
+    await androidPlugin.createNotificationChannel(channel);
+  }
 
-    const channels = [
-      AndroidNotificationChannel(
-        NotificationCategory.classReminders,
-        'Class Reminders',
-        description: 'Upcoming scheduled class notifications in Asia/Kolkata.',
-        importance: Importance.high,
-      ),
-      AndroidNotificationChannel(
-        NotificationCategory.examAlerts,
-        'Exam Alerts',
-        description: 'Examination reminders and verified room allotments.',
-        importance: Importance.high,
-      ),
-      AndroidNotificationChannel(
-        NotificationCategory.attendanceAlerts,
-        'Attendance Alerts',
-        description: 'Attendance threshold alerts and recovery updates.',
-        importance: Importance.defaultImportance,
-      ),
-      AndroidNotificationChannel(
-        NotificationCategory.academicUpdates,
-        'Academic Updates',
-        description: 'Daily briefings and newly synced academic updates.',
-        importance: Importance.defaultImportance,
-      ),
-      AndroidNotificationChannel(
-        NotificationCategory.feeReminders,
-        'Fee Reminders',
-        description: 'Verified fee structure and due notifications.',
-        importance: Importance.defaultImportance,
-      ),
-      AndroidNotificationChannel(
-        NotificationCategory.appUpdates,
-        'App Updates',
-        description: 'Manual Android APK release notifications.',
-        importance: Importance.low,
-      ),
-    ];
-
-    for (final ch in channels) {
-      await androidPlugin.createNotificationChannel(ch);
+  Future<void> _createChannels() async {
+    const defaultPrefs = NotificationPrefs();
+    for (final cat in const [
+      NotificationCategory.classReminders,
+      NotificationCategory.examAlerts,
+      NotificationCategory.attendanceAlerts,
+      NotificationCategory.academicUpdates,
+      NotificationCategory.feeReminders,
+      NotificationCategory.appUpdates,
+    ]) {
+      await _ensureChannelFor(cat, defaultPrefs);
     }
   }
 
@@ -127,6 +123,7 @@ class LocalNotificationService {
       await initialize();
     }
     if (!_pluginReady) return;
+    await _ensureChannelFor(category, prefs);
 
     final details = _buildDetails(
       category: category,
@@ -150,6 +147,7 @@ class LocalNotificationService {
       await initialize();
     }
     if (!_pluginReady) return hasPerm;
+    await _ensureChannelFor(NotificationCategory.academicUpdates, prefs);
     await _plugin.show(
       900101,
       'KLAttendly Smart Notifications Ready',
@@ -173,13 +171,22 @@ class LocalNotificationService {
       await initialize();
     }
     if (!_pluginReady) return;
+    await cancelAll();
     if (!prefs.masterEnabled) {
-      await cancelAll();
       return;
     }
 
-    for (final item in items.take(24)) {
-      if (!prefs.isCategoryEnabled(item.category)) continue;
+    final sorted = items
+        .where(
+          (item) =>
+              prefs.isCategoryEnabled(item.category) &&
+              !prefs.isWithinQuietHours(item.triggerAtMs),
+        )
+        .toList()
+      ..sort((a, b) => a.triggerAtMs.compareTo(b.triggerAtMs));
+
+    for (final item in sorted.take(24)) {
+      await _ensureChannelFor(item.category, prefs);
       final scheduledTime =
           tz.TZDateTime.fromMillisecondsSinceEpoch(tz.UTC, item.triggerAtMs);
       try {
@@ -199,9 +206,7 @@ class LocalNotificationService {
               UILocalNotificationDateInterpretation.absoluteTime,
           payload: item.targetView,
         );
-      } catch (e) {
-        debugPrint('Notification schedule skipped: $e');
-      }
+      } catch (_) {}
     }
   }
 
@@ -227,8 +232,8 @@ class LocalNotificationService {
 
     return NotificationDetails(
       android: AndroidNotificationDetails(
-        category,
-        category,
+        _channelIdFor(category, prefs),
+        _channelLabelFor(category),
         importance: isHigh ? Importance.high : Importance.defaultImportance,
         priority: isHigh ? Priority.high : Priority.defaultPriority,
         playSound: prefs.sound,

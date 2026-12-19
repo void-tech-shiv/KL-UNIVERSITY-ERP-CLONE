@@ -244,7 +244,9 @@ class AttendlyApiClient {
       } on DioException catch (e) {
         final mapped = _classifyDioError(e);
         final transient = mapped.kind == ApiErrorKind.timeout ||
-            mapped.kind == ApiErrorKind.networkDnsOrOffline;
+            mapped.kind == ApiErrorKind.networkDnsOrOffline ||
+            (mapped.kind == ApiErrorKind.serverError &&
+                (mapped.statusCode ?? 0) >= 500);
         if (transient && attempt < maxRetries && !(cancelToken?.isCancelled ?? false)) {
           attempt++;
           await _backoffDelay(attempt, cancelToken);

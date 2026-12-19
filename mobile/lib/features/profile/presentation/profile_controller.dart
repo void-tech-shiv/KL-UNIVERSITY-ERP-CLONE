@@ -215,6 +215,7 @@ class ProfileController extends StateNotifier<ProfileState> {
       final res = await _ref
           .read(profileRepositoryProvider)
           .fetchProfile(forceRefresh: forceRefresh);
+      if (!mounted) return;
       state = state.copyWith(
         loadingProfile: false,
         profile: res.value,
@@ -222,16 +223,18 @@ class ProfileController extends StateNotifier<ProfileState> {
         isOfflineStale: res.isStale,
       );
       unawaited(
-        Future.microtask(
-          () => _ref.read(academicSessionProvider.notifier).updateStudentContext(
+        Future.microtask(() {
+          if (!mounted) return;
+          _ref.read(academicSessionProvider.notifier).updateStudentContext(
                 admissionDate: res.value.admissionDate,
-              ),
-        ),
+              );
+        }),
       );
     } catch (e) {
       if (e is ApiException && e.triggersLogout) {
         await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
       }
+      if (!mounted) return;
       state = state.copyWith(loadingProfile: false, profileError: e);
     }
   }
@@ -243,11 +246,13 @@ class ProfileController extends StateNotifier<ProfileState> {
       final res = await _ref
           .read(profileRepositoryProvider)
           .fetchDiscipline(forceRefresh: forceRefresh);
+      if (!mounted) return;
       state = state.copyWith(loadingDiscipline: false, discipline: res.value);
     } catch (e) {
       if (e is ApiException && e.triggersLogout) {
         await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
       }
+      if (!mounted) return;
       state = state.copyWith(loadingDiscipline: false, disciplineError: e);
     }
   }
@@ -259,6 +264,7 @@ class ProfileController extends StateNotifier<ProfileState> {
       final res = await _ref
           .read(profileRepositoryProvider)
           .fetchAllCourses(forceRefresh: forceRefresh);
+      if (!mounted) return;
       final report = res.value;
       final prefs = _ref.read(settingsControllerProvider);
       final resolved = _ref.read(academicSessionProvider);
@@ -312,16 +318,18 @@ class ProfileController extends StateNotifier<ProfileState> {
           )
           .toList(growable: false);
       unawaited(
-        Future.microtask(
-          () => _ref.read(academicSessionProvider.notifier).updateStudentContext(
+        Future.microtask(() {
+          if (!mounted) return;
+          _ref.read(academicSessionProvider.notifier).updateStudentContext(
                 courseSignals: signals,
-              ),
-        ),
+              );
+        }),
       );
     } catch (e) {
       if (e is ApiException && e.triggersLogout) {
         await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
       }
+      if (!mounted) return;
       state = state.copyWith(loadingCourses: false, coursesError: e);
     }
   }

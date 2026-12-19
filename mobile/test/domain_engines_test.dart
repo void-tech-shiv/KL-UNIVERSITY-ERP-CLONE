@@ -7,6 +7,9 @@ import 'package:klattendly/core/router/nav_history.dart';
 import 'package:klattendly/features/attendance/domain/attendance_models.dart';
 import 'package:klattendly/features/bunk_planner/domain/bunk_planner_engine.dart';
 import 'package:klattendly/features/bunk_planner/domain/bunk_planner_models.dart';
+import 'package:klattendly/features/exam_seating/domain/seating_models.dart';
+import 'package:klattendly/features/exam_seating/presentation/seating_controller.dart';
+import 'package:klattendly/features/notifications/domain/notification_engine.dart';
 import 'package:klattendly/features/notifications/domain/notification_models.dart';
 import 'package:klattendly/features/settings/domain/update_models.dart';
 import 'package:klattendly/features/timetable/domain/timetable_models.dart';
@@ -228,6 +231,87 @@ void main() {
         prefs.isWithinQuietHours(DateTime.utc(2026, 12, 18, 4, 30).millisecondsSinceEpoch),
         false,
       );
+    });
+
+    test('NotificationEngine respects quietHours and builds daily briefing in IST', () {
+      // 06:00 IST = 00:30 UTC on Friday 2026-12-18 (inside quietHours 22:30-07:00)
+      final earlyMorningMs = DateTime.utc(2026, 12, 18, 0, 30).millisecondsSinceEpoch;
+      const prefs = NotificationPrefs(
+        quietHoursEnabled: true,
+        quietHoursStart: '22:30',
+        quietHoursEnd: '07:00',
+        dailyBriefing: true,
+        dailyBriefingTime: '07:30',
+      );
+      const tt = TimetableReport(
+        academicYear: '2026-2027',
+        semester: 'Odd Sem',
+        days: ['Fri'],
+        periods: [1, 2],
+        periodsInferred: false,
+        classes: [
+          TimetableSlot(
+            day: 'Fri',
+            period: 1,
+            raw: '25AI2101-L',
+            courseCode: '25AI2101',
+            component: LtpsPart.l,
+            room: 'C101',
+          ),
+        ],
+      );
+      // Slot 1 is 07:10 AM -> 10m lead = 07:00 AM (outside <07:00 quiet hours); briefing at 07:30 AM (outside quiet hours)
+      final classes = NotificationEngine.buildUpcomingClassReminders(
+        timetable: tt,
+        attendanceCourses: const [],
+        prefs: prefs,
+        nowMs: earlyMorningMs,
+      );
+      expect(classes.isNotEmpty, true);
+
+      // Move quiet hours end to 08:00 -> both 07:00 class reminder and 07:30 briefing suppressed
+      final suppressedPrefs = prefs.copyWith(quietHoursEnd: '08:00');
+      expect(
+        NotificationEngine.buildUpcomingClassReminders(
+          timetable: tt,
+          attendanceCourses: const [],
+          prefs: suppressedPrefs,
+          nowMs: earlyMorningMs,
+        ),
+        isEmpty,
+      );
+      expect(
+        NotificationEngine.buildDailyBriefingReminders(
+          timetable: tt,
+          prefs: suppressedPrefs,
+          nowMs: earlyMorningMs,
+        ),
+        isEmpty,
+      );
+      final briefings = NotificationEngine.buildDailyBriefingReminders(
+        timetable: tt,
+        prefs: prefs,
+        nowMs: earlyMorningMs,
+      );
+      expect(briefings.isNotEmpty, true);
+      expect(briefings.first.targetView, 'overview');
+    });
+
+    test('NavHistoryStack retains Fee Structure subTab and SeatingController excludes cancelled exams', () {
+      final stack = NavHistoryStack();
+      stack.push(const NavHistoryEntry(tabId: 'payments', subTab: 0));
+      stack.push(const NavHistoryEntry(tabId: 'payments', subTab: 1));
+      expect(stack.entries.length, 3);
+      expect(stack.current.subTab, 1);
+
+      final todayIso = IstClock.parts(DateTime.now().millisecondsSinceEpoch).dateIso;
+      final summary = SeatingController.summarize([
+        SeatRecord(refId: '1', courseCode: 'C1', examDate: todayIso, examSlot: 'AM', roomNo: 'R1', examType: 'Mid', cancelled: true),
+        SeatRecord(refId: '2', courseCode: 'C2', examDate: todayIso, examSlot: 'PM', roomNo: 'R2', examType: 'Mid', cancelled: false),
+      ]);
+      expect(summary.today, 1);
+      expect(summary.total, 2);
+      expect(summary.nearest?.courseCode, 'C2');
     });
   });
 }

@@ -14,6 +14,7 @@ import 'package:klattendly/core/storage/app_database.dart';
 import 'package:klattendly/core/storage/encrypted_cookie_storage.dart';
 import 'package:klattendly/core/storage/offline_cipher.dart';
 import 'package:klattendly/core/storage/secure_store.dart';
+import 'package:klattendly/features/auth/domain/auth_models.dart';
 
 class _FakeHttpAdapter implements HttpClientAdapter {
   _FakeHttpAdapter(this.handler);
@@ -307,6 +308,71 @@ void main() {
       final semIdx = IstClock.resolvePreferredSemesterIndex(sems, dec2026Ms);
       expect(years[yrIdx], '2026-2027');
       expect(sems[semIdx], 'Odd Sem');
+    });
+
+    test('AuthSession.activeStudentId clears on logout even when Remember Login preserves ID', () {
+      const authed = AuthSession.authenticated(studentId: '2400030199', csrfToken: 'c1');
+      expect(authed.activeStudentId, '2400030199');
+
+      const unauthedRemembered = AuthSession.unauthenticated(
+        rememberedStudentId: '2400030199',
+        hasOfflineSnapshot: true,
+      );
+      expect(unauthedRemembered.rememberedStudentId, '2400030199');
+      expect(unauthedRemembered.activeStudentId, '');
+    });
+
+    test('OfflineCipher deduplicates concurrent first-time key generation & EncryptedCookieStorage index stays consistent', () async {
+      final store = SecureStore(backend: InMemorySecureStorageBackend());
+      final cipher = OfflineCipher(store);
+
+      // Fire 6 concurrent encryptions on cold key state
+      final sealedList = await Future.wait(
+        List.generate(6, (i) => cipher.encryptString('payload-$i', aad: 'aad-$i')),
+      );
+      await cipher.clearCachedKey();
+      for (var i = 0; i < 6; i++) {
+        expect(await cipher.decryptString(sealedList[i], aad: 'aad-$i'), 'payload-$i');
+      }
+
+      // Concurrent cookie writes + deleteAll leaves zero tracked cookies
+      final jarStorage = EncryptedCookieStorage(store, cipher);
+      await Future.wait([
+        jarStorage.write('k1', 'v1'),
+        jarStorage.write('k2', 'v2'),
+        jarStorage.write('k3', 'v3'),
+      ]);
+      await jarStorage.deleteAll(const []);
+      expect(await jarStorage.read('k1'), isNull);
+      expect(await jarStorage.read('k2'), isNull);
+      expect(await jarStorage.read('k3'), isNull);
+    });
+
+    test('AttendlyApiClient retries transient GET 503 once when maxRetries >= 1', () async {
+      var attempts = 0;
+      final adapter = _FakeHttpAdapter((opts) async {
+        attempts++;
+        if (attempts == 1) {
+          return ResponseBody.fromString(
+            jsonEncode({'error': 'Overloaded', 'code': 'UPSTREAM_503'}),
+            503,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        return ResponseBody.fromString(
+          jsonEncode({'ok': true}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      });
+      final api = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: adapter);
+      final res = await api.getJson('/api/erp/terms', maxRetries: 1);
+      expect(res['ok'], true);
+      expect(attempts, 2);
     });
   });
 }

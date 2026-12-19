@@ -299,3 +299,70 @@ test('server HTML parsers use cheerio/slim (no full parse5 cheerio import) and f
   const slimMs = performance.now() - t1;
   assert.ok(slimMs <= fullMs * 1.5, `Expected slim <= full range; slim=${slimMs} full=${fullMs}`);
 });
+
+test('half-open circuit probe does not lock up when concurrency slot rejects SERVICE_BUSY', async () => {
+  resetUpstreamResilienceForTest();
+  configureUpstreamResilience({
+    circuitFailureThreshold: 1,
+    circuitCooldownMs: 25,
+    maxConcurrent: 2,
+    maxQueue: 0,
+    globalPerSecond: 100,
+    perUserPerMinute: 100,
+  });
+
+  // Occupy one slot while a second request fails with 500 and trips the circuit.
+  let unblockSlow = () => {};
+  const holdSlow = new Promise((r) => {
+    unblockSlow = r;
+  });
+  const slowHolder = executeWithUpstreamResilience({
+    actorKey: 'uSlow',
+    method: 'GET',
+    perform: async () => {
+      await holdSlow;
+      return new Response('ok', { status: 200 });
+    },
+  });
+  await new Promise((r) => setTimeout(r, 5));
+
+  const tripRes = await executeWithUpstreamResilience({
+    actorKey: 'uTrip',
+    method: 'POST',
+    perform: async () => new Response('err', { status: 500 }),
+  });
+  assert.equal(tripRes.status, 500);
+
+  // Lower maxConcurrent to 1 while slowHolder still holds 1 slot (preserving 25ms cooldown),
+  // then wait for cooldown expiry so the next call enters half-open and hits SERVICE_BUSY.
+  configureUpstreamResilience({
+    circuitFailureThreshold: 1,
+    circuitCooldownMs: 25,
+    maxConcurrent: 1,
+    maxQueue: 0,
+    globalPerSecond: 100,
+    perUserPerMinute: 100,
+  });
+  await new Promise((r) => setTimeout(r, 40));
+
+  await assert.rejects(
+    executeWithUpstreamResilience({
+      actorKey: 'uProbeBusy',
+      method: 'GET',
+      perform: async () => new Response('should-not-run', { status: 200 }),
+    }),
+    (err) => err instanceof UpstreamResilienceError && err.code === 'SERVICE_BUSY',
+  );
+
+  // Release the slow slot; subsequent half-open probe must be allowed and close the circuit.
+  unblockSlow();
+  const slowRes = await slowHolder;
+  assert.equal(slowRes.status, 200);
+
+  const followUp = await executeWithUpstreamResilience({
+    actorKey: 'uFollow',
+    method: 'GET',
+    perform: async () => new Response('ok', { status: 200 }),
+  });
+  assert.equal(followUp.status, 200);
+});

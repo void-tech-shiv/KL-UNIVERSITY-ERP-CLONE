@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { fail, getERPState, setERPState, testingEnabled, upstream } from '../../../../../lib/server/erp';
+import { fail, getERPState, setERPState, testingEnabled, upstream, UpstreamResilienceError } from '../../../../../lib/server/erp';
 import {
   INTERNAL_MARKS_PATH,
   InternalMarksUpstreamError,
@@ -65,6 +65,15 @@ export async function GET(request: NextRequest) {
       { headers: PRIVATE_HEADERS },
     );
   } catch (error) {
+    if (error instanceof UpstreamResilienceError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        {
+          status: error.status,
+          headers: { ...PRIVATE_HEADERS, 'Retry-After': String(error.retryAfterSec) },
+        },
+      );
+    }
     if (error instanceof InternalMarksUpstreamError) {
       return NextResponse.json(
         { error: error.message, code: error.code },
@@ -80,7 +89,7 @@ export async function GET(request: NextRequest) {
             : 'Could not load academic terms for Course Internals.',
         code: transport === 'timeout' ? 'IM_TIMEOUT' : 'IM_UPSTREAM_ERROR',
       },
-      { status: 502, headers: PRIVATE_HEADERS },
+      { status: transport === 'timeout' ? 504 : 502, headers: PRIVATE_HEADERS },
     );
   }
 }

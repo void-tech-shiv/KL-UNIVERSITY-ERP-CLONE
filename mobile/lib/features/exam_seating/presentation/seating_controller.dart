@@ -98,6 +98,7 @@ class SeatingController extends StateNotifier<SeatingState> {
       final res = await _ref
           .read(seatingRepositoryProvider)
           .fetchSeating(forceRefresh: forceRefresh);
+      if (!mounted) return;
       state = state.copyWith(
         loading: false,
         report: res.value,
@@ -105,6 +106,7 @@ class SeatingController extends StateNotifier<SeatingState> {
         isOfflineStale: res.isStale,
       );
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(loading: false, error: e);
     }
   }
@@ -120,6 +122,7 @@ class SeatingController extends StateNotifier<SeatingState> {
     SeatRecord? nearest;
 
     for (final r in records) {
+      if (r.cancelled) continue;
       final cat = r.dateCategory;
       if (cat == ExamDateCategory.today) {
         today++;

@@ -95,6 +95,23 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Welcome,'), findsOneWidget);
-    expect(find.byType(NavigationBar), findsOneWidget);
+    for (final label in const [
+      'Overview',
+      'Timetable',
+      'Attendance',
+      'Bunk Planner',
+      'Exam Seating',
+      'More',
+    ]) {
+      expect(find.text(label), findsWidgets);
+    }
+
+    // Open navigation drawer and verify clean logout resets back to Student Sign In
+    await tester.tap(find.byTooltip('Open workspace navigation'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Logout'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Student Sign In'), findsOneWidget);
   });
 }

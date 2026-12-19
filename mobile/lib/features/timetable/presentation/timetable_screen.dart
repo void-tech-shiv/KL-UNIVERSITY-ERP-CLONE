@@ -23,15 +23,19 @@ class TimetableScreen extends ConsumerStatefulWidget {
 
 class _TimetableScreenState extends ConsumerState<TimetableScreen>
     with AutomaticKeepAliveClientMixin {
+  TimetableReport? _lastNotifReport;
+
   @override
   bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
-    Future.microtask(
-      () => ref.read(timetableControllerProvider.notifier).ensureLoaded(),
-    );
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(timetableControllerProvider.notifier).ensureLoaded();
+      }
+    });
   }
 
   @override
@@ -42,10 +46,13 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen>
     final ctrl = ref.read(timetableControllerProvider.notifier);
     final attCourses = ref.watch(attendanceControllerProvider).report?.courses ?? const [];
 
-    if (state.report != null) {
+    if (state.report != null && !identical(_lastNotifReport, state.report)) {
+      _lastNotifReport = state.report;
+      final ttReport = state.report;
       Future.microtask(() {
+        if (!mounted) return;
         ref.read(notificationsControllerProvider.notifier).syncFromAcademicData(
-              timetable: state.report,
+              timetable: ttReport,
               attendanceCourses: attCourses,
             );
       });
@@ -100,6 +107,7 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen>
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('tt_yr_${state.selectedYearValue}'),
                           initialValue: state.selectedYearValue.isEmpty
                               ? null
                               : state.selectedYearValue,
@@ -129,6 +137,7 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen>
                       const SizedBox(width: 8),
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('tt_sem_${state.selectedSemesterValue}'),
                           initialValue: state.selectedSemesterValue.isEmpty
                               ? null
                               : state.selectedSemesterValue,

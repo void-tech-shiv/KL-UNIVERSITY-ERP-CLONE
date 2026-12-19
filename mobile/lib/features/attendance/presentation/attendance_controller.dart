@@ -1,7 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/domain/academic_session_engine.dart';
 import '../../../core/domain/ist_clock.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../academic_session/presentation/academic_session_controller.dart';
 import '../../auth/presentation/auth_controller.dart';
@@ -86,6 +88,13 @@ class AttendanceController extends StateNotifier<AttendanceState> {
 
   final Ref _ref;
   bool _initialized = false;
+  CancelToken? _reportCancelToken;
+
+  @override
+  void dispose() {
+    _reportCancelToken?.cancel();
+    super.dispose();
+  }
 
   Future<void> ensureLoaded({bool forceRefresh = false}) async {
     if (_initialized && !forceRefresh && state.report != null) return;
@@ -172,6 +181,9 @@ class AttendanceController extends StateNotifier<AttendanceState> {
     bool forceRefresh = false,
   }) async {
     final repo = _ref.read(attendanceRepositoryProvider);
+    _reportCancelToken?.cancel();
+    final token = CancelToken();
+    _reportCancelToken = token;
     state = state.copyWith(
       loadingReport: true,
       selectedYear: academicYear,
@@ -183,7 +195,9 @@ class AttendanceController extends StateNotifier<AttendanceState> {
         academicYear: academicYear,
         semester: semester,
         forceRefresh: forceRefresh,
+        cancelToken: token,
       );
+      if (!mounted || token.isCancelled || _reportCancelToken != token) return;
       state = state.copyWith(
         loadingReport: false,
         report: res.value,
@@ -191,6 +205,8 @@ class AttendanceController extends StateNotifier<AttendanceState> {
         isOfflineStale: res.isStale,
       );
     } catch (e) {
+      if (!mounted || token.isCancelled || _reportCancelToken != token) return;
+      if (e is ApiException && e.kind == ApiErrorKind.cancelled) return;
       state = state.copyWith(loadingReport: false, error: e);
     }
   }
