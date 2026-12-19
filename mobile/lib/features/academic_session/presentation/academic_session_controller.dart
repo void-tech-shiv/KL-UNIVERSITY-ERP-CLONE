@@ -20,6 +20,19 @@ final academicCalendarRepositoryProvider = Provider<AcademicCalendarRepository>(
 class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> {
   AcademicSessionController(this._ref) : super(null) {
     _calendar = AcademicCalendarRepository.defaultBundledCalendarSync();
+    _ref.listen<String>(
+      settingsControllerProvider.select(
+        (s) =>
+            '${s.academicSessionAuto}|${s.currentYear}|${s.currentSemester}|${s.programmeId}',
+      ),
+      (_, _) => recalculate(),
+    );
+    _ref.listen<String>(
+      profileControllerProvider.select(
+        (s) => '${s.profile?.admissionDate ?? ''}|${s.courses?.groups.length ?? 0}',
+      ),
+      (_, _) => recalculate(),
+    );
     recalculate();
     _initialize();
   }
@@ -179,9 +192,5 @@ class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> 
 final academicSessionProvider =
     StateNotifierProvider<AcademicSessionController, ResolvedAcademicSession?>((ref) {
   ref.watch(authControllerProvider.select((s) => s.activeStudentId));
-  ref.watch(settingsControllerProvider.select((s) =>
-      '${s.academicSessionAuto}|${s.currentYear}|${s.currentSemester}|${s.programmeId}'));
-  ref.watch(profileControllerProvider.select((s) =>
-      '${s.profile?.admissionDate ?? ''}|${s.courses?.groups.length ?? 0}'));
   return AcademicSessionController(ref);
 });

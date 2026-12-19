@@ -81,6 +81,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
           color: c.cardBg,
           child: TabBar(
             controller: _tabCtrl,
+            onTap: (idx) {
+              widget.onSubTabChanged?.call(idx);
+              final ctrl = ref.read(profileControllerProvider.notifier);
+              if (idx == 0) ctrl.loadOverview();
+              if (idx == 1) ctrl.loadDiscipline();
+              if (idx == 2) ctrl.loadCourses();
+            },
             labelColor: c.accent,
             unselectedLabelColor: c.textSecondary,
             indicatorColor: c.accent,
@@ -349,11 +356,10 @@ class _ProfileCoursesTab extends ConsumerWidget {
 
     final report = state.courses;
     if (report == null) {
-      return const EmptyStateView(
-        icon: Icons.collections_bookmark_outlined,
-        title: 'Registered Courses Unavailable',
-        subtitle: 'Pull down to load your unified course registrations.',
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(profileControllerProvider.notifier).loadCourses();
+      });
+      return const SkeletonLoader(itemCount: 4, height: 112);
     }
 
     final groups = state.filteredGroups;
