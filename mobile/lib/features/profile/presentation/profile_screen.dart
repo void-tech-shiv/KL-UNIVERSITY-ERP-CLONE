@@ -6,6 +6,7 @@ import '../../../core/widgets/attendly_avatar.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/skeleton_loader.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../domain/profile_models.dart';
 import 'profile_controller.dart';
 
@@ -392,6 +393,8 @@ class _ProfileCoursesTab extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  const AcademicSessionPill(compact: true),
+                  const SizedBox(height: 8),
                   TextField(
                     decoration: const InputDecoration(
                       hintText: 'Search by code, subject, section, or faculty...',

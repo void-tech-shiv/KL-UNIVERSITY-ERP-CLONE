@@ -1,15 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_avatar.dart';
 import '../../../core/widgets/attendly_card.dart';
+import '../../academic_session/presentation/academic_session_controller.dart';
+import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../notifications/presentation/notifications_controller.dart';
 import '../../profile/presentation/profile_controller.dart';
 import '../domain/update_models.dart';
 import 'settings_controller.dart';
+import 'update_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -54,22 +56,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     return '$hh:$mm';
   }
 
-  Future<void> _launchUpdateUrl(String url) async {
-    if (!AppUpdateEvaluation.isApprovedDownloadUrl(url)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Blocked unverified APK download host.')),
-      );
-      return;
-    }
-    final uri = Uri.parse(url);
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final c = context.colors;
     final session = ref.watch(authControllerProvider);
+    final academicSession = ref.watch(academicSessionProvider);
+    final academicCtrl = ref.read(academicSessionProvider.notifier);
     final prefs = ref.watch(settingsControllerProvider);
     final ctrl = ref.read(settingsControllerProvider.notifier);
     final profile = ref.watch(profileControllerProvider).profile;
@@ -461,51 +454,161 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               Row(
                 children: [
                   Expanded(
-                    child: Text('App Updates', style: Theme.of(context).textTheme.titleMedium),
+                    child: Text('Academic Preferences', style: Theme.of(context).textTheme.titleMedium),
                   ),
                   TextButton.icon(
-                    onPressed: () => ref.read(updateControllerProvider.notifier).check(),
-                    icon: const Icon(Icons.refresh_rounded, size: 17),
-                    label: const Text('Check'),
+                    onPressed: () => showAcademicSessionSheet(context, ref),
+                    icon: const Icon(Icons.edit_calendar_outlined, size: 17),
+                    label: const Text('Change'),
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
+              if (academicCtrl.calendar != null && academicSession != null) ...[
+                DropdownButtonFormField<String>(
+                  key: ValueKey('set_prog_${academicSession.programme.programmeId}'),
+                  initialValue: academicSession.programme.programmeId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Academic Programme',
+                    isDense: true,
+                  ),
+                  items: academicCtrl.calendar!.programmes
+                      .map(
+                        (p) => DropdownMenuItem(
+                          value: p.id,
+                          child: Text(
+                            '${p.label}${p.cohort.isNotEmpty ? ' (${p.cohort})' : ''}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) academicCtrl.setProgramme(v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                _PrefKvRow(
+                  'Current Year of Study',
+                  academicSession.programme.hasGraduated
+                      ? '${academicSession.programme.yearOrdinalLabel} (Completed)'
+                      : academicSession.programme.yearOrdinalLabel,
+                ),
+                _PrefKvRow('Academic Year', academicSession.academicYear),
+                _PrefKvRow('Semester / Trimester', academicSession.displayTermLabel),
+                _PrefKvRow('Calendar Version', academicSession.calendarVersion),
+                if (academicSession.programme.needsUserConfirmation)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      academicSession.programme.reason,
+                      style: TextStyle(fontSize: 12, color: c.warning, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+              ],
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Automatic Academic Session'),
+                subtitle: const Text('Use official KL University calendar dates in Asia/Kolkata'),
+                value: prefs.academicSessionAuto,
+                onChanged: (v) async {
+                  if (v) {
+                    await academicCtrl.applyManualSession(
+                      academicYear: null,
+                      termLabel: null,
+                      resetToAutomatic: true,
+                    );
+                  } else {
+                    await showAcademicSessionSheet(context, ref);
+                  }
+                },
+              ),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    await academicCtrl.applyManualSession(
+                      academicYear: null,
+                      termLabel: null,
+                      resetToAutomatic: true,
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Academic session reset to automatic')),
+                    );
+                  },
+                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                  label: const Text('Reset to Automatic'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        AttendlyCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Application Updates', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 6),
               if (updateEval != null) ...[
-                Text(
-                  'Installed: v${updateEval.installedVersionName} (build ${updateEval.installedVersionCode})',
-                  style: Theme.of(context).textTheme.bodySmall,
+                _PrefKvRow(
+                  'Installed Version',
+                  'v${updateEval.installedVersionName} (build ${updateEval.installedVersionCode})',
+                ),
+                _PrefKvRow(
+                  'Release Channel',
+                  updateEval.releaseChannel.isNotEmpty
+                      ? '${updateEval.releaseChannel[0].toUpperCase()}${updateEval.releaseChannel.substring(1)}'
+                      : 'Stable',
                 ),
                 const SizedBox(height: 4),
                 Text(
                   updateEval.statusText,
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
-                    color: updateEval.updateAvailable ? c.accentDark : c.textPrimary,
+                    color: updateEval.state == UpdateCheckState.verificationFailed ||
+                            updateEval.state == UpdateCheckState.error
+                        ? c.danger
+                        : (updateEval.updateAvailable ? c.accentDark : c.textPrimary),
                   ),
                 ),
-                if (updateEval.updateAvailable && updateEval.downloadUrl != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'Latest: v${updateEval.availableVersionName} (build ${updateEval.availableVersionCode})',
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              ],
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Automatically Check for Updates'),
+                subtitle: const Text('Check once per startup session without blocking dashboard'),
+                value: prefs.autoCheckUpdates,
+                onChanged: (v) => ctrl.updatePrefs(prefs.copyWith(autoCheckUpdates: v)),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => ref.read(updateControllerProvider.notifier).check(),
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Check for Updates'),
+                    ),
                   ),
-                  if (updateEval.releaseNotes.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        updateEval.releaseNotes,
-                        style: Theme.of(context).textTheme.bodySmall,
+                  if (updateEval != null && updateEval.updateAvailable) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () => showUpdateAvailableBottomSheet(context),
+                        icon: const Icon(Icons.system_update_rounded, size: 18),
+                        label: Text(
+                          updateEval.state == UpdateCheckState.readyToInstall
+                              ? 'Install'
+                              : 'Update Now',
+                        ),
                       ),
                     ),
-                  const SizedBox(height: 8),
-                  FilledButton.icon(
-                    onPressed: () => _launchUpdateUrl(updateEval.downloadUrl!),
-                    icon: const Icon(Icons.download_rounded, size: 18),
-                    label: const Text('Download Verified Update APK'),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ],
           ),
         ),
@@ -522,6 +625,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           label: const Text('Logout & Clear Session Data'),
         ),
       ],
+    );
+  }
+}
+
+class _PrefKvRow extends StatelessWidget {
+  const _PrefKvRow(this.label, this.value);
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 12.5, color: c.textSecondary, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 3,
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

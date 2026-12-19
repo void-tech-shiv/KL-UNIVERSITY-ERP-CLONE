@@ -1,10 +1,12 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/domain/academic_session_engine.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/cached_repository_mixin.dart';
 import '../../../core/network/session_cache.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../academic_session/presentation/academic_session_controller.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../settings/presentation/settings_controller.dart';
 import '../../timetable/presentation/timetable_controller.dart';
@@ -250,24 +252,38 @@ class ProfileController extends StateNotifier<ProfileState> {
           .fetchAllCourses(forceRefresh: forceRefresh);
       final report = res.value;
       final prefs = _ref.read(settingsControllerProvider);
+      final resolved = _ref.read(academicSessionProvider);
+
+      final preferredYear = !prefs.academicSessionAuto && prefs.currentYear.isNotEmpty
+          ? prefs.currentYear
+          : (resolved?.academicYear ?? '');
+      final matchedYear = preferredYear.isNotEmpty
+          ? SmartAcademicSessionService.matchVerifiedErpYear(
+              academicYear: preferredYear,
+              availableErpYears: report.availableYears,
+            )
+          : null;
+
+      final matchedSem = resolved != null
+          ? SmartAcademicSessionService.matchVerifiedErpSemester(
+              session: resolved,
+              availableErpLabels: report.availableSemesters,
+            )
+          : null;
 
       final resolvedYear = state.allCoursesMode
           ? 'all'
-          : (prefs.currentYear.isNotEmpty &&
-                  report.availableYears.contains(prefs.currentYear))
-              ? prefs.currentYear
-              : (report.currentAcademicYear.isNotEmpty
+          : (matchedYear ??
+              (report.currentAcademicYear.isNotEmpty
                   ? report.currentAcademicYear
-                  : 'all');
+                  : 'all'));
 
       final resolvedSem = state.allCoursesMode
           ? 'all'
-          : (prefs.currentSemester.isNotEmpty &&
-                  report.availableSemesters.contains(prefs.currentSemester))
-              ? prefs.currentSemester
-              : (report.currentSemester.isNotEmpty
+          : (matchedSem ??
+              (report.currentSemester.isNotEmpty
                   ? report.currentSemester
-                  : 'all');
+                  : 'all'));
 
       state = state.copyWith(
         loadingCourses: false,
@@ -294,15 +310,25 @@ class ProfileController extends StateNotifier<ProfileState> {
   void showCurrentSemester() {
     final report = state.courses;
     final prefs = _ref.read(settingsControllerProvider);
-    final year = (prefs.currentYear.isNotEmpty &&
-            (report?.availableYears.contains(prefs.currentYear) ?? false))
+    final resolved = _ref.read(academicSessionProvider);
+    final preferredYear = !prefs.academicSessionAuto && prefs.currentYear.isNotEmpty
         ? prefs.currentYear
+        : (resolved?.academicYear ?? '');
+    final year = (report != null && preferredYear.isNotEmpty)
+        ? (SmartAcademicSessionService.matchVerifiedErpYear(
+              academicYear: preferredYear,
+              availableErpYears: report.availableYears,
+            ) ??
+            report.currentAcademicYear)
         : (report?.currentAcademicYear.isNotEmpty == true
             ? report!.currentAcademicYear
             : 'all');
-    final sem = (prefs.currentSemester.isNotEmpty &&
-            (report?.availableSemesters.contains(prefs.currentSemester) ?? false))
-        ? prefs.currentSemester
+    final sem = (report != null && resolved != null)
+        ? (SmartAcademicSessionService.matchVerifiedErpSemester(
+              session: resolved,
+              availableErpLabels: report.availableSemesters,
+            ) ??
+            report.currentSemester)
         : (report?.currentSemester.isNotEmpty == true
             ? report!.currentSemester
             : 'all');

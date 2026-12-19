@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/skeleton_loader.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../domain/internal_marks_models.dart';
 import 'internal_marks_controller.dart';
 
@@ -105,58 +106,64 @@ class _InternalMarksScreenState extends ConsumerState<InternalMarksScreen>
                 if (state.terms != null)
                   AttendlyCard(
                     padding: const EdgeInsets.all(12),
-                    child: Row(
+                    child: Column(
                       children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: state.selectedYear.isEmpty
-                                ? null
-                                : state.selectedYear,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Academic Year',
-                              isDense: true,
+                        const AcademicSessionPill(compact: true),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                initialValue: state.selectedYear.isEmpty
+                                    ? null
+                                    : state.selectedYear,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Academic Year',
+                                  isDense: true,
+                                ),
+                                items: state.terms!.years
+                                    .map((y) => DropdownMenuItem(
+                                          value: y.value,
+                                          child: Text(y.label, overflow: TextOverflow.ellipsis),
+                                        ))
+                                    .toList(),
+                                onChanged: state.loading
+                                    ? null
+                                    : (v) => ctrl.load(
+                                          year: v,
+                                          semester: state.selectedSemester,
+                                          forceRefresh: true,
+                                        ),
+                              ),
                             ),
-                            items: state.terms!.years
-                                .map((y) => DropdownMenuItem(
-                                      value: y.value,
-                                      child: Text(y.label, overflow: TextOverflow.ellipsis),
-                                    ))
-                                .toList(),
-                            onChanged: state.loading
-                                ? null
-                                : (v) => ctrl.load(
-                                      year: v,
-                                      semester: state.selectedSemester,
-                                      forceRefresh: true,
-                                    ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: state.selectedSemester.isEmpty
-                                ? null
-                                : state.selectedSemester,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Semester',
-                              isDense: true,
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                initialValue: state.selectedSemester.isEmpty
+                                    ? null
+                                    : state.selectedSemester,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Semester',
+                                  isDense: true,
+                                ),
+                                items: state.terms!.semesters
+                                    .map((s) => DropdownMenuItem(
+                                          value: s.value,
+                                          child: Text(s.label, overflow: TextOverflow.ellipsis),
+                                        ))
+                                    .toList(),
+                                onChanged: state.loading
+                                    ? null
+                                    : (v) => ctrl.load(
+                                          year: state.selectedYear,
+                                          semester: v,
+                                          forceRefresh: true,
+                                        ),
+                              ),
                             ),
-                            items: state.terms!.semesters
-                                .map((s) => DropdownMenuItem(
-                                      value: s.value,
-                                      child: Text(s.label, overflow: TextOverflow.ellipsis),
-                                    ))
-                                .toList(),
-                            onChanged: state.loading
-                                ? null
-                                : (v) => ctrl.load(
-                                      year: state.selectedYear,
-                                      semester: v,
-                                      forceRefresh: true,
-                                    ),
-                          ),
+                          ],
                         ),
                       ],
                     ),

@@ -16,6 +16,8 @@ import 'package:klattendly/features/exam_seating/presentation/exam_seating_scree
 import 'package:klattendly/features/fee_payments/presentation/fee_payments_screen.dart';
 import 'package:klattendly/features/profile/presentation/profile_controller.dart';
 import 'package:klattendly/features/profile/presentation/profile_screen.dart';
+import 'package:klattendly/features/settings/presentation/settings_screen.dart';
+import 'package:klattendly/features/settings/presentation/update_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 
 // Valid 1x1 PNG bytes
@@ -471,5 +473,61 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Retry Connection'), findsOneWidget);
     expect(find.text('Student Sign In'), findsNothing);
+  });
+
+  testWidgets('Academic Session Selector & Settings & Update Bottom Sheet render cleanly on 360dp',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final adapter = _MockBackendAdapter()..loggedIn = true;
+    final store = SecureStore(backend: InMemorySecureStorageBackend());
+    final api = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: adapter);
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() => db.close());
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          appDatabaseProvider.overrideWithValue(db),
+          secureStoreProvider.overrideWithValue(store),
+        ],
+        child: const KLAttendlyApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Tap Academic Session Pill on Overview to open selector bottom sheet
+    await tester.ensureVisible(find.textContaining('2026-2027 |').first);
+    await tester.tap(find.textContaining('2026-2027 |').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Reset to Current Session'), findsOneWidget);
+    expect(find.text('Apply'), findsOneWidget);
+
+    await tester.tap(find.text('Reset to Current Session'));
+    await tester.pumpAndSettle();
+
+    // Open More -> Settings and verify Academic Preferences + Application Updates
+    await tester.tap(find.text('More').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+    final settingsScroll = find
+        .descendant(
+          of: find.byType(SettingsScreen),
+          matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down),
+        )
+        .first;
+    await tester.scrollUntilVisible(find.text('Academic Preferences'), 180, scrollable: settingsScroll);
+    expect(find.text('Academic Preferences'), findsOneWidget);
+    expect(find.text('Reset to Automatic'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Application Updates'), 180, scrollable: settingsScroll);
+    expect(find.text('Application Updates'), findsOneWidget);
+    expect(find.byType(NativeUpdateBottomSheet), findsNothing);
   });
 }

@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/domain/academic_session_engine.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../academic_session/presentation/academic_session_controller.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../settings/presentation/settings_controller.dart';
 import '../../timetable/presentation/timetable_controller.dart';
@@ -98,20 +100,40 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
       }
 
       final prefs = _ref.read(settingsControllerProvider);
+      final sessionCtrl = _ref.read(academicSessionProvider.notifier);
+      sessionCtrl.registerErpTermOptions(
+        years: terms.years.map((y) => y.label).toList(growable: false),
+        semesters: terms.semesters.map((s) => s.label).toList(growable: false),
+      );
+      final resolved = _ref.read(academicSessionProvider);
+
       var targetYear = year ?? state.selectedYear;
-      if (targetYear.isEmpty && prefs.currentYear.isNotEmpty) {
+      if (targetYear.isEmpty && !prefs.academicSessionAuto && prefs.currentYear.isNotEmpty) {
         targetYear = terms.years
                 .where((y) => y.label == prefs.currentYear || y.value == prefs.currentYear)
                 .map((y) => y.value)
                 .firstOrNull ??
             '';
       }
+      if (targetYear.isEmpty && resolved != null) {
+        final matchedYear = SmartAcademicSessionService.matchVerifiedErpYear(
+          academicYear: resolved.academicYear,
+          availableErpYears: terms.years.map((y) => y.label).toList(growable: false),
+        );
+        if (matchedYear != null) {
+          targetYear = terms.years
+                  .where((y) => y.label == matchedYear)
+                  .map((y) => y.value)
+                  .firstOrNull ??
+              '';
+        }
+      }
       if (targetYear.isEmpty && terms.years.isNotEmpty) {
         targetYear = terms.years.first.value;
       }
 
       var targetSem = semester ?? state.selectedSemester;
-      if (targetSem.isEmpty && prefs.currentSemester.isNotEmpty) {
+      if (targetSem.isEmpty && !prefs.academicSessionAuto && prefs.currentSemester.isNotEmpty) {
         targetSem = terms.semesters
                 .where((s) =>
                     s.label.toLowerCase() == prefs.currentSemester.toLowerCase() ||
@@ -119,6 +141,19 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
                 .map((s) => s.value)
                 .firstOrNull ??
             '';
+      }
+      if (targetSem.isEmpty && resolved != null) {
+        final matchedSem = SmartAcademicSessionService.matchVerifiedErpSemester(
+          session: resolved,
+          availableErpLabels: terms.semesters.map((s) => s.label).toList(growable: false),
+        );
+        if (matchedSem != null) {
+          targetSem = terms.semesters
+                  .where((s) => s.label == matchedSem)
+                  .map((s) => s.value)
+                  .firstOrNull ??
+              '';
+        }
       }
       if (targetSem.isEmpty && terms.semesters.isNotEmpty) {
         targetSem = terms.semesters.first.value;
@@ -185,6 +220,33 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
       detailsByToken: nextDetails,
       loadingTokens: nextLoading,
     );
+  }
+
+  Future<void> applyGlobalAcademicSession() async {
+    final terms = state.terms;
+    final resolved = _ref.read(academicSessionProvider);
+    if (terms == null || resolved == null) return;
+    final matchedYear = SmartAcademicSessionService.matchVerifiedErpYear(
+      academicYear: resolved.academicYear,
+      availableErpYears: terms.years.map((y) => y.label).toList(growable: false),
+    );
+    final matchedSem = SmartAcademicSessionService.matchVerifiedErpSemester(
+      session: resolved,
+      availableErpLabels: terms.semesters.map((s) => s.label).toList(growable: false),
+    );
+    final yVal = terms.years
+            .where((y) => y.label == matchedYear)
+            .map((y) => y.value)
+            .firstOrNull ??
+        terms.years.firstOrNull?.value;
+    final sVal = terms.semesters
+            .where((s) => s.label == matchedSem)
+            .map((s) => s.value)
+            .firstOrNull ??
+        terms.semesters.firstOrNull?.value;
+    if (yVal == null || sVal == null) return;
+    if (yVal == state.selectedYear && sVal == state.selectedSemester) return;
+    await load(year: yVal, semester: sVal);
   }
 
   void setSearch(String q) => state = state.copyWith(search: q);

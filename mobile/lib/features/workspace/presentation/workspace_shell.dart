@@ -7,6 +7,7 @@ import '../../../core/router/nav_history.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_avatar.dart';
 import '../../../core/widgets/attendly_card.dart';
+import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../../attendance/presentation/attendance_screen.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../bunk_planner/presentation/bunk_planner_screen.dart';
@@ -19,8 +20,10 @@ import '../../notifications/presentation/notifications_controller.dart';
 import '../../overview/presentation/overview_screen.dart';
 import '../../profile/presentation/profile_controller.dart';
 import '../../profile/presentation/profile_screen.dart';
+import '../../settings/domain/update_models.dart';
 import '../../settings/presentation/settings_controller.dart';
 import '../../settings/presentation/settings_screen.dart';
+import '../../settings/presentation/update_sheet.dart';
 import '../../timetable/presentation/timetable_screen.dart';
 
 class WorkspaceShell extends ConsumerStatefulWidget {
@@ -52,12 +55,24 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     }
     _pageCtrl = PageController(initialPage: _currentIndex);
 
-    Future.microtask(() {
-      ref.read(localNotificationServiceProvider).initialize(
+    Future.microtask(() async {
+      await ref.read(localNotificationServiceProvider).initialize(
             onTap: (target) {
               if (mounted) _navigateToTab(target);
             },
           );
+      if (!mounted) return;
+      final session = ref.read(authControllerProvider);
+      if (session.isAuthenticated) {
+        final updateCtrl = ref.read(updateControllerProvider.notifier);
+        final eval = await updateCtrl.checkOnStartupOnce();
+        if (mounted &&
+            eval != null &&
+            eval.state == UpdateCheckState.available &&
+            updateCtrl.shouldPresentPromptFor(eval)) {
+          await showUpdateAvailableBottomSheet(context);
+        }
+      }
     });
   }
 
@@ -612,38 +627,44 @@ class _WorkspaceDrawer extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-              child: Row(
+              child: Column(
                 children: [
-                  AttendlyAvatar(
-                    photoUrl: photoUrl,
-                    displayName: displayName,
-                    size: 46,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
-                          ),
+                  Row(
+                    children: [
+                      AttendlyAvatar(
+                        photoUrl: photoUrl,
+                        displayName: displayName,
+                        size: 46,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
+                            ),
+                            Text(
+                              'ID $maskedId',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.75),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          'ID $maskedId',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.75),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
+                  const SizedBox(height: 10),
+                  const AcademicSessionPill(compact: true, onDark: true),
                 ],
               ),
             ),

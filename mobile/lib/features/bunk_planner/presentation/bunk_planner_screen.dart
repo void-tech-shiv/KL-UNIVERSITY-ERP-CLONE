@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/skeleton_loader.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../../attendance/presentation/attendance_controller.dart';
 import '../../timetable/presentation/timetable_controller.dart';
 import '../domain/bunk_planner_models.dart';
@@ -95,6 +96,10 @@ class _BunkPlannerScreenState extends ConsumerState<BunkPlannerScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 96),
       children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 10),
+          child: AcademicSessionPill(compact: true),
+        ),
         AttendlyCard(
           padding: const EdgeInsets.all(14),
           child: Column(
