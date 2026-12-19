@@ -4,15 +4,52 @@ import 'outpass_models.dart';
 class OutpassEngine {
   OutpassEngine._();
 
+  static const String noValidReturnTimeMessage =
+      'No valid same-day return time is available.';
+
+  static String formatMinutes24h(int totalMinutes) {
+    final norm = ((totalMinutes % 1440) + 1440) % 1440;
+    final h = norm ~/ 60;
+    final m = norm % 60;
+    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+  }
+
+  static String formatTime24h(String? raw) {
+    final clean = (raw ?? '').trim();
+    if (clean.isEmpty) return '';
+    final mins = IstClock.parseClockTimeMinutes(clean);
+    if (mins != null) return formatMinutes24h(mins);
+    return clean;
+  }
+
+  static String formatDateTime24h(String? raw) {
+    final clean = (raw ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (clean.isEmpty) return '';
+    final dtMatch = RegExp(r'^(.*?)\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)$',
+            caseSensitive: false)
+        .firstMatch(clean);
+    if (dtMatch != null) {
+      final mins = IstClock.parseClockTimeMinutes(dtMatch.group(2)!);
+      if (mins != null) {
+        return '${dtMatch.group(1)!.trim()} ${formatMinutes24h(mins)}';
+      }
+    }
+    final mins = IstClock.parseClockTimeMinutes(clean);
+    if (mins != null) return formatMinutes24h(mins);
+    return clean;
+  }
+
   static List<OutpassTimeSlot> generateThirtyMinuteSlots({
-    int startHour = 6,
-    int endHour = 22,
+    int startHour = 0,
+    int endHour = 23,
+    int endMinute = 30,
   }) {
+    final maxMins = (endHour * 60 + endMinute).clamp(0, 1410);
     final slots = <OutpassTimeSlot>[];
-    for (var mins = startHour * 60; mins <= endHour * 60; mins += 30) {
+    for (var mins = startHour * 60; mins <= maxMins; mins += 30) {
       slots.add(OutpassTimeSlot(
         minutes: mins,
-        label: IstClock.formatMinutes12h(mins),
+        label: formatMinutes24h(mins),
       ));
     }
     return slots;
@@ -22,17 +59,25 @@ class OutpassEngine {
     String selectedDateIso, {
     int? nowMs,
   }) {
-    final all = generateThirtyMinuteSlots(startHour: 6, endHour: 22);
-    final todayIso = IstClock.parts(nowMs).dateIso;
-    if (selectedDateIso != todayIso) return all;
-    final nowMins = IstClock.parts(nowMs).totalMinutes;
-    return all.where((s) => s.minutes >= nowMins).toList(growable: false);
+    return generateThirtyMinuteSlots(startHour: 0, endHour: 23, endMinute: 30);
   }
 
   static List<OutpassTimeSlot> availableReturnSlots(int outMinutes) {
-    return generateThirtyMinuteSlots(startHour: 6, endHour: 23)
-        .where((s) => s.minutes > outMinutes)
+    if (outMinutes < 0 || outMinutes >= 1410) return const [];
+    return generateThirtyMinuteSlots(startHour: 0, endHour: 23, endMinute: 30)
+        .where((s) => s.minutes >= outMinutes + 30)
         .toList(growable: false);
+  }
+
+  static String resolveReturnTimeAfterOutChange(
+    String newOutTime,
+    String currentInTime,
+  ) {
+    final outMins = IstClock.parseClockTimeMinutes(newOutTime);
+    if (outMins == null || outMins >= 1410) return '';
+    final inMins = IstClock.parseClockTimeMinutes(currentInTime);
+    if (inMins == null || inMins < outMins + 30 || inMins > 1410) return '';
+    return formatMinutes24h(inMins);
   }
 
   static String? formatDurationMinutes(int? totalMinutes) {
@@ -139,10 +184,14 @@ class OutpassEngine {
     }
 
     final inMins = IstClock.parseClockTimeMinutes(inTime);
-    if (inMins == null) {
+    if (outMins != null && outMins >= 1410) {
+      errors['inTime'] = noValidReturnTimeMessage;
+    } else if (inMins == null) {
       errors['inTime'] = 'Select a valid return time.';
     } else if (outMins != null && inMins <= outMins) {
-      errors['inTime'] = 'Return time must be strictly after departure time.';
+      errors['inTime'] = 'Return time must be at least 30 minutes after Out Time.';
+    } else if (outMins != null && inMins < outMins + 30) {
+      errors['inTime'] = 'Minimum outing duration is 30 minutes.';
     }
 
     final trimmedReason = reason.trim();
@@ -153,7 +202,7 @@ class OutpassEngine {
     }
 
     final durationMinutes =
-        (outMins != null && inMins != null && inMins > outMins) ? (inMins - outMins) : null;
+        (outMins != null && inMins != null && inMins >= outMins + 30) ? (inMins - outMins) : null;
     return (
       valid: errors.isEmpty,
       errors: errors,

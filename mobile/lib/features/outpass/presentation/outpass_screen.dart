@@ -168,7 +168,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
             if (slots.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(20),
-                child: Text('No slots available for the selected time.'),
+                child: Text(OutpassEngine.noValidReturnTimeMessage),
               )
             else
               Flexible(
@@ -544,7 +544,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Out: ${activePass.outTime ?? '—'}  |  In: ${activePass.inTime ?? '—'}',
+                  'Out: ${OutpassEngine.formatTime24h(activePass.outTime).isNotEmpty ? OutpassEngine.formatTime24h(activePass.outTime) : '—'}  |  In: ${OutpassEngine.formatTime24h(activePass.inTime).isNotEmpty ? OutpassEngine.formatTime24h(activePass.inTime) : '—'}',
                   style: TextStyle(fontSize: 12.5, color: c.mintInk),
                 ),
                 const SizedBox(height: 6),
@@ -701,7 +701,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => _showSlotPicker(
-                      title: 'Select Departure Time (IST)',
+                      title: 'Select Out Time (24h IST)',
                       slots: depSlots,
                       current: state.hourlyOutTime,
                       onSelected: ctrl.setHourlyOutTime,
@@ -709,31 +709,41 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                     child: Text(
                       state.hourlyOutTime.isEmpty
                           ? 'Out Time'
-                          : 'Out: ${state.hourlyOutTime}',
+                          : 'Out: ${OutpassEngine.formatTime24h(state.hourlyOutTime)}',
                     ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: state.hourlyOutTime.isEmpty
+                    onPressed: state.hourlyOutTime.isEmpty || retSlots.isEmpty
                         ? null
                         : () => _showSlotPicker(
-                              title: 'Select Return Time (IST)',
+                              title: 'Select In Time (24h IST)',
                               slots: retSlots,
                               current: state.hourlyInTime,
                               onSelected: ctrl.setHourlyInTime,
                             ),
                     child: Text(
-                      state.hourlyInTime.isEmpty
-                          ? 'In Time'
-                          : 'In: ${state.hourlyInTime}',
+                      state.hourlyOutTime.isNotEmpty && retSlots.isEmpty
+                          ? 'No Return'
+                          : state.hourlyInTime.isEmpty
+                              ? 'In Time'
+                              : 'In: ${OutpassEngine.formatTime24h(state.hourlyInTime)}',
                     ),
                   ),
                 ),
               ],
             ),
-            if (_showHourlyValidation &&
+            if (state.hourlyOutTime.isNotEmpty && retSlots.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  OutpassEngine.noValidReturnTimeMessage,
+                  style: TextStyle(color: c.danger, fontSize: 12),
+                ),
+              )
+            else if (_showHourlyValidation &&
                 (validation.errors['outTime'] != null ||
                     validation.errors['inTime'] != null))
               Padding(
@@ -784,8 +794,8 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                         canContinue: state.dailyEligibility.canApply,
                         fields: [
                           MapEntry('Applied Date', IstClock.formatAcademicDateFull(state.appliedDateIso)),
-                          MapEntry('Out Time', state.hourlyOutTime),
-                          MapEntry('In Time', state.hourlyInTime),
+                          MapEntry('Out Time', OutpassEngine.formatTime24h(state.hourlyOutTime)),
+                          MapEntry('In Time', OutpassEngine.formatTime24h(state.hourlyInTime)),
                           MapEntry('Duration', validation.durationLabel ?? '—'),
                           MapEntry('Reason', state.hourlyReason.trim()),
                           MapEntry(
@@ -849,12 +859,12 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => _showSlotPicker(
-                      title: 'Departure Time (IST)',
+                      title: 'Departure Time (24h IST)',
                       slots: OutpassEngine.availableDepartureSlots(state.multiDepDateIso),
                       current: state.multiDepTime,
                       onSelected: ctrl.setMultiDepTime,
                     ),
-                    child: Text(state.multiDepTime),
+                    child: Text(OutpassEngine.formatTime24h(state.multiDepTime)),
                   ),
                 ),
               ],
@@ -875,12 +885,12 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => _showSlotPicker(
-                      title: 'Return Time (IST)',
+                      title: 'Return Time (24h IST)',
                       slots: OutpassEngine.generateThirtyMinuteSlots(),
                       current: state.multiRetTime,
                       onSelected: ctrl.setMultiRetTime,
                     ),
-                    child: Text(state.multiRetTime),
+                    child: Text(OutpassEngine.formatTime24h(state.multiRetTime)),
                   ),
                 ),
               ],
@@ -923,11 +933,11 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                         fields: [
                           MapEntry(
                             'Departure',
-                            '${IstClock.formatAcademicDateFull(state.multiDepDateIso)}, ${state.multiDepTime}',
+                            '${IstClock.formatAcademicDateFull(state.multiDepDateIso)}, ${OutpassEngine.formatTime24h(state.multiDepTime)}',
                           ),
                           MapEntry(
                             'Return',
-                            '${IstClock.formatAcademicDateFull(state.multiRetDateIso)}, ${state.multiRetTime}',
+                            '${IstClock.formatAcademicDateFull(state.multiRetDateIso)}, ${OutpassEngine.formatTime24h(state.multiRetTime)}',
                           ),
                           MapEntry('Calculated Duration', validation.durationLabel ?? '—'),
                           MapEntry('Reason', state.multiReason.trim()),
@@ -1071,7 +1081,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Out: ${req.outTime ?? '—'}   |   In: ${req.inTime ?? '—'}',
+                    'Out: ${OutpassEngine.formatTime24h(req.outTime).isNotEmpty ? OutpassEngine.formatTime24h(req.outTime) : '—'}   |   In: ${OutpassEngine.formatTime24h(req.inTime).isNotEmpty ? OutpassEngine.formatTime24h(req.inTime) : '—'}',
                     style: TextStyle(fontSize: 12.5, color: c.textSecondary),
                   ),
                   if (req.durationLabel != null) ...[
@@ -1179,8 +1189,18 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
           const SizedBox(height: 12),
           _DetailRow('Request Reference', req.requestId),
           _DetailRow('Outing Date', req.outingDate),
-          _DetailRow('Departure', req.outDateTime ?? req.outTime ?? 'Not provided'),
-          _DetailRow('Return', req.inDateTime ?? req.inTime ?? 'Not provided'),
+          _DetailRow(
+            'Departure',
+            OutpassEngine.formatDateTime24h(req.outDateTime ?? req.outTime).isNotEmpty
+                ? OutpassEngine.formatDateTime24h(req.outDateTime ?? req.outTime)
+                : 'Not provided',
+          ),
+          _DetailRow(
+            'Return',
+            OutpassEngine.formatDateTime24h(req.inDateTime ?? req.inTime).isNotEmpty
+                ? OutpassEngine.formatDateTime24h(req.inDateTime ?? req.inTime)
+                : 'Not provided',
+          ),
           _DetailRow('Duration', req.durationLabel ?? 'Not available'),
           _DetailRow('Reason', req.reason),
           _DetailRow('Warden Name', req.wardenName ?? 'Not assigned'),

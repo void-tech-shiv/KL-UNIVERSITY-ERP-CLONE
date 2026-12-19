@@ -15,6 +15,9 @@ export const ERP_OUTPASS_LIST_URL =
 export const DAILY_OUTPASS_LIMIT_MESSAGE =
   'You have already applied for an outpass for this day. Only one outpass request is permitted per day.';
 
+export const NO_VALID_RETURN_TIME_MESSAGE =
+  'No valid same-day return time is available.';
+
 const MONTH_INDEX = {
   jan: 1,
   january: 1,
@@ -192,31 +195,64 @@ export function parseOutpassDateTimeMs(dateOrDateTimeRaw, timeRaw = null) {
 /**
  * Generate available 30-minute time slots in Asia/Kolkata (default 06:00 AM - 10:00 PM).
  */
-export function generateThirtyMinuteSlots(startHour = 6, endHour = 22) {
+export function formatMinutes24h(totalMinutes) {
+  if (!Number.isFinite(totalMinutes)) return '';
+  const norm = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(norm / 60);
+  const m = norm % 60;
+  return `${pad2(h24)}:${pad2(m)}`;
+}
+
+export function formatOutpassTime24h(raw) {
+  const clean = cleanNullableOutpassText(raw);
+  if (!clean) return '';
+  const mins = parseClockTimeMinutes(clean);
+  if (mins !== null) return formatMinutes24h(mins);
+  return clean;
+}
+
+export function formatOutpassDateTime24h(raw) {
+  const clean = cleanNullableOutpassText(raw);
+  if (!clean) return '';
+  const dtMatch = clean.match(/^(.*?)\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)$/i);
+  if (dtMatch) {
+    const mins = parseClockTimeMinutes(dtMatch[2]);
+    if (mins !== null) return `${cleanOutpassText(dtMatch[1])} ${formatMinutes24h(mins)}`;
+  }
+  const mins = parseClockTimeMinutes(clean);
+  if (mins !== null) return formatMinutes24h(mins);
+  return clean;
+}
+
+export function generateThirtyMinuteSlots(startHour = 0, endHour = 23, endMinute = 30) {
+  const maxMins = Math.min(1410, endHour * 60 + endMinute);
   const slots = [];
-  for (let mins = startHour * 60; mins <= endHour * 60; mins += 30) {
+  for (let mins = startHour * 60; mins <= maxMins; mins += 30) {
+    const value24 = formatMinutes24h(mins);
     slots.push({
       minutes: mins,
-      label: formatMinutes12h(mins),
-      value24: `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`,
+      label: value24,
+      value24,
     });
   }
   return slots;
 }
 
-export function getAvailableDepartureSlots(selectedDateIso, nowMs = Date.now()) {
-  const all = generateThirtyMinuteSlots(6, 22);
-  const todayIso = getAcademicDateParts(nowMs).dateIso;
-  if (selectedDateIso !== todayIso) {
-    return all;
-  }
-  const nowMinutes = getAcademicDateParts(nowMs).totalMinutes;
-  return all.filter((s) => s.minutes >= nowMinutes);
+export function getAvailableDepartureSlots(_selectedDateIso = '', _nowMs = Date.now()) {
+  return generateThirtyMinuteSlots(0, 23, 30);
 }
 
 export function getAvailableReturnSlots(outMinutes) {
-  if (!Number.isFinite(outMinutes)) return [];
-  return generateThirtyMinuteSlots(6, 23).filter((s) => s.minutes > outMinutes);
+  if (!Number.isFinite(outMinutes) || outMinutes < 0 || outMinutes >= 1410) return [];
+  return generateThirtyMinuteSlots(0, 23, 30).filter((s) => s.minutes >= outMinutes + 30);
+}
+
+export function resolveReturnTimeAfterOutChange(newOutTime, currentInTime) {
+  const outMins = parseClockTimeMinutes(newOutTime);
+  if (outMins === null || outMins >= 1410) return '';
+  const inMins = parseClockTimeMinutes(currentInTime);
+  if (inMins === null || inMins < outMins + 30 || inMins > 1410) return '';
+  return formatMinutes24h(inMins);
 }
 
 export function formatDurationMinutes(totalMinutes) {
@@ -369,10 +405,14 @@ export function validateHourlyOutpassDraft(draft, nowMs = Date.now()) {
   }
 
   const inMins = parseClockTimeMinutes(draft?.inTime);
-  if (inMins === null) {
+  if (outMins !== null && outMins >= 1410) {
+    errors.inTime = NO_VALID_RETURN_TIME_MESSAGE;
+  } else if (inMins === null) {
     errors.inTime = 'Select a valid return time.';
   } else if (outMins !== null && inMins <= outMins) {
-    errors.inTime = 'Return time must be strictly after departure time.';
+    errors.inTime = 'Return time must be at least 30 minutes after Out Time.';
+  } else if (outMins !== null && inMins < outMins + 30) {
+    errors.inTime = 'Minimum outing duration is 30 minutes.';
   }
 
   const reason = cleanOutpassText(draft?.reason);
@@ -383,7 +423,7 @@ export function validateHourlyOutpassDraft(draft, nowMs = Date.now()) {
   }
 
   const durationMinutes =
-    outMins !== null && inMins !== null && inMins > outMins ? inMins - outMins : null;
+    outMins !== null && inMins !== null && inMins >= outMins + 30 ? inMins - outMins : null;
 
   return {
     valid: Object.keys(errors).length === 0,

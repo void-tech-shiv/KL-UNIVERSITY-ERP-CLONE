@@ -8,9 +8,14 @@ import {
   evaluateDailyOutpassEligibility,
   filterAndSortOutpassRequests,
   findCurrentlyValidApprovedOutpass,
+  formatOutpassDateTime24h,
+  formatOutpassTime24h,
+  generateThirtyMinuteSlots,
   getAvailableDepartureSlots,
   getAvailableReturnSlots,
   mergeOutpassPages,
+  NO_VALID_RETURN_TIME_MESSAGE,
+  resolveReturnTimeAfterOutChange,
   validateHourlyOutpassDraft,
   validateMultiDayOutpassDraft,
 } from '../lib/outpass_helpers_core.mjs';
@@ -134,33 +139,104 @@ test('confirmed ERP route constants match university specification exactly', () 
   );
 });
 
-test('hourly form validates 30-min slots, return > departure, reason, and meals in IST', () => {
-  // 10:15 IST on 2026-12-19
+test('hourly form validates complete 48 24h slots, >=30m dynamic return slots, and IST eligibility', () => {
+  // All 48 slots from 00:00 to 23:30 in 24-hour format
+  const allSlots = generateThirtyMinuteSlots();
+  assert.equal(allSlots.length, 48);
+  assert.equal(allSlots[0].label, '00:00');
+  assert.equal(allSlots[1].label, '00:30');
+  assert.equal(allSlots[46].label, '23:00');
+  assert.equal(allSlots[47].label, '23:30');
+  assert.ok(allSlots.every((s) => /^\d{2}:\d{2}$/.test(s.label) && s.label === s.value24));
+
+  // 10:15 IST on 2026-12-19: dropdown still presents all 48 official ERP slots
   const nowIst1015 = Date.UTC(2026, 11, 19, 4, 45);
   const depSlots = getAvailableDepartureSlots('2026-12-19', nowIst1015);
-  assert.equal(depSlots[0].label, '10:30 AM');
+  assert.equal(depSlots.length, 48);
+  assert.equal(depSlots[0].label, '00:00');
+  assert.equal(depSlots[depSlots.length - 1].label, '23:30');
 
-  const retSlots = getAvailableReturnSlots(12 * 60); // 12:00 PM
-  assert.equal(retSlots[0].label, '12:30 PM');
+  // Midnight (00:00) -> 00:30..23:30 (47 options)
+  const midnightRet = getAvailableReturnSlots(0);
+  assert.equal(midnightRet.length, 47);
+  assert.equal(midnightRet[0].label, '00:30');
+  assert.equal(midnightRet[midnightRet.length - 1].label, '23:30');
 
-  const invalid = validateHourlyOutpassDraft(
+  // Morning (08:00) -> 08:30..23:30 & Afternoon (15:00) -> 15:30..23:30
+  const morningRet = getAvailableReturnSlots(8 * 60);
+  assert.equal(morningRet[0].label, '08:30');
+  assert.equal(morningRet[morningRet.length - 1].label, '23:30');
+  const afternoonRet = getAvailableReturnSlots(15 * 60);
+  assert.equal(afternoonRet[0].label, '15:30');
+  assert.equal(afternoonRet[afternoonRet.length - 1].label, '23:30');
+
+  // Late-night boundary slots
+  assert.deepEqual(
+    getAvailableReturnSlots(22 * 60 + 30).map((s) => s.label),
+    ['23:00', '23:30'],
+  );
+  assert.deepEqual(
+    getAvailableReturnSlots(23 * 60).map((s) => s.label),
+    ['23:30'],
+  );
+  assert.deepEqual(getAvailableReturnSlots(23 * 60 + 30), []);
+
+  // Out Time change preserves valid In Time and resets invalid/equal/too-short In Time
+  assert.equal(resolveReturnTimeAfterOutChange('12:00', '17:00'), '17:00');
+  assert.equal(resolveReturnTimeAfterOutChange('17:00', '17:00'), '');
+  assert.equal(resolveReturnTimeAfterOutChange('17:00', '16:30'), '');
+  assert.equal(resolveReturnTimeAfterOutChange('23:30', '23:30'), '');
+
+  // Today IST still blocks past departure times during validation
+  const pastToday = validateHourlyOutpassDraft(
     {
       appliedDateIso: '2026-12-19',
-      outTime: '02:00 PM',
-      inTime: '01:00 PM',
-      reason: 'no',
+      outTime: '08:00',
+      inTime: '09:00',
+      reason: 'Early check',
     },
     nowIst1015,
   );
-  assert.equal(invalid.valid, false);
-  assert.ok(invalid.errors.inTime);
-  assert.ok(invalid.errors.reason);
+  assert.equal(pastToday.valid, false);
+  assert.ok(pastToday.errors.outTime);
+
+  // Equal, reversed, and < 30 min return times fail
+  for (const [outTime, inTime] of [
+    ['14:00', '14:00'],
+    ['14:00', '13:00'],
+    ['14:00', '14:15'],
+  ]) {
+    const res = validateHourlyOutpassDraft(
+      { appliedDateIso: '2026-12-20', outTime, inTime, reason: 'Valid reason' },
+      nowIst1015,
+    );
+    assert.equal(res.valid, false);
+    assert.ok(res.errors.inTime);
+    assert.equal(res.durationMinutes, null);
+  }
+
+  // Last slot 23:30 yields explicit no same-day return error
+  const lastSlot = validateHourlyOutpassDraft(
+    { appliedDateIso: '2026-12-20', outTime: '23:30', inTime: '', reason: 'Late night' },
+    nowIst1015,
+  );
+  assert.equal(lastSlot.valid, false);
+  assert.equal(lastSlot.errors.inTime, NO_VALID_RETURN_TIME_MESSAGE);
+
+  // Minimum 30-min (23:00 -> 23:30) and standard duration work
+  const minValid = validateHourlyOutpassDraft(
+    { appliedDateIso: '2026-12-20', outTime: '23:00', inTime: '23:30', reason: 'Quick errand' },
+    nowIst1015,
+  );
+  assert.equal(minValid.valid, true);
+  assert.equal(minValid.durationMinutes, 30);
+  assert.ok(minValid.durationLabel);
 
   const valid = validateHourlyOutpassDraft(
     {
       appliedDateIso: '2026-12-19',
-      outTime: '12:00 PM',
-      inTime: '09:00 PM',
+      outTime: '12:00',
+      inTime: '21:00',
       reason: 'Medical checkup and medicines',
       meals: {
         breakfast: 'not_required',
@@ -174,6 +250,11 @@ test('hourly form validates 30-min slots, return > departure, reason, and meals 
   assert.equal(valid.valid, true);
   assert.equal(valid.durationMinutes, 540);
   assert.equal(valid.durationLabel, '9 hours');
+
+  // Consistent 24-hour formatting helper
+  assert.equal(formatOutpassTime24h('12:00 AM'), '00:00');
+  assert.equal(formatOutpassTime24h('02:30 PM'), '14:30');
+  assert.equal(formatOutpassDateTime24h('2026-12-19 06:00 PM'), '2026-12-19 18:00');
 });
 
 test('multi-day validation computes exact days + hours duration across dates', () => {

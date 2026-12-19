@@ -34,13 +34,17 @@ import {
   computeOutpassSummary,
   ERP_OUTPASS_HOURLY_URL,
   ERP_OUTPASS_LIST_URL,
+  NO_VALID_RETURN_TIME_MESSAGE,
   evaluateDailyOutpassEligibility,
   filterAndSortOutpassRequests,
   findCurrentlyValidApprovedOutpass,
   formatOutpassDateDisplay,
+  formatOutpassDateTime24h,
+  formatOutpassTime24h,
   getAvailableDepartureSlots,
   getAvailableReturnSlots,
   mergeOutpassPages,
+  resolveReturnTimeAfterOutChange,
   validateHourlyOutpassDraft,
   validateMultiDayOutpassDraft,
   type HourlyOutpassDraft,
@@ -139,9 +143,9 @@ export default function OutpassScreen({
 
   const [multiDraft, setMultiDraft] = useState<MultiDayOutpassDraft>(() => ({
     departureDateIso: getAcademicDateParts(Date.now()).dateIso,
-    departureTime: '09:00 AM',
+    departureTime: '09:00',
     returnDateIso: getAcademicDateParts(Date.now() + 86_400_000).dateIso,
-    returnTime: '06:00 PM',
+    returnTime: '18:00',
     reason: '',
     meals: { ...DEFAULT_MEALS },
   }));
@@ -539,7 +543,8 @@ export default function OutpassScreen({
                   <CalendarDays size={14} /> {activeValidPass.outingDate}
                 </span>
                 <span>
-                  <Clock3 size={14} /> {activeValidPass.outTime || '—'} → {activeValidPass.inTime || '—'}
+                  <Clock3 size={14} /> {formatOutpassTime24h(activeValidPass.outTime) || '—'} →{' '}
+                  {formatOutpassTime24h(activeValidPass.inTime) || '—'}
                 </span>
                 {activeValidPass.durationLabel && <span>Duration: {activeValidPass.durationLabel}</span>}
                 {activeValidPass.wardenName && <span>Warden: {activeValidPass.wardenName}</span>}
@@ -671,11 +676,11 @@ export default function OutpassScreen({
                 </div>
                 <div>
                   <dt>Out Time</dt>
-                  <dd>{hourlyDraft.outTime}</dd>
+                  <dd>{formatOutpassTime24h(hourlyDraft.outTime) || '—'}</dd>
                 </div>
                 <div>
                   <dt>In Time</dt>
-                  <dd>{hourlyDraft.inTime}</dd>
+                  <dd>{formatOutpassTime24h(hourlyDraft.inTime) || '—'}</dd>
                 </div>
                 <div>
                   <dt>Calculated Duration</dt>
@@ -739,20 +744,21 @@ export default function OutpassScreen({
               </div>
 
               <div className="at-outpass-field">
-                <label htmlFor="outpass-hourly-out">Out Time (30-min IST slots)</label>
+                <label htmlFor="outpass-hourly-out">Out Time (24h · 30-min IST slots)</label>
                 <select
                   id="outpass-hourly-out"
                   value={hourlyDraft.outTime}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextOut = e.target.value;
                     setHourlyDraft((prev) => ({
                       ...prev,
-                      outTime: e.target.value,
-                      inTime: '',
-                    }))
-                  }>
+                      outTime: nextOut,
+                      inTime: resolveReturnTimeAfterOutChange(nextOut, prev.inTime),
+                    }));
+                  }}>
                   <option value="">Select departure time</option>
                   {departureSlots.map((slot) => (
-                    <option key={slot.label} value={slot.label}>
+                    <option key={slot.value24} value={slot.value24}>
                       {slot.label}
                     </option>
                   ))}
@@ -763,27 +769,41 @@ export default function OutpassScreen({
               </div>
 
               <div className="at-outpass-field">
-                <label htmlFor="outpass-hourly-in">In Time (after Out Time)</label>
-                <select
-                  id="outpass-hourly-in"
-                  disabled={!hourlyDraft.outTime}
-                  value={hourlyDraft.inTime}
-                  onChange={(e) =>
-                    setHourlyDraft((prev) => ({
-                      ...prev,
-                      inTime: e.target.value,
-                    }))
-                  }>
-                  <option value="">Select return time</option>
-                  {returnSlots.map((slot) => (
-                    <option key={slot.label} value={slot.label}>
-                      {slot.label}
-                    </option>
-                  ))}
-                </select>
-                {showErrors && hourlyValidation.errors.inTime && (
-                  <small className="at-outpass-err">{hourlyValidation.errors.inTime}</small>
-                )}
+                <label htmlFor="outpass-hourly-in">In Time (≥ 30 min after Out Time)</label>
+                {(() => {
+                  const noSameDayReturn = Boolean(hourlyDraft.outTime) && returnSlots.length === 0;
+                  return (
+                    <>
+                      <select
+                        id="outpass-hourly-in"
+                        disabled={!hourlyDraft.outTime || noSameDayReturn}
+                        value={hourlyDraft.inTime}
+                        onChange={(e) =>
+                          setHourlyDraft((prev) => ({
+                            ...prev,
+                            inTime: e.target.value,
+                          }))
+                        }>
+                        <option value="">
+                          {noSameDayReturn ? 'No valid same-day return time' : 'Select return time'}
+                        </option>
+                        {returnSlots.map((slot) => (
+                          <option key={slot.value24} value={slot.value24}>
+                            {slot.label}
+                          </option>
+                        ))}
+                      </select>
+                      {noSameDayReturn ? (
+                        <small className="at-outpass-err">{NO_VALID_RETURN_TIME_MESSAGE}</small>
+                      ) : (
+                        showErrors &&
+                        hourlyValidation.errors.inTime && (
+                          <small className="at-outpass-err">{hourlyValidation.errors.inTime}</small>
+                        )
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               <div className="at-outpass-field at-outpass-field-full">
@@ -890,13 +910,15 @@ export default function OutpassScreen({
                 <div>
                   <dt>Departure</dt>
                   <dd>
-                    {formatOutpassDateDisplay(multiDraft.departureDateIso)}, {multiDraft.departureTime}
+                    {formatOutpassDateDisplay(multiDraft.departureDateIso)},{' '}
+                    {formatOutpassTime24h(multiDraft.departureTime)}
                   </dd>
                 </div>
                 <div>
                   <dt>Return</dt>
                   <dd>
-                    {formatOutpassDateDisplay(multiDraft.returnDateIso)}, {multiDraft.returnTime}
+                    {formatOutpassDateDisplay(multiDraft.returnDateIso)},{' '}
+                    {formatOutpassTime24h(multiDraft.returnTime)}
                   </dd>
                 </div>
                 <div>
@@ -1186,8 +1208,8 @@ export default function OutpassScreen({
                             <span className={schedulePillClass(sched.status)}>{sched.label}</span>
                           </td>
                           <td>
-                            <div>{req.outTime || '—'}</div>
-                            <div className="at-outpass-muted">{req.inTime || '—'}</div>
+                            <div>{formatOutpassTime24h(req.outTime) || '—'}</div>
+                            <div className="at-outpass-muted">{formatOutpassTime24h(req.inTime) || '—'}</div>
                           </td>
                           <td>{req.durationLabel || '—'}</td>
                           <td className="at-outpass-reason-cell">{req.reason}</td>
@@ -1228,8 +1250,8 @@ export default function OutpassScreen({
                         <span className={schedulePillClass(sched.status)}>{sched.label}</span>
                       </div>
                       <div className="at-outpass-mcard-times">
-                        <span>Out: {req.outTime || '—'}</span>
-                        <span>In: {req.inTime || '—'}</span>
+                        <span>Out: {formatOutpassTime24h(req.outTime) || '—'}</span>
+                        <span>In: {formatOutpassTime24h(req.inTime) || '—'}</span>
                         {req.durationLabel && <span>Duration: {req.durationLabel}</span>}
                       </div>
                       <p className="at-outpass-mcard-reason">{req.reason}</p>
@@ -1311,11 +1333,17 @@ export default function OutpassScreen({
                 </div>
                 <div>
                   <dt>Departure Date &amp; Time</dt>
-                  <dd>{selectedRequest.outDateTime || selectedRequest.outTime || 'Not provided'}</dd>
+                  <dd>
+                    {formatOutpassDateTime24h(selectedRequest.outDateTime || selectedRequest.outTime) ||
+                      'Not provided'}
+                  </dd>
                 </div>
                 <div>
                   <dt>Return Date &amp; Time</dt>
-                  <dd>{selectedRequest.inDateTime || selectedRequest.inTime || 'Not provided'}</dd>
+                  <dd>
+                    {formatOutpassDateTime24h(selectedRequest.inDateTime || selectedRequest.inTime) ||
+                      'Not provided'}
+                  </dd>
                 </div>
                 <div>
                   <dt>Duration</dt>

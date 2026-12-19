@@ -37,45 +37,114 @@ OutpassRequest _mkReq({
 
 void main() {
   group('OutpassEngine Validation & Duration', () {
-    test('hourly 30-min slots, return > departure, and duration calculate cleanly in IST', () {
+    test('generates all 48 24h slots (00:00..23:30) and enforces >=30m dynamic In Time', () {
+      final allSlots = OutpassEngine.generateThirtyMinuteSlots();
+      expect(allSlots.length, 48);
+      expect(allSlots.first.label, '00:00');
+      expect(allSlots[1].label, '00:30');
+      expect(allSlots[46].label, '23:00');
+      expect(allSlots.last.label, '23:30');
+      expect(
+        allSlots.every((s) => RegExp(r'^\d{2}:\d{2}$').hasMatch(s.label)),
+        true,
+      );
+
       final nowIst1015 =
           DateTime.utc(2026, 12, 19, 4, 45).millisecondsSinceEpoch;
-      final dep = OutpassEngine.availableDepartureSlots('2026-12-19', nowMs: nowIst1015);
-      expect(dep.first.label, '10:30 AM');
+      final dep =
+          OutpassEngine.availableDepartureSlots('2026-12-19', nowMs: nowIst1015);
+      expect(dep.length, 48);
+      expect(dep.first.label, '00:00');
+      expect(dep.last.label, '23:30');
 
-      final ret = OutpassEngine.availableReturnSlots(12 * 60);
-      expect(ret.first.label, '12:30 PM');
+      // Midnight, morning, afternoon, and late-night dynamic return options
+      final midnightRet = OutpassEngine.availableReturnSlots(0);
+      expect(midnightRet.length, 47);
+      expect(midnightRet.first.label, '00:30');
+      expect(midnightRet.last.label, '23:30');
 
-      final bad = OutpassEngine.validateHourlyDraft(
-        appliedDateIso: '2026-12-19',
-        outTime: '02:00 PM',
-        inTime: '01:00 PM',
-        reason: 'no',
+      expect(OutpassEngine.availableReturnSlots(8 * 60).first.label, '08:30');
+      expect(OutpassEngine.availableReturnSlots(15 * 60).first.label, '15:30');
+      expect(
+        OutpassEngine.availableReturnSlots(22 * 60 + 30).map((s) => s.label).toList(),
+        ['23:00', '23:30'],
+      );
+      expect(
+        OutpassEngine.availableReturnSlots(23 * 60).map((s) => s.label).toList(),
+        ['23:30'],
+      );
+      expect(OutpassEngine.availableReturnSlots(23 * 60 + 30), isEmpty);
+
+      // Out Time change preserves valid In Time and resets invalid ones
+      expect(OutpassEngine.resolveReturnTimeAfterOutChange('12:00', '17:00'), '17:00');
+      expect(OutpassEngine.resolveReturnTimeAfterOutChange('17:00', '17:00'), '');
+      expect(OutpassEngine.resolveReturnTimeAfterOutChange('17:00', '16:30'), '');
+      expect(OutpassEngine.resolveReturnTimeAfterOutChange('23:30', '23:30'), '');
+
+      // Invalid equal, reversed, and < 30m durations
+      for (final pair in const [
+        ('14:00', '14:00'),
+        ('14:00', '13:00'),
+        ('14:00', '14:15'),
+      ]) {
+        final bad = OutpassEngine.validateHourlyDraft(
+          appliedDateIso: '2026-12-20',
+          outTime: pair.$1,
+          inTime: pair.$2,
+          reason: 'Clinic visit',
+          nowMs: nowIst1015,
+        );
+        expect(bad.valid, false);
+        expect(bad.errors['inTime'], isNotNull);
+        expect(bad.durationMinutes, isNull);
+      }
+
+      // 23:30 Out Time yields no same-day return time error
+      final lastSlot = OutpassEngine.validateHourlyDraft(
+        appliedDateIso: '2026-12-20',
+        outTime: '23:30',
+        inTime: '',
+        reason: 'Late arrival',
         nowMs: nowIst1015,
       );
-      expect(bad.valid, false);
-      expect(bad.errors['inTime'], isNotNull);
-      expect(bad.errors['reason'], isNotNull);
+      expect(lastSlot.valid, false);
+      expect(lastSlot.errors['inTime'], OutpassEngine.noValidReturnTimeMessage);
+
+      // Minimum 30m (23:00 -> 23:30) and standard duration
+      final minOk = OutpassEngine.validateHourlyDraft(
+        appliedDateIso: '2026-12-20',
+        outTime: '23:00',
+        inTime: '23:30',
+        reason: 'Late pickup',
+        nowMs: nowIst1015,
+      );
+      expect(minOk.valid, true);
+      expect(minOk.durationMinutes, 30);
 
       final good = OutpassEngine.validateHourlyDraft(
         appliedDateIso: '2026-12-19',
-        outTime: '12:00 PM',
-        inTime: '09:00 PM',
+        outTime: '12:00',
+        inTime: '21:00',
         reason: 'Dental clinic appointment',
         nowMs: nowIst1015,
       );
       expect(good.valid, true);
       expect(good.durationMinutes, 540);
       expect(good.durationLabel, '9 hours');
+
+      // Consistent 24h formatting helper
+      expect(OutpassEngine.formatTime24h('12:00 AM'), '00:00');
+      expect(OutpassEngine.formatTime24h('02:30 PM'), '14:30');
+      expect(OutpassEngine.formatDateTime24h('2026-12-19 06:00 PM'), '2026-12-19 18:00');
     });
 
     test('multi-day validation computes days and hours accurately', () {
       final nowMs = DateTime.utc(2026, 12, 19, 4, 30).millisecondsSinceEpoch;
       final ok = OutpassEngine.validateMultiDayDraft(
         departureDateIso: '2026-12-24',
-        departureTime: '09:00 AM',
+        departureTime: '09:00',
         returnDateIso: '2026-12-27',
-        returnTime: '06:00 PM',
+        returnTime: '18:00',
         reason: 'Winter break visit home',
         nowMs: nowMs,
       );
