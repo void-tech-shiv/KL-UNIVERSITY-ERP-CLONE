@@ -17,6 +17,9 @@ import 'package:klattendly/features/exam_seating/presentation/exam_seating_scree
 import 'package:klattendly/features/fee_payments/presentation/fee_payments_screen.dart';
 import 'package:klattendly/features/profile/presentation/profile_controller.dart';
 import 'package:klattendly/features/profile/presentation/profile_screen.dart';
+import 'package:klattendly/core/theme/app_theme.dart';
+import 'package:klattendly/features/settings/domain/update_models.dart';
+import 'package:klattendly/features/settings/presentation/settings_controller.dart';
 import 'package:klattendly/features/settings/presentation/settings_screen.dart';
 import 'package:klattendly/features/settings/presentation/update_sheet.dart';
 import 'package:material_ui/material_ui.dart';
@@ -380,6 +383,7 @@ void main() {
     // Open Profile -> Courses -> Verify All Courses History includes historical semester
     await tester.tap(find.text('More').last);
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Student Profile'));
     await tester.tap(find.text('Student Profile'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Courses'));
@@ -536,4 +540,65 @@ void main() {
     expect(find.text('Application Updates'), findsOneWidget);
     expect(find.byType(NativeUpdateBottomSheet), findsNothing);
   });
+
+  testWidgets('NativeUpdateBottomSheet renders version metadata, changelog and Update Now / Later actions',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          updateControllerProvider.overrideWith(
+            (ref) => _SeededUpdateController(
+              ref,
+              const AppUpdateEvaluation(
+                state: UpdateCheckState.available,
+                statusText: 'Update available: v1.0.2 (build 13)',
+                installedVersionName: '1.0.1',
+                installedVersionCode: 12,
+                availableVersionName: '1.0.2',
+                availableVersionCode: 13,
+                releaseChannel: 'beta',
+                releaseNotesList: [
+                  'Smart Academic Session Engine',
+                  'Native in-app APK updater with SHA-256 verification',
+                ],
+                releaseNotes: 'Smart Academic Session Engine',
+                sizeBytes: 23967355,
+                selectedArtifact: UpdateArtifact(
+                  abi: 'arm64-v8a',
+                  downloadUrl: 'https://example.invalid/app-arm64-v8a-release.apk',
+                  sizeBytes: 23967355,
+                ),
+              ),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(
+            body: SingleChildScrollView(child: NativeUpdateBottomSheet()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('KLAttendly Update Available'), findsOneWidget);
+    expect(find.text("What's New"), findsOneWidget);
+    expect(find.text('Smart Academic Session Engine'), findsOneWidget);
+    expect(find.text('Update Now'), findsOneWidget);
+    expect(find.text('Later'), findsOneWidget);
+  });
+}
+
+class _SeededUpdateController extends UpdateController {
+  _SeededUpdateController(super.ref, AppUpdateEvaluation initial) {
+    state = initial;
+  }
 }
