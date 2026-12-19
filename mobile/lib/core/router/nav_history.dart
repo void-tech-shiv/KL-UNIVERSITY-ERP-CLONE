@@ -1,6 +1,14 @@
 import 'package:flutter/foundation.dart';
 
-enum WorkspaceGroup { main, financial, account }
+enum WorkspaceGroup {
+  main('MAIN'),
+  financial('FINANCIAL'),
+  hostelServices('HOSTEL SERVICES'),
+  account('ACCOUNT');
+
+  const WorkspaceGroup(this.heading);
+  final String heading;
+}
 
 @immutable
 class WorkspaceTabMeta {
@@ -31,6 +39,11 @@ const List<WorkspaceTabMeta> kWorkspaceTabs = [
   WorkspaceTabMeta(id: 'cgpa', label: 'CGPA', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'seating', label: 'Exam Seating', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'payments', label: 'Fee Payments', group: WorkspaceGroup.financial),
+  WorkspaceTabMeta(
+    id: 'outpass',
+    label: 'Hostel Outpass',
+    group: WorkspaceGroup.hostelServices,
+  ),
   WorkspaceTabMeta(id: 'profile', label: 'Profile', group: WorkspaceGroup.account),
   WorkspaceTabMeta(id: 'settings', label: 'Settings', group: WorkspaceGroup.account),
 ];
@@ -43,7 +56,7 @@ class NavHistoryEntry {
   final int subTab;
 
   static bool _supportsSubTab(String tabId) =>
-      tabId == 'profile' || tabId == 'payments';
+      tabId == 'profile' || tabId == 'payments' || tabId == 'outpass';
 
   @override
   bool operator ==(Object other) =>
@@ -77,7 +90,9 @@ class NavHistoryStack {
       tabId: kWorkspaceTabs.any((t) => t.id == next.tabId) ? next.tabId : 'overview',
       subTab: next.tabId == 'profile'
           ? next.subTab.clamp(0, 2)
-          : (next.tabId == 'payments' ? next.subTab.clamp(0, 1) : 0),
+          : (next.tabId == 'payments'
+              ? next.subTab.clamp(0, 1)
+              : (next.tabId == 'outpass' ? next.subTab.clamp(0, 4) : 0)),
     );
     if (_entries.isNotEmpty && _entries.last == normalized) return;
     _entries.add(normalized);

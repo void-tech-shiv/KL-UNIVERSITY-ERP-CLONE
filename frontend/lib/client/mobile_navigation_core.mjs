@@ -7,6 +7,7 @@ export const MAIN_WORKSPACE_TABS = [
   'cgpa',
   'seating',
   'payments',
+  'outpass',
   'profile',
   'settings',
 ];

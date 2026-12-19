@@ -2840,3 +2840,169 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
 @media (max-width: 820px) {
   .at-notif-grid-cols { grid-template-columns: 1fr; }
 }
+
+/* ==================== HOSTEL OUTPASS ==================== */
+.at-notif-item-icon.is-outpass {
+  background: var(--mint);
+  color: var(--success);
+}
+.at-outpass-root { display: flex; flex-direction: column; gap: 14px; }
+.at-outpass-stack { display: flex; flex-direction: column; gap: 14px; }
+.at-outpass-top-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.at-spin { animation: at-spin 900ms linear infinite; }
+@keyframes at-spin { to { transform: rotate(360deg); } }
+
+.at-outpass-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 1120px) {
+  .at-outpass-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .at-outpass-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.at-outpass-cta-row { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.at-outpass-active-card {
+  border-color: var(--success);
+  background: linear-gradient(135deg, var(--card-bg) 0%, var(--card-subtle) 100%);
+}
+.at-outpass-active-head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;
+}
+.at-outpass-active-head h2 { margin: 6px 0 0; font-size: 16px; }
+.at-outpass-active-meta {
+  display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px;
+  font-size: 12.5px; color: var(--text-secondary); font-weight: 600;
+}
+.at-outpass-active-meta span { display: inline-flex; align-items: center; gap: 5px; }
+.at-outpass-active-reason { margin: 8px 0 0; font-size: 13.5px; color: var(--text-primary); }
+
+.at-outpass-limit-banner {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 12px 14px; border-radius: var(--radius-md);
+  border: 1px solid var(--warning); background: rgba(229, 165, 71, 0.12);
+  color: var(--text-primary);
+}
+.at-outpass-limit-banner > svg { color: var(--warning); flex: none; margin-top: 2px; }
+.at-outpass-limit-banner p { margin: 3px 0 8px; font-size: 13px; color: var(--text-secondary); }
+.at-outpass-limit-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12.5px; }
+
+.at-outpass-pill {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; white-space: nowrap;
+}
+.at-outpass-pill.is-approved { background: var(--mint); color: #16654f; }
+.at-outpass-pill.is-pending { background: rgba(229, 165, 71, 0.2); color: #9a6510; }
+.at-outpass-pill.is-rejected { background: rgba(220, 98, 98, 0.16); color: #b93c3c; }
+.at-outpass-pill.is-cancelled,
+.at-outpass-pill.is-unknown { background: var(--card-subtle); color: var(--text-secondary); border: 1px solid var(--border); }
+
+[data-theme='dark'] .at-outpass-pill.is-approved { background: rgba(41, 157, 130, 0.24); color: #7ce3c6; }
+[data-theme='dark'] .at-outpass-pill.is-pending { background: rgba(229, 165, 71, 0.22); color: #f6ca78; }
+[data-theme='dark'] .at-outpass-pill.is-rejected { background: rgba(220, 98, 98, 0.22); color: #f49999; }
+
+.at-outpass-sched {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; white-space: nowrap;
+}
+.at-outpass-sched.is-valid { background: var(--sky); color: var(--accent); }
+.at-outpass-sched.is-upcoming { background: var(--lavender); color: #4e4296; }
+.at-outpass-sched.is-past,
+.at-outpass-sched.is-unavailable { background: var(--card-subtle); color: var(--text-secondary); }
+[data-theme='dark'] .at-outpass-sched.is-upcoming { color: #c7c0ff; }
+
+.at-outpass-form-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+}
+@media (max-width: 780px) {
+  .at-outpass-form-grid { grid-template-columns: 1fr; }
+}
+.at-outpass-field { display: flex; flex-direction: column; gap: 5px; }
+.at-outpass-field-full { grid-column: 1 / -1; }
+.at-outpass-field label,
+.at-outpass-label-heading {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 700; color: var(--text-secondary);
+}
+.at-outpass-field input,
+.at-outpass-field select,
+.at-outpass-field textarea {
+  border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: var(--card-bg); color: var(--text-primary);
+  padding: 8px 10px; font-size: 13.5px; font-family: inherit;
+}
+.at-outpass-field-meta {
+  display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary);
+}
+.at-outpass-err { color: var(--danger); font-size: 12px; font-weight: 600; }
+
+.at-outpass-meals-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+}
+@media (max-width: 640px) {
+  .at-outpass-meals-grid { grid-template-columns: 1fr; }
+}
+.at-outpass-meal-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle); background: var(--card-subtle);
+  font-size: 13px; font-weight: 700;
+}
+
+.at-outpass-review-box { display: flex; flex-direction: column; gap: 12px; }
+.at-outpass-review-box h3 { margin: 0; font-size: 15.5px; }
+.at-outpass-review-dl {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0;
+}
+@media (max-width: 640px) {
+  .at-outpass-review-dl { grid-template-columns: 1fr; }
+}
+.at-outpass-review-dl > div {
+  padding: 9px 12px; border-radius: var(--radius-sm);
+  background: var(--card-subtle); border: 1px solid var(--border-subtle);
+}
+.at-outpass-review-dl dt { font-size: 11px; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; }
+.at-outpass-review-dl dd { margin: 3px 0 0; font-size: 13.5px; font-weight: 600; word-break: break-word; }
+
+.at-outpass-toolbar,
+.at-outpass-subfilters {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+  margin-bottom: 10px;
+}
+.at-outpass-daterange { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.at-outpass-daterange input {
+  height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--card-bg); color: var(--text-primary); font-size: 12px;
+}
+.at-outpass-muted { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+.at-outpass-reason-cell { max-width: 240px; }
+
+.at-outpass-mobile-cards { display: none; flex-direction: column; gap: 10px; }
+.at-outpass-mcard {
+  padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border);
+  background: var(--card-subtle); display: flex; flex-direction: column; gap: 6px;
+}
+.at-outpass-mcard-head,
+.at-outpass-mcard-date,
+.at-outpass-mcard-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.at-outpass-mcard-times {
+  display: flex; flex-wrap: wrap; gap: 10px; font-size: 12.5px; color: var(--text-secondary); font-weight: 600;
+}
+.at-outpass-mcard-reason { margin: 2px 0; font-size: 13px; color: var(--text-primary); }
+.at-outpass-mcard-foot span { font-size: 12px; color: var(--text-secondary); }
+
+@media (max-width: 820px) {
+  .at-outpass-desktop-table { display: none; }
+  .at-outpass-mobile-cards { display: flex; }
+}
+
+.at-outpass-details-wrap { display: flex; flex-direction: column; gap: 12px; }
+.at-outpass-badges-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.at-outpass-loadmore { display: flex; justify-content: center; margin-top: 12px; }
+

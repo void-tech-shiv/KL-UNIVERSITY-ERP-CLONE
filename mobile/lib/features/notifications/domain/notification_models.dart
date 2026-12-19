@@ -8,6 +8,7 @@ class NotificationCategory {
   static const String attendanceAlerts = 'attendance_alerts';
   static const String academicUpdates = 'academic_updates';
   static const String feeReminders = 'fee_reminders';
+  static const String hostelOutpass = 'hostel_outpass';
   static const String appUpdates = 'app_updates';
 }
 
@@ -19,6 +20,7 @@ class NotificationPrefs {
     this.attendanceAlerts = true,
     this.academicUpdates = true,
     this.feeReminders = true,
+    this.hostelOutpassAlerts = true,
     this.dailyBriefing = true,
     this.appUpdateAlerts = true,
     this.sound = true,
@@ -37,6 +39,7 @@ class NotificationPrefs {
   final bool attendanceAlerts;
   final bool academicUpdates;
   final bool feeReminders;
+  final bool hostelOutpassAlerts;
   final bool dailyBriefing;
   final bool appUpdateAlerts;
   final bool sound;
@@ -56,6 +59,7 @@ class NotificationPrefs {
       NotificationCategory.attendanceAlerts => attendanceAlerts,
       NotificationCategory.academicUpdates => academicUpdates,
       NotificationCategory.feeReminders => feeReminders,
+      NotificationCategory.hostelOutpass => hostelOutpassAlerts,
       NotificationCategory.appUpdates => appUpdateAlerts,
       _ => true,
     };
@@ -81,6 +85,7 @@ class NotificationPrefs {
     bool? attendanceAlerts,
     bool? academicUpdates,
     bool? feeReminders,
+    bool? hostelOutpassAlerts,
     bool? dailyBriefing,
     bool? appUpdateAlerts,
     bool? sound,
@@ -99,6 +104,7 @@ class NotificationPrefs {
       attendanceAlerts: attendanceAlerts ?? this.attendanceAlerts,
       academicUpdates: academicUpdates ?? this.academicUpdates,
       feeReminders: feeReminders ?? this.feeReminders,
+      hostelOutpassAlerts: hostelOutpassAlerts ?? this.hostelOutpassAlerts,
       dailyBriefing: dailyBriefing ?? this.dailyBriefing,
       appUpdateAlerts: appUpdateAlerts ?? this.appUpdateAlerts,
       sound: sound ?? this.sound,
@@ -119,6 +125,7 @@ class NotificationPrefs {
         'attendanceAlerts': attendanceAlerts,
         'academicUpdates': academicUpdates,
         'feeReminders': feeReminders,
+        'hostelOutpassAlerts': hostelOutpassAlerts,
         'dailyBriefing': dailyBriefing,
         'appUpdateAlerts': appUpdateAlerts,
         'sound': sound,
@@ -139,6 +146,7 @@ class NotificationPrefs {
         attendanceAlerts: json['attendanceAlerts'] != false,
         academicUpdates: json['academicUpdates'] != false,
         feeReminders: json['feeReminders'] != false,
+        hostelOutpassAlerts: json['hostelOutpassAlerts'] != false,
         dailyBriefing: json['dailyBriefing'] != false,
         appUpdateAlerts: json['appUpdateAlerts'] != false,
         sound: json['sound'] != false,

@@ -7,6 +7,7 @@ export type MainWorkspaceTabId =
   | 'cgpa'
   | 'seating'
   | 'payments'
+  | 'outpass'
   | 'profile'
   | 'settings';
 

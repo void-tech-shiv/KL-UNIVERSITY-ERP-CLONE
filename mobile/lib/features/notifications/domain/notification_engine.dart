@@ -3,6 +3,7 @@ import '../../../core/domain/ltps_calculator.dart';
 import '../../../core/domain/scheduling_engine.dart';
 import '../../attendance/domain/attendance_models.dart';
 import '../../exam_seating/domain/seating_models.dart';
+import '../../outpass/domain/outpass_models.dart';
 import '../../timetable/domain/timetable_models.dart';
 import 'notification_models.dart';
 
@@ -234,5 +235,94 @@ class NotificationEngine {
       }
     }
     return alerts;
+  }
+
+  static List<({String id, String title, String body, String publicTitle, String publicBody})>
+      evaluateOutpassAlerts({
+    required List<OutpassRequest> requests,
+    Map<String, ({String approval, String cancel})> previousById = const {},
+  }) {
+    final alerts =
+        <({String id, String title, String body, String publicTitle, String publicBody})>[];
+    for (final req in requests) {
+      final prev = previousById[req.requestId];
+      if (prev == null) continue;
+      final approvalName = req.approvalStatus.name;
+      if (prev.approval != approvalName &&
+          req.approvalStatus != OutpassApprovalStatus.unknown) {
+        alerts.add((
+          id: 'outpass:status:${req.requestId}:$approvalName',
+          title: 'Outpass ${req.approvalLabel}',
+          body:
+              'Your hostel outpass for ${req.outingDate} is now ${req.approvalLabel}.',
+          publicTitle: 'Hostel Outpass Updated',
+          publicBody:
+              'Your hostel outpass approval status changed. Open app to view.',
+        ));
+      }
+      final cancel = (req.cancellationStatus ?? '').trim();
+      if (cancel.isNotEmpty && prev.cancel != cancel) {
+        alerts.add((
+          id: 'outpass:cancel:${req.requestId}:$cancel',
+          title: 'Outpass Cancellation Updated',
+          body:
+              'Cancellation status for ${req.outingDate}: $cancel.',
+          publicTitle: 'Hostel Outpass Updated',
+          publicBody:
+              'An outpass cancellation status changed. Open app to view.',
+        ));
+      }
+    }
+    return alerts;
+  }
+
+  static List<ScheduledReminderItem> buildOutpassReminders({
+    required List<OutpassRequest> requests,
+    required NotificationPrefs prefs,
+    int? nowMs,
+  }) {
+    if (!prefs.masterEnabled || !prefs.hostelOutpassAlerts) return const [];
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final reminders = <ScheduledReminderItem>[];
+
+    for (final req in requests) {
+      if (req.approvalStatus != OutpassApprovalStatus.approved) continue;
+      final outMs = req.outTimestampMs;
+      final inMs = req.inTimestampMs;
+
+      if (outMs != null && outMs > now && outMs - now <= 24 * 3600000) {
+        final triggerAt = outMs - 30 * 60000;
+        if (triggerAt > now && !prefs.isWithinQuietHours(triggerAt)) {
+          reminders.add(ScheduledReminderItem(
+            id: 'outpass:up:${req.requestId}',
+            triggerAtMs: triggerAt,
+            category: NotificationCategory.hostelOutpass,
+            title: 'Upcoming Approved Outing',
+            body:
+                'Approved departure at ${req.outTime ?? 'scheduled time'} (${req.outingDate}).',
+            publicTitle: 'Upcoming Approved Outing',
+            publicBody: 'You have an approved hostel outing scheduled soon.',
+            targetView: 'outpass',
+          ));
+        }
+      }
+
+      if (inMs != null && inMs > now && inMs - now <= 24 * 3600000) {
+        final triggerAt = inMs - 30 * 60000;
+        if (triggerAt > now && !prefs.isWithinQuietHours(triggerAt)) {
+          reminders.add(ScheduledReminderItem(
+            id: 'outpass:ret:${req.requestId}',
+            triggerAtMs: triggerAt,
+            category: NotificationCategory.hostelOutpass,
+            title: 'Outpass Return Reminder',
+            body: 'Approved return time is ${req.inTime ?? 'approaching'}.',
+            publicTitle: 'Outpass Return Reminder',
+            publicBody: 'Your approved hostel outpass return window is approaching.',
+            targetView: 'outpass',
+          ));
+        }
+      }
+    }
+    return reminders;
   }
 }

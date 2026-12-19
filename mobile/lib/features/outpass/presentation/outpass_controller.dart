@@ -1,0 +1,447 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/domain/ist_clock.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/providers/core_providers.dart';
+import '../../auth/presentation/auth_controller.dart';
+import '../../notifications/presentation/notifications_controller.dart';
+import '../../timetable/presentation/timetable_controller.dart';
+import '../data/outpass_repository.dart';
+import '../domain/outpass_engine.dart';
+import '../domain/outpass_models.dart';
+
+final outpassRepositoryProvider = Provider<OutpassRepository>((ref) {
+  return OutpassRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(cachedLoaderProvider),
+  );
+});
+
+class OutpassState {
+  const OutpassState({
+    this.loadingInitial = false,
+    this.loadingMore = false,
+    this.loadingEligibility = false,
+    this.records = const [],
+    this.currentPage = 0,
+    this.totalPages = 0,
+    this.totalItems = 0,
+    this.hasNextPage = false,
+    this.nextPage = 1,
+    this.exceededMaxPages = false,
+    this.historyError,
+    this.partialPageError,
+    this.eligibilityResp,
+    this.eligibilityError,
+    this.selectedRequest,
+    this.subView = OutpassSubView.dashboard,
+    this.statusFilter,
+    this.categoryFilter,
+    this.search = '',
+    this.dateFromIso = '',
+    this.dateToIso = '',
+    this.newestFirst = true,
+    this.appliedDateIso = '',
+    this.hourlyOutTime = '',
+    this.hourlyInTime = '',
+    this.hourlyReason = '',
+    this.hourlyMeals = const OutpassMealPreferences(),
+    this.multiDepDateIso = '',
+    this.multiDepTime = '09:00 AM',
+    this.multiRetDateIso = '',
+    this.multiRetTime = '06:00 PM',
+    this.multiReason = '',
+    this.multiMeals = const OutpassMealPreferences(),
+  });
+
+  final bool loadingInitial;
+  final bool loadingMore;
+  final bool loadingEligibility;
+  final List<OutpassRequest> records;
+  final int currentPage;
+  final int totalPages;
+  final int totalItems;
+  final bool hasNextPage;
+  final int? nextPage;
+  final bool exceededMaxPages;
+  final Object? historyError;
+  final String? partialPageError;
+  final OutpassEligibilityApiResponse? eligibilityResp;
+  final Object? eligibilityError;
+  final OutpassRequest? selectedRequest;
+  final OutpassSubView subView;
+
+  final OutpassApprovalStatus? statusFilter;
+  final OutpassCategory? categoryFilter;
+  final String search;
+  final String dateFromIso;
+  final String dateToIso;
+  final bool newestFirst;
+
+  final String appliedDateIso;
+  final String hourlyOutTime;
+  final String hourlyInTime;
+  final String hourlyReason;
+  final OutpassMealPreferences hourlyMeals;
+
+  final String multiDepDateIso;
+  final String multiDepTime;
+  final String multiRetDateIso;
+  final String multiRetTime;
+  final String multiReason;
+  final OutpassMealPreferences multiMeals;
+
+  OutpassSummary get summary => OutpassEngine.computeSummary(
+        records,
+        totalSourceItems: totalItems > 0 ? totalItems : records.length,
+      );
+
+  List<OutpassRequest> get filteredHistory => OutpassEngine.filterAndSort(
+        records,
+        status: statusFilter,
+        category: categoryFilter,
+        search: search,
+        dateFromIso: dateFromIso,
+        dateToIso: dateToIso,
+        newestFirst: newestFirst,
+      );
+
+  OutpassDailyEligibility get dailyEligibility {
+    final targetDate = subView == OutpassSubView.applyDays ? multiDepDateIso : appliedDateIso;
+    final targetEnd = subView == OutpassSubView.applyDays ? multiRetDateIso : appliedDateIso;
+
+    final pool = OutpassEngine.mergePages(
+      records,
+      eligibilityResp?.recentRecords ?? const [],
+    ).records;
+
+    if (eligibilityError != null || eligibilityResp == null) {
+      return OutpassEngine.evaluateDailyEligibility(
+        targetDateIso: targetDate,
+        targetEndDateIso: targetEnd,
+        historyRecords: pool,
+        eligibilityVerified: false,
+        upstreamBlockedMessage: eligibilityError != null
+            ? (eligibilityError is ApiException
+                ? (eligibilityError! as ApiException).message
+                : eligibilityError.toString())
+            : null,
+      );
+    }
+
+    return OutpassEngine.evaluateDailyEligibility(
+      targetDateIso: targetDate,
+      targetEndDateIso: targetEnd,
+      historyRecords: pool,
+      eligibilityVerified: eligibilityResp!.upstreamVerified,
+      ineligibleHostel: eligibilityResp!.ineligibleHostel,
+      upstreamBlockedMessage: eligibilityResp!.upstreamMessage,
+    );
+  }
+
+  OutpassState copyWith({
+    bool? loadingInitial,
+    bool? loadingMore,
+    bool? loadingEligibility,
+    List<OutpassRequest>? records,
+    int? currentPage,
+    int? totalPages,
+    int? totalItems,
+    bool? hasNextPage,
+    int? nextPage,
+    bool clearNextPage = false,
+    bool? exceededMaxPages,
+    Object? historyError,
+    bool clearHistoryError = false,
+    String? partialPageError,
+    bool clearPartialPageError = false,
+    OutpassEligibilityApiResponse? eligibilityResp,
+    bool clearEligibilityResp = false,
+    Object? eligibilityError,
+    bool clearEligibilityError = false,
+    OutpassRequest? selectedRequest,
+    OutpassSubView? subView,
+    OutpassApprovalStatus? statusFilter,
+    bool clearStatusFilter = false,
+    OutpassCategory? categoryFilter,
+    bool clearCategoryFilter = false,
+    String? search,
+    String? dateFromIso,
+    String? dateToIso,
+    bool? newestFirst,
+    String? appliedDateIso,
+    String? hourlyOutTime,
+    String? hourlyInTime,
+    String? hourlyReason,
+    OutpassMealPreferences? hourlyMeals,
+    String? multiDepDateIso,
+    String? multiDepTime,
+    String? multiRetDateIso,
+    String? multiRetTime,
+    String? multiReason,
+    OutpassMealPreferences? multiMeals,
+  }) {
+    return OutpassState(
+      loadingInitial: loadingInitial ?? this.loadingInitial,
+      loadingMore: loadingMore ?? this.loadingMore,
+      loadingEligibility: loadingEligibility ?? this.loadingEligibility,
+      records: records ?? this.records,
+      currentPage: currentPage ?? this.currentPage,
+      totalPages: totalPages ?? this.totalPages,
+      totalItems: totalItems ?? this.totalItems,
+      hasNextPage: hasNextPage ?? this.hasNextPage,
+      nextPage: clearNextPage ? null : (nextPage ?? this.nextPage),
+      exceededMaxPages: exceededMaxPages ?? this.exceededMaxPages,
+      historyError: clearHistoryError ? null : (historyError ?? this.historyError),
+      partialPageError:
+          clearPartialPageError ? null : (partialPageError ?? this.partialPageError),
+      eligibilityResp:
+          clearEligibilityResp ? null : (eligibilityResp ?? this.eligibilityResp),
+      eligibilityError:
+          clearEligibilityError ? null : (eligibilityError ?? this.eligibilityError),
+      selectedRequest: selectedRequest ?? this.selectedRequest,
+      subView: subView ?? this.subView,
+      statusFilter: clearStatusFilter ? null : (statusFilter ?? this.statusFilter),
+      categoryFilter: clearCategoryFilter ? null : (categoryFilter ?? this.categoryFilter),
+      search: search ?? this.search,
+      dateFromIso: dateFromIso ?? this.dateFromIso,
+      dateToIso: dateToIso ?? this.dateToIso,
+      newestFirst: newestFirst ?? this.newestFirst,
+      appliedDateIso: appliedDateIso ?? this.appliedDateIso,
+      hourlyOutTime: hourlyOutTime ?? this.hourlyOutTime,
+      hourlyInTime: hourlyInTime ?? this.hourlyInTime,
+      hourlyReason: hourlyReason ?? this.hourlyReason,
+      hourlyMeals: hourlyMeals ?? this.hourlyMeals,
+      multiDepDateIso: multiDepDateIso ?? this.multiDepDateIso,
+      multiDepTime: multiDepTime ?? this.multiDepTime,
+      multiRetDateIso: multiRetDateIso ?? this.multiRetDateIso,
+      multiRetTime: multiRetTime ?? this.multiRetTime,
+      multiReason: multiReason ?? this.multiReason,
+      multiMeals: multiMeals ?? this.multiMeals,
+    );
+  }
+}
+
+class OutpassController extends StateNotifier<OutpassState> {
+  OutpassController(this._ref) : super(_initialState());
+
+  static OutpassState _initialState() {
+    final today = IstClock.parts().dateIso;
+    final tomorrow = IstClock.addDaysIso(today, 1);
+    return OutpassState(
+      appliedDateIso: today,
+      multiDepDateIso: today,
+      multiRetDateIso: tomorrow,
+    );
+  }
+
+  final Ref _ref;
+  bool _initialized = false;
+  CancelToken? _historyToken;
+  CancelToken? _eligToken;
+
+  @override
+  void dispose() {
+    _historyToken?.cancel();
+    _eligToken?.cancel();
+    super.dispose();
+  }
+
+  Future<void> ensureLoaded({bool forceRefresh = false}) async {
+    if (_initialized && !forceRefresh && state.records.isNotEmpty) return;
+    _initialized = true;
+    await refreshAll(forceRefresh: forceRefresh);
+  }
+
+  Future<void> refreshAll({bool forceRefresh = false, String? targetDateIso}) async {
+    await Future.wait([
+      _fetchFirstPage(forceRefresh: forceRefresh),
+      checkEligibility(
+        dateIso: targetDateIso ?? state.appliedDateIso,
+        forceRefresh: forceRefresh,
+      ),
+    ]);
+  }
+
+  Future<void> _fetchFirstPage({bool forceRefresh = false}) async {
+    final repo = _ref.read(outpassRepositoryProvider);
+    _historyToken?.cancel();
+    final token = CancelToken();
+    _historyToken = token;
+    state = state.copyWith(
+      loadingInitial: true,
+      clearHistoryError: true,
+      clearPartialPageError: true,
+    );
+    try {
+      final res = await repo.fetchHistoryPage(
+        page: 1,
+        forceRefresh: forceRefresh,
+        cancelToken: token,
+      );
+      if (!mounted || token.isCancelled || _historyToken != token) return;
+      final page = res.value;
+      state = state.copyWith(
+        loadingInitial: false,
+        records: page.records,
+        currentPage: page.currentPage,
+        totalPages: page.totalPages,
+        totalItems: page.totalItems,
+        hasNextPage: page.hasNextPage,
+        nextPage: page.nextPage,
+        clearNextPage: page.nextPage == null,
+        exceededMaxPages: page.exceededMaxPages,
+      );
+      await _ref
+          .read(notificationsControllerProvider.notifier)
+          .syncOutpassRequests(page.records);
+    } catch (e) {
+      if (!mounted || token.isCancelled || _historyToken != token) return;
+      if (e is ApiException && e.kind == ApiErrorKind.cancelled) return;
+      if (e is ApiException && e.triggersLogout) {
+        await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+      }
+      if (!mounted) return;
+      state = state.copyWith(loadingInitial: false, historyError: e);
+    }
+  }
+
+  Future<void> loadNextPage() async {
+    if (state.loadingMore ||
+        state.loadingInitial ||
+        !state.hasNextPage ||
+        state.nextPage == null) {
+      return;
+    }
+    final targetPage = state.nextPage!;
+    final repo = _ref.read(outpassRepositoryProvider);
+    state = state.copyWith(loadingMore: true, clearPartialPageError: true);
+    try {
+      final res = await repo.fetchHistoryPage(page: targetPage);
+      if (!mounted) return;
+      final page = res.value;
+      final merged = OutpassEngine.mergePages(state.records, page.records).records;
+      state = state.copyWith(
+        loadingMore: false,
+        records: merged,
+        currentPage: page.currentPage,
+        totalPages: page.totalPages,
+        totalItems: page.totalItems,
+        hasNextPage: page.hasNextPage,
+        nextPage: page.nextPage,
+        clearNextPage: page.nextPage == null,
+        exceededMaxPages: page.exceededMaxPages,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      if (e is ApiException && e.triggersLogout) {
+        await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+        return;
+      }
+      state = state.copyWith(
+        loadingMore: false,
+        partialPageError:
+            '${e is ApiException ? e.message : e.toString()} Previously loaded records are preserved.',
+      );
+    }
+  }
+
+  Future<void> checkEligibility({required String dateIso, bool forceRefresh = false}) async {
+    final repo = _ref.read(outpassRepositoryProvider);
+    _eligToken?.cancel();
+    final token = CancelToken();
+    _eligToken = token;
+    state = state.copyWith(loadingEligibility: true, clearEligibilityError: true);
+    try {
+      final res = await repo.fetchEligibility(
+        dateIso: dateIso,
+        forceRefresh: forceRefresh,
+        cancelToken: token,
+      );
+      if (!mounted || token.isCancelled || _eligToken != token) return;
+      state = state.copyWith(
+        loadingEligibility: false,
+        eligibilityResp: res.value,
+      );
+    } catch (e) {
+      if (!mounted || token.isCancelled || _eligToken != token) return;
+      if (e is ApiException && e.kind == ApiErrorKind.cancelled) return;
+      if (e is ApiException && e.triggersLogout) {
+        await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+        return;
+      }
+      if (!mounted) return;
+      state = state.copyWith(
+        loadingEligibility: false,
+        eligibilityError: e,
+        clearEligibilityResp: true,
+      );
+    }
+  }
+
+  void setSubView(OutpassSubView next, {OutpassRequest? request}) {
+    state = state.copyWith(
+      subView: next,
+      selectedRequest: request ?? state.selectedRequest,
+    );
+  }
+
+  void openDetails(OutpassRequest req) {
+    state = state.copyWith(subView: OutpassSubView.details, selectedRequest: req);
+  }
+
+  void setStatusFilter(OutpassApprovalStatus? status) {
+    state = state.copyWith(
+      statusFilter: status,
+      clearStatusFilter: status == null,
+    );
+  }
+
+  void setCategoryFilter(OutpassCategory? cat) {
+    state = state.copyWith(
+      categoryFilter: cat,
+      clearCategoryFilter: cat == null,
+    );
+  }
+
+  void setSearch(String value) => state = state.copyWith(search: value);
+  void setDateRange(String fromIso, String toIso) =>
+      state = state.copyWith(dateFromIso: fromIso, dateToIso: toIso);
+  void toggleSort() => state = state.copyWith(newestFirst: !state.newestFirst);
+
+  void setHourlyDate(String dateIso) {
+    state = state.copyWith(
+      appliedDateIso: dateIso,
+      hourlyOutTime: '',
+      hourlyInTime: '',
+    );
+    checkEligibility(dateIso: dateIso);
+  }
+
+  void setHourlyOutTime(String val) =>
+      state = state.copyWith(hourlyOutTime: val, hourlyInTime: '');
+  void setHourlyInTime(String val) => state = state.copyWith(hourlyInTime: val);
+  void setHourlyReason(String val) => state = state.copyWith(hourlyReason: val);
+  void setHourlyMeals(OutpassMealPreferences meals) =>
+      state = state.copyWith(hourlyMeals: meals);
+
+  void setMultiDepDate(String dateIso) {
+    final ret = state.multiRetDateIso.compareTo(dateIso) < 0
+        ? dateIso
+        : state.multiRetDateIso;
+    state = state.copyWith(multiDepDateIso: dateIso, multiRetDateIso: ret);
+    checkEligibility(dateIso: dateIso);
+  }
+
+  void setMultiDepTime(String val) => state = state.copyWith(multiDepTime: val);
+  void setMultiRetDate(String dateIso) => state = state.copyWith(multiRetDateIso: dateIso);
+  void setMultiRetTime(String val) => state = state.copyWith(multiRetTime: val);
+  void setMultiReason(String val) => state = state.copyWith(multiReason: val);
+}
+
+final outpassControllerProvider =
+    StateNotifierProvider<OutpassController, OutpassState>((ref) {
+  ref.watch(authControllerProvider.select((s) => s.activeStudentId));
+  return OutpassController(ref);
+});

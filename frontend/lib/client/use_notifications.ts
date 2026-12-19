@@ -11,6 +11,7 @@ import {
   detectAcademicSyncChanges,
   evaluateAppUpdateManifest,
   evaluateAttendanceThresholdAlerts,
+  evaluateOutpassAlerts,
   hashAccountScope,
   isCategoryEnabled,
   isWithinQuietHours,
@@ -60,6 +61,7 @@ export type AppUpdateInfo = {
 
 type AccountMeta = {
   attSnapshot?: Record<string, { pct: number | null; band: string; conducted: number }>;
+  outpassSnapshot?: Record<string, { approvalStatus: string; cancellationStatus: string }>;
   baselines?: Record<string, unknown>;
 };
 
@@ -464,7 +466,23 @@ export function useSmartNotifications({
   ]);
 
   const recordSyncSnapshot = useCallback(
-    (domain: 'cgpa' | 'seating' | 'timetable' | 'internals' | 'fees', payloadSummary: Record<string, unknown>) => {
+    (domain: 'cgpa' | 'seating' | 'timetable' | 'internals' | 'fees' | 'outpass', payloadSummary: Record<string, unknown>) => {
+      if (domain === 'outpass') {
+        const records = Array.isArray(payloadSummary.records)
+          ? (payloadSummary.records as ReadonlyArray<Record<string, unknown>>)
+          : [];
+        if (!records.length) return;
+        const { notifications: outAlerts, nextSnapshot } = evaluateOutpassAlerts({
+          requests: records,
+          previousSnapshot: meta.outpassSnapshot || null,
+          nowMs: Date.now(),
+        });
+        setMeta((prev) => ({ ...prev, outpassSnapshot: nextSnapshot }));
+        if (outAlerts.length) {
+          enqueueNotifications(outAlerts);
+        }
+        return;
+      }
       const { notifications: diffAlerts, nextBaselines } = detectAcademicSyncChanges({
         domain,
         payloadSummary,
@@ -476,7 +494,7 @@ export function useSmartNotifications({
         enqueueNotifications(diffAlerts);
       }
     },
-    [meta.baselines, enqueueNotifications],
+    [meta.baselines, meta.outpassSnapshot, enqueueNotifications],
   );
 
   const checkAppUpdate = useCallback(async () => {

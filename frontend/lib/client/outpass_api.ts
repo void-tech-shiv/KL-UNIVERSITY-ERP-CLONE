@@ -1,0 +1,165 @@
+import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from './cache_policy';
+import { fetchWithErpCache, invalidateErpMemoryPrefix } from './erp_memory_cache';
+import { dashboardFetch } from './sessionExpiry';
+import type {
+  OutpassEligibilityApiResponse,
+  OutpassHistoryPageResponse,
+} from '../outpass_types';
+
+export class OutpassApiError extends Error {
+  status: number;
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function classifyOutpassClientError(
+  err: unknown,
+  callerAborted: boolean,
+): OutpassApiError | null {
+  if (callerAborted) return null;
+  if (err instanceof OutpassApiError) return err;
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return new OutpassApiError(
+      'Request timed out while contacting University ERP. Please retry.',
+      504,
+      'OUTPASS_TIMEOUT',
+    );
+  }
+  if (err instanceof Error) {
+    if (err.name === 'AbortError') {
+      return new OutpassApiError(
+        'Request timed out while contacting University ERP. Please retry.',
+        504,
+        'OUTPASS_TIMEOUT',
+      );
+    }
+    if (
+      err.name === 'TypeError' ||
+      /failed to fetch|load failed|networkerror|network request failed/i.test(err.message)
+    ) {
+      return new OutpassApiError(
+        'Network connection failed while loading hostel outpass data. Check your internet connection and retry.',
+        0,
+        'NETWORK_ERROR',
+      );
+    }
+  }
+  return new OutpassApiError(
+    'Unable to reach the server right now. Please try again.',
+    0,
+    'NETWORK_ERROR',
+  );
+}
+
+async function fetchOutpassJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  let response: Response;
+  try {
+    response = await dashboardFetch(
+      path,
+      {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+      },
+      { confirmSessionOn401: true },
+    );
+  } catch (err) {
+    const classified = classifyOutpassClientError(err, Boolean(signal?.aborted));
+    if (!classified) throw err;
+    throw classified;
+  }
+
+  const payload: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const obj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+    const code = typeof obj.code === 'string' ? obj.code : undefined;
+    const serverMsg = typeof obj.error === 'string' && obj.error ? obj.error : '';
+
+    if (response.status === 401) {
+      throw new OutpassApiError(
+        serverMsg || 'Your ERP session has expired. Please sign in again.',
+        401,
+        code || 'UPSTREAM_LOGIN',
+      );
+    }
+    if (response.status === 403) {
+      throw new OutpassApiError(
+        serverMsg || 'Access to hostel outpass records was denied by University ERP.',
+        403,
+        code || 'OUTPASS_FORBIDDEN',
+      );
+    }
+    if (response.status === 429) {
+      throw new OutpassApiError(
+        serverMsg || 'Too many outpass requests right now. Please wait a moment and retry.',
+        429,
+        code || 'RATE_LIMITED',
+      );
+    }
+    if (response.status === 504) {
+      throw new OutpassApiError(
+        serverMsg || 'University ERP took too long to respond. Please retry.',
+        504,
+        code || 'OUTPASS_TIMEOUT',
+      );
+    }
+    throw new OutpassApiError(
+      serverMsg || `Unable to load outpass data (HTTP ${response.status}).`,
+      response.status,
+      code,
+    );
+  }
+  return payload as T;
+}
+
+export async function fetchOutpassHistoryPage(
+  page = 1,
+  options: { signal?: AbortSignal; forceRefresh?: boolean } = {},
+): Promise<OutpassHistoryPageResponse> {
+  const cacheKey = `erp:outpass:page:${page}`;
+  if (options.forceRefresh) {
+    invalidateErpMemoryPrefix('erp:outpass:page:');
+  }
+  return fetchWithErpCache<OutpassHistoryPageResponse>(
+    cacheKey,
+    (cacheSignal) =>
+      fetchOutpassJson<OutpassHistoryPageResponse>(
+        `/api/erp/outpass?page=${encodeURIComponent(String(page))}`,
+        cacheSignal,
+      ),
+    {
+      staleTimeMs: CACHE_FRESHNESS_MS.outpass,
+      maxAgeMs: CACHE_RETENTION_MS.outpass,
+      forceRefresh: options.forceRefresh,
+      signal: options.signal,
+    },
+  );
+}
+
+export async function fetchOutpassEligibility(
+  dateIso: string,
+  options: { signal?: AbortSignal; forceRefresh?: boolean } = {},
+): Promise<OutpassEligibilityApiResponse> {
+  const cacheKey = `erp:outpass:elig:${dateIso}`;
+  if (options.forceRefresh) {
+    invalidateErpMemoryPrefix('erp:outpass:elig:');
+  }
+  return fetchWithErpCache<OutpassEligibilityApiResponse>(
+    cacheKey,
+    (cacheSignal) =>
+      fetchOutpassJson<OutpassEligibilityApiResponse>(
+        `/api/erp/outpass/eligibility?date=${encodeURIComponent(dateIso)}`,
+        cacheSignal,
+      ),
+    {
+      staleTimeMs: 60_000, // Keep eligibility tight (1 min)
+      maxAgeMs: CACHE_RETENTION_MS.outpass,
+      forceRefresh: options.forceRefresh,
+      signal: options.signal,
+    },
+  );
+}

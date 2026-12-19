@@ -14,7 +14,7 @@ import {
   resolveAdjacentSwipeTarget,
 } from '../lib/client/mobile_navigation_core.mjs';
 
-test('single source of truth main navigation tabs match exact 10-tab grouped order', () => {
+test('single source of truth main navigation tabs match exact 11-tab grouped order', () => {
   assert.deepEqual(MAIN_WORKSPACE_TABS, [
     'overview',
     'timetable',
@@ -24,6 +24,7 @@ test('single source of truth main navigation tabs match exact 10-tab grouped ord
     'cgpa',
     'seating',
     'payments',
+    'outpass',
     'profile',
     'settings',
   ]);
@@ -82,7 +83,7 @@ test('adjacent swipe steps through nested Profile sub-tabs cleanly and never wra
   );
   assert.deepEqual(
     resolveAdjacentSwipeTarget({ currentView: 'profile', currentSubTab: 'overview', direction: 'prev' }),
-    { view: 'payments', isInternalTransition: false },
+    { view: 'outpass', isInternalTransition: false },
   );
 
   // Dynamic enabled tab list excludes unavailable tabs without hardcoding

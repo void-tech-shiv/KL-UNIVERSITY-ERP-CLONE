@@ -7,6 +7,7 @@ export type NotificationCategory =
   | 'attendance_alerts'
   | 'academic_updates'
   | 'fee_reminders'
+  | 'hostel_outpass'
   | 'app_updates';
 
 export type NotificationPreferences = {
@@ -16,6 +17,7 @@ export type NotificationPreferences = {
   attendanceAlerts: boolean;
   academicUpdates: boolean;
   feeReminders: boolean;
+  hostelOutpass: boolean;
   dailyBriefing: boolean;
   appUpdateAlerts: boolean;
   sound: boolean;
@@ -53,6 +55,7 @@ export declare const NOTIFICATION_CATEGORIES: {
   ATTENDANCE_ALERTS: 'attendance_alerts';
   ACADEMIC_UPDATES: 'academic_updates';
   FEE_REMINDERS: 'fee_reminders';
+  HOSTEL_OUTPASS: 'hostel_outpass';
   APP_UPDATES: 'app_updates';
 };
 
@@ -176,3 +179,12 @@ export declare function evaluateAppUpdateManifest(input: {
   updateAvailable: boolean;
 };
 export declare function hashAccountScope(studentId: string): string;
+export declare function evaluateOutpassAlerts(input: {
+  requests?: readonly Record<string, unknown>[];
+  previousSnapshot?: Record<string, { approvalStatus: string; cancellationStatus: string }> | null;
+  nowMs?: number;
+}): {
+  notifications: AppNotificationItem[];
+  scheduled: ScheduledReminderItem[];
+  nextSnapshot: Record<string, { approvalStatus: string; cancellationStatus: string }>;
+};

@@ -145,6 +145,7 @@ class _NotificationTile extends ConsumerWidget {
       NotificationCategory.examAlerts => Icons.event_seat_outlined,
       NotificationCategory.attendanceAlerts => Icons.warning_amber_rounded,
       NotificationCategory.feeReminders => Icons.account_balance_wallet_outlined,
+      NotificationCategory.hostelOutpass => Icons.meeting_room_outlined,
       NotificationCategory.appUpdates => Icons.system_update_rounded,
       _ => Icons.notifications_active_outlined,
     };
