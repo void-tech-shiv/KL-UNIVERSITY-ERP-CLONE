@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -282,6 +283,10 @@ class _MockBackendAdapter implements HttpClientAdapter {
 }
 
 void main() {
+  setUpAll(() {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  });
+
   testWidgets('Login flow enters 6-item Bottom Nav on 360dp viewport & preserves Fee Structure retry state',
       (tester) async {
     tester.view.physicalSize = const Size(360, 780);
@@ -393,7 +398,7 @@ void main() {
           of: find.byType(ProfileScreen),
           matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down),
         )
-        .last;
+        .first;
     await tester.scrollUntilVisible(find.text('Machine Learning'), 140, scrollable: coursesScroll);
     expect(find.text('Machine Learning'), findsOneWidget);
     expect(find.text('Data Structures Historical'), findsNothing);
@@ -518,8 +523,10 @@ void main() {
     expect(find.text('Reset to Current Session'), findsOneWidget);
     expect(find.text('Apply'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Reset to Current Session'));
     await tester.tap(find.text('Reset to Current Session'));
     await tester.pumpAndSettle();
+    expect(find.text('Reset to Current Session'), findsNothing);
 
     // Open More -> Settings and verify Academic Preferences + Application Updates
     await tester.tap(find.text('More').last);

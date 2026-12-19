@@ -244,7 +244,7 @@ class ProfileController extends StateNotifier<ProfileState> {
   }
 
   Future<void> loadCourses({bool forceRefresh = false}) async {
-    if (!forceRefresh && state.courses != null) return;
+    if (!forceRefresh && (state.courses != null || state.loadingCourses)) return;
     state = state.copyWith(loadingCourses: true, clearCoursesError: true);
     try {
       final res = await _ref
