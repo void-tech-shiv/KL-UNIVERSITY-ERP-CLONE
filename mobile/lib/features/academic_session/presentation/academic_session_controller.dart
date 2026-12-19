@@ -6,7 +6,6 @@ import '../../../core/domain/academic_session_engine.dart';
 import '../../../core/domain/ist_clock.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../auth/presentation/auth_controller.dart';
-import '../../profile/presentation/profile_controller.dart';
 import '../../settings/presentation/settings_controller.dart';
 import '../data/academic_calendar_repository.dart';
 
@@ -27,12 +26,6 @@ class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> 
       ),
       (_, _) => recalculate(),
     );
-    _ref.listen<String>(
-      profileControllerProvider.select(
-        (s) => '${s.profile?.admissionDate ?? ''}|${s.courses?.groups.length ?? 0}',
-      ),
-      (_, _) => recalculate(),
-    );
     recalculate();
     _initialize();
   }
@@ -41,6 +34,8 @@ class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> 
   AcademicCalendarBundle? _calendar;
   List<String> _knownErpYears = const [];
   List<String> _knownErpSemesters = const [];
+  String? _admissionDate;
+  List<CourseTermSignal> _courseSignals = const [];
   bool _remoteSyncedOnce = false;
   Timer? _boundaryTimer;
 
@@ -89,30 +84,34 @@ class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> 
     if (changed) recalculate();
   }
 
+  void updateStudentContext({
+    String? admissionDate,
+    List<CourseTermSignal>? courseSignals,
+  }) {
+    var changed = false;
+    if (admissionDate != null && admissionDate != _admissionDate) {
+      _admissionDate = admissionDate;
+      changed = true;
+    }
+    if (courseSignals != null && courseSignals.length != _courseSignals.length) {
+      _courseSignals = List.unmodifiable(courseSignals);
+      changed = true;
+    }
+    if (changed) recalculate();
+  }
+
   void recalculate({int? nowMs}) {
     final cal = _calendar;
     if (cal == null) return;
 
     final auth = _ref.read(authControllerProvider);
     final prefs = _ref.read(settingsControllerProvider);
-    final profileState = _ref.read(profileControllerProvider);
-
-    final signals = <CourseTermSignal>[];
-    for (final g in profileState.courses?.groups ?? const []) {
-      signals.add(CourseTermSignal(
-        academicYear: g.academicYear,
-        semester: g.semester,
-        studyYear: g.year,
-        courseCode: g.courseCode,
-        courseName: g.courseName,
-      ));
-    }
 
     final prog = SmartAcademicSessionService.detectProgramme(
       calendar: cal,
       savedProgrammeId: prefs.programmeId,
-      admissionDate: profileState.profile?.admissionDate,
-      courseSignals: signals,
+      admissionDate: _admissionDate,
+      courseSignals: _courseSignals,
       availableErpSemesters: _knownErpSemesters,
       nowMs: nowMs,
     );
@@ -144,6 +143,38 @@ class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> 
     _boundaryTimer = Timer(Duration(milliseconds: msUntilMidnight), () {
       recalculate();
     });
+  }
+
+  Future<void> applySelection({
+    required String programmeId,
+    String? academicYear,
+    String? termLabel,
+    required bool resetToAutomatic,
+  }) async {
+    final prefs = _ref.read(settingsControllerProvider);
+    final nextProg = programmeId.isNotEmpty ? programmeId : prefs.programmeId;
+    if (resetToAutomatic || (academicYear == null && termLabel == null)) {
+      await _ref.read(settingsControllerProvider.notifier).updatePrefs(
+            prefs.copyWith(
+              programmeId: nextProg,
+              academicSessionAuto: true,
+              currentYear: '',
+              currentSemester: '',
+            ),
+          );
+    } else {
+      final calYear = academicYear ?? state?.academicYear ?? '';
+      final calTerm = termLabel ?? state?.termLabel ?? '';
+      await _ref.read(settingsControllerProvider.notifier).updatePrefs(
+            prefs.copyWith(
+              programmeId: nextProg,
+              academicSessionAuto: false,
+              currentYear: calYear,
+              currentSemester: calTerm,
+            ),
+          );
+    }
+    recalculate();
   }
 
   Future<void> setProgramme(String programmeId) async {
