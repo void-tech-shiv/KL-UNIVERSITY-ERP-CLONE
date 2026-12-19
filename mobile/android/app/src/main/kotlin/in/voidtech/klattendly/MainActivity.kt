@@ -1,17 +1,27 @@
 package `in`.voidtech.klattendly
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.StatFs
+import android.provider.Settings
 import android.view.Display
 import android.view.WindowManager
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.security.MessageDigest
 
 class MainActivity : FlutterFragmentActivity() {
     private val displayChannel = "in.voidtech.attendly/display"
+    private val updaterChannel = "in.voidtech.attendly/updater"
     private var performanceMode = "auto"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,6 +58,186 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getDeviceInfo" -> {
+                        result.success(
+                            mapOf(
+                                "packageName" to packageName,
+                                "abis" to Build.SUPPORTED_ABIS.toList(),
+                                "availableCacheBytes" to availableCacheBytes(),
+                                "installedSignerSha256" to installedSigningSha256()
+                            )
+                        )
+                    }
+                    "inspectApk" -> {
+                        val path = call.argument<String>("filePath")
+                        if (path.isNullOrBlank()) {
+                            result.error("INVALID_PATH", "Missing APK path", null)
+                            return@setMethodCallHandler
+                        }
+                        Thread {
+                            val metadata = inspectApkArchive(path)
+                            runOnUiThread {
+                                if (metadata == null) {
+                                    result.error("INVALID_APK", "Could not inspect downloaded APK archive", null)
+                                } else {
+                                    result.success(metadata)
+                                }
+                            }
+                        }.start()
+                    }
+                    "canRequestPackageInstalls" -> {
+                        val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            packageManager.canRequestPackageInstalls()
+                        } else {
+                            true
+                        }
+                        result.success(allowed)
+                    }
+                    "openUnknownSourcesSettings" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:$packageName")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                        }
+                        result.success(null)
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("filePath")
+                        if (path.isNullOrBlank()) {
+                            result.error("INVALID_PATH", "Missing APK file path", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val apkFile = File(path)
+                            if (!apkFile.exists()) {
+                                result.error("MISSING_APK", "Downloaded APK file does not exist", null)
+                                return@setMethodCallHandler
+                            }
+                            val apkUri = FileProvider.getUriForFile(
+                                this,
+                                "$packageName.fileprovider",
+                                apkFile
+                            )
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("INSTALL_ERROR", e.message ?: "Failed to launch installer", null)
+                        }
+                    }
+                    "cleanupApkCache" -> {
+                        Thread {
+                            cleanupUpdatesDir()
+                            runOnUiThread { result.success(null) }
+                        }.start()
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun availableCacheBytes(): Long {
+        return try {
+            val dir = File(cacheDir, "apk_updates").apply { mkdirs() }
+            StatFs(dir.absolutePath).availableBytes
+        } catch (_: Exception) {
+            -1L
+        }
+    }
+
+    private fun cleanupUpdatesDir() {
+        try {
+            val dir = File(cacheDir, "apk_updates")
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { it.delete() }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignerSha256(info: PackageInfo?): String {
+        if (info == null) return ""
+        val bytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo
+            val signers = if (signingInfo?.hasMultipleSigners() == true) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo?.signingCertificateHistory
+            }
+            signers?.firstOrNull()?.toByteArray()
+        } else {
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+        if (bytes == null) return ""
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedSigningSha256(): String {
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                packageManager.getPackageInfo(packageName, flags)
+            }
+            extractSignerSha256(info)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun inspectApkArchive(filePath: String): Map<String, Any>? {
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageArchiveInfo(
+                    filePath,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                packageManager.getPackageArchiveInfo(filePath, flags)
+            } ?: return null
+            val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                info.versionCode.toLong()
+            }
+            mapOf(
+                "packageName" to (info.packageName ?: ""),
+                "versionCode" to vCode,
+                "versionName" to (info.versionName ?: ""),
+                "signerSha256" to extractSignerSha256(info)
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun currentDisplayRefreshHz(): Double {

@@ -271,17 +271,55 @@ jobs:
           set -euo pipefail
           mkdir -p frontend/public/downloads
           cp dist/KLAttendly.apk frontend/public/downloads/KLAttendly.apk
+          SHA_ARM64="$(sha256sum dist/KLAttendly.apk | awk '{print $1}')"
+          SIZE_ARM64="$(stat -c%s dist/KLAttendly.apk)"
+          SHA_ARMV7="$(sha256sum dist/KLAttendly-armeabi-v7a.apk | awk '{print $1}')"
+          SIZE_ARMV7="$(stat -c%s dist/KLAttendly-armeabi-v7a.apk)"
+          SHA_UNIV="$(sha256sum dist/KLAttendly-universal.apk | awk '{print $1}')"
+          SIZE_UNIV="$(stat -c%s dist/KLAttendly-universal.apk)"
+          export SHA_ARM64 SIZE_ARM64 SHA_ARMV7 SIZE_ARMV7 SHA_UNIV SIZE_UNIV
           node -e '
             const fs = require("fs");
+            const tag = process.env.TAG;
+            const repo = process.env.GITHUB_REPOSITORY;
             const manifest = {
               status: "available",
               versionName: process.env.VERSION_NAME,
               versionCode: Number(process.env.VERSION_CODE),
+              minimumSupportedVersionCode: 10,
               downloadUrl: "https://klattendly.codedev.co.in/downloads/KLAttendly.apk",
+              sizeBytes: Number(process.env.SIZE_ARM64),
               releaseDate: process.env.RELEASE_DATE,
-              releaseNotes: `KLAttendly Flutter ${process.env.VERSION_NAME} (build ${process.env.VERSION_CODE}) release. SHA-256: ${process.env.APK_SHA256}.`,
-              sha256: process.env.APK_SHA256,
+              publishedAt: new Date().toISOString(),
+              releaseChannel: "stable",
+              mandatory: false,
+              releaseNotes: [
+                `KLAttendly Flutter ${process.env.VERSION_NAME} (build ${process.env.VERSION_CODE}) release`,
+                "Smart academic year, programme, and trimester/semester engine",
+                "Verified native in-app APK download and SHA-256 package installation",
+              ],
+              sha256: process.env.SHA_ARM64,
               signingIdentity: `SHA-256: ${process.env.SIGNER_SHA256}`,
+              artifacts: [
+                {
+                  abi: "arm64-v8a",
+                  downloadUrl: `https://github.com/${repo}/releases/download/${tag}/KLAttendly.apk`,
+                  sizeBytes: Number(process.env.SIZE_ARM64),
+                  sha256: process.env.SHA_ARM64,
+                },
+                {
+                  abi: "armeabi-v7a",
+                  downloadUrl: `https://github.com/${repo}/releases/download/${tag}/KLAttendly-armeabi-v7a.apk`,
+                  sizeBytes: Number(process.env.SIZE_ARMV7),
+                  sha256: process.env.SHA_ARMV7,
+                },
+                {
+                  abi: "universal",
+                  downloadUrl: `https://github.com/${repo}/releases/download/${tag}/KLAttendly-universal.apk`,
+                  sizeBytes: Number(process.env.SIZE_UNIV),
+                  sha256: process.env.SHA_UNIV,
+                },
+              ],
             };
             fs.writeFileSync("frontend/public/update.json", JSON.stringify(manifest, null, 2) + "\n");
           '

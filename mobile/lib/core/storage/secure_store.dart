@@ -11,6 +11,9 @@ class StudentPrefs {
     this.nickname = '',
     this.currentYear = '',
     this.currentSemester = '',
+    this.programmeId = '',
+    this.academicSessionAuto = true,
+    this.autoCheckUpdates = true,
     this.showCgpa = false,
     this.targetAttendance = 85.0,
     this.themeMode = 'system',
@@ -22,6 +25,9 @@ class StudentPrefs {
   final String nickname;
   final String currentYear;
   final String currentSemester;
+  final String programmeId;
+  final bool academicSessionAuto;
+  final bool autoCheckUpdates;
   final bool showCgpa;
   final double targetAttendance;
   final String themeMode; // 'light' | 'dark' | 'system'
@@ -33,6 +39,9 @@ class StudentPrefs {
     String? nickname,
     String? currentYear,
     String? currentSemester,
+    String? programmeId,
+    bool? academicSessionAuto,
+    bool? autoCheckUpdates,
     bool? showCgpa,
     double? targetAttendance,
     String? themeMode,
@@ -44,6 +53,9 @@ class StudentPrefs {
       nickname: nickname ?? this.nickname,
       currentYear: currentYear ?? this.currentYear,
       currentSemester: currentSemester ?? this.currentSemester,
+      programmeId: programmeId ?? this.programmeId,
+      academicSessionAuto: academicSessionAuto ?? this.academicSessionAuto,
+      autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
       showCgpa: showCgpa ?? this.showCgpa,
       targetAttendance: targetAttendance ?? this.targetAttendance,
       themeMode: themeMode ?? this.themeMode,
@@ -57,6 +69,9 @@ class StudentPrefs {
         'nickname': nickname,
         'currentYear': currentYear,
         'currentSemester': currentSemester,
+        'programmeId': programmeId,
+        'academicSessionAuto': academicSessionAuto,
+        'autoCheckUpdates': autoCheckUpdates,
         'showCgpa': showCgpa,
         'targetAttendance': targetAttendance,
         'themeMode': themeMode,
@@ -71,6 +86,9 @@ class StudentPrefs {
       nickname: (json['nickname']?.toString() ?? '').trim().replaceAll(RegExp(r'\s+'), ' '),
       currentYear: (json['currentYear']?.toString() ?? '').trim(),
       currentSemester: (json['currentSemester']?.toString() ?? '').trim(),
+      programmeId: (json['programmeId']?.toString() ?? '').trim(),
+      academicSessionAuto: json['academicSessionAuto'] != false,
+      autoCheckUpdates: json['autoCheckUpdates'] != false,
       showCgpa: json['showCgpa'] == true,
       targetAttendance: targetRaw.clamp(50.0, 99.0),
       themeMode: const {'light', 'dark', 'system'}.contains(json['themeMode'])

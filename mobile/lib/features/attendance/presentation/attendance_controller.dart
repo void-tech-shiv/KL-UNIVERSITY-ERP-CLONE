@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/domain/academic_session_engine.dart';
 import '../../../core/domain/ist_clock.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../academic_session/presentation/academic_session_controller.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../settings/presentation/settings_controller.dart';
 import '../../timetable/presentation/timetable_controller.dart';
@@ -98,13 +100,26 @@ class AttendanceController extends StateNotifier<AttendanceState> {
       final termsRes = await repo.fetchTerms(forceRefresh: forceRefresh);
       final terms = termsRes.value;
       final prefs = _ref.read(settingsControllerProvider);
+      final sessionCtrl = _ref.read(academicSessionProvider.notifier);
+      sessionCtrl.registerErpTermOptions(
+        years: terms.years,
+        semesters: terms.semesters,
+      );
+      final resolved = _ref.read(academicSessionProvider);
 
       var year = state.selectedYear;
-      if (year.isEmpty && prefs.currentYear.isNotEmpty) {
+      if (year.isEmpty && !prefs.academicSessionAuto && prefs.currentYear.isNotEmpty) {
         final targetKey = IstClock.normalizeAcademicYearKey(prefs.currentYear);
         year = terms.years
                 .where((y) => IstClock.normalizeAcademicYearKey(y) == targetKey)
                 .firstOrNull ??
+            '';
+      }
+      if (year.isEmpty && resolved != null) {
+        year = SmartAcademicSessionService.matchVerifiedErpYear(
+              academicYear: resolved.academicYear,
+              availableErpYears: terms.years,
+            ) ??
             '';
       }
       if (year.isEmpty && terms.years.isNotEmpty) {
@@ -113,11 +128,18 @@ class AttendanceController extends StateNotifier<AttendanceState> {
       }
 
       var sem = state.selectedSemester;
-      if (sem.isEmpty && prefs.currentSemester.isNotEmpty) {
+      if (sem.isEmpty && !prefs.academicSessionAuto && prefs.currentSemester.isNotEmpty) {
         final targetSemKey = IstClock.normalizeSemesterKey(prefs.currentSemester);
         sem = terms.semesters
                 .where((s) => IstClock.normalizeSemesterKey(s) == targetSemKey)
                 .firstOrNull ??
+            '';
+      }
+      if (sem.isEmpty && resolved != null) {
+        sem = SmartAcademicSessionService.matchVerifiedErpSemester(
+              session: resolved,
+              availableErpLabels: terms.semesters,
+            ) ??
             '';
       }
       if (sem.isEmpty && terms.semesters.isNotEmpty) {
@@ -171,6 +193,26 @@ class AttendanceController extends StateNotifier<AttendanceState> {
     } catch (e) {
       state = state.copyWith(loadingReport: false, error: e);
     }
+  }
+
+  Future<void> applyGlobalAcademicSession() async {
+    final terms = state.terms;
+    final resolved = _ref.read(academicSessionProvider);
+    if (terms == null || resolved == null) return;
+    final targetYear = SmartAcademicSessionService.matchVerifiedErpYear(
+          academicYear: resolved.academicYear,
+          availableErpYears: terms.years,
+        ) ??
+        terms.years.first;
+    final targetSem = SmartAcademicSessionService.matchVerifiedErpSemester(
+          session: resolved,
+          availableErpLabels: terms.semesters,
+        ) ??
+        terms.semesters.first;
+    if (targetYear == state.selectedYear && targetSem == state.selectedSemester) {
+      return;
+    }
+    await syncAttendance(academicYear: targetYear, semester: targetSem);
   }
 
   void setTargetPercent(double target) {

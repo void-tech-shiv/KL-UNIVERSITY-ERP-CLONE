@@ -8,6 +8,8 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_avatar.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../academic_session/presentation/academic_session_controller.dart';
+import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../../attendance/presentation/attendance_controller.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../exam_seating/presentation/seating_controller.dart';
@@ -65,6 +67,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
     final nickname = ref.watch(settingsControllerProvider.select((s) => s.nickname)).trim();
     final currentSemester =
         ref.watch(settingsControllerProvider.select((s) => s.currentSemester));
+    final academicSession = ref.watch(academicSessionProvider);
     final profile = ref.watch(profileControllerProvider.select((s) => s.profile));
     final attReport = ref.watch(attendanceControllerProvider.select((s) => s.report));
     final attLoading = ref.watch(attendanceControllerProvider.select((s) => s.loadingReport || s.loadingTerms));
@@ -208,7 +211,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          'ID $maskedId${currentSemester.isNotEmpty ? ' • $currentSemester' : ''}',
+                          'ID $maskedId${academicSession != null ? ' • ${academicSession.academicYear}' : (currentSemester.isNotEmpty ? ' • $currentSemester' : '')}',
                           style: TextStyle(
                             fontSize: 12.5,
                             color: Colors.white.withValues(alpha: 0.8),
@@ -245,6 +248,8 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
               ),
             ),
           ),
+          const SizedBox(height: 10),
+          const AcademicSessionPill(),
           const SizedBox(height: 12),
           RepaintBoundary(
             child: GridView.count(

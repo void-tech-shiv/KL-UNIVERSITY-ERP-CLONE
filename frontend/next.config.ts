@@ -52,6 +52,15 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: '/academic-calendar.json',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=300, stale-while-revalidate=1800',
+          },
+        ],
+      },
+      {
         source: '/api/:path*',
         headers: [
           {

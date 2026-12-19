@@ -123,6 +123,26 @@ class AttendlyApiClient {
   @visibleForTesting
   Dio get rawDio => _dio;
 
+  Future<Response<dynamic>> downloadToFile(
+    String url,
+    String savePath, {
+    ProgressCallback? onReceiveProgress,
+    CancelToken? cancelToken,
+    Duration? receiveTimeout,
+  }) {
+    return _dio.download(
+      url,
+      savePath,
+      cancelToken: cancelToken,
+      deleteOnError: true,
+      onReceiveProgress: onReceiveProgress,
+      options: Options(
+        responseType: ResponseType.bytes,
+        receiveTimeout: receiveTimeout ?? const Duration(minutes: 4),
+      ),
+    );
+  }
+
   Future<Map<String, dynamic>> getJson(
     String path, {
     Map<String, dynamic>? queryParameters,

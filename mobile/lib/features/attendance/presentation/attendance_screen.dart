@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/skeleton_loader.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../../notifications/presentation/notifications_controller.dart';
 import '../domain/attendance_models.dart';
 import 'attendance_controller.dart';
@@ -98,6 +99,8 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
                     padding: const EdgeInsets.all(12),
                     child: Column(
                       children: [
+                        const AcademicSessionPill(compact: true),
+                        const SizedBox(height: 10),
                         Row(
                           children: [
                             Expanded(

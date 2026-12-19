@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/domain/academic_session_engine.dart';
 import '../../../core/domain/ist_clock.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/cached_repository_mixin.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../academic_session/presentation/academic_session_controller.dart';
 import '../../attendance/presentation/attendance_controller.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../settings/presentation/settings_controller.dart';
@@ -123,17 +125,36 @@ class TimetableController extends StateNotifier<TimetableState> {
       final terms = termsResult.value;
       final prefs = _ref.read(settingsControllerProvider);
       final att = _ref.read(attendanceControllerProvider);
+      final sessionCtrl = _ref.read(academicSessionProvider.notifier);
+      sessionCtrl.registerErpTermOptions(
+        years: terms.years.map((y) => y.label).toList(growable: false),
+        semesters: terms.semesters.map((s) => s.label).toList(growable: false),
+      );
+      final resolved = _ref.read(academicSessionProvider);
 
       var yearVal = state.selectedYearValue;
       var explicitSelection = yearVal.isNotEmpty;
 
-      if (yearVal.isEmpty && prefs.currentYear.isNotEmpty) {
+      if (yearVal.isEmpty && !prefs.academicSessionAuto && prefs.currentYear.isNotEmpty) {
         yearVal = _matchOptionValue(
           terms.years,
           prefs.currentYear,
           IstClock.normalizeAcademicYearKey,
         );
         if (yearVal.isNotEmpty) explicitSelection = true;
+      }
+      if (yearVal.isEmpty && resolved != null) {
+        final matchedLabel = SmartAcademicSessionService.matchVerifiedErpYear(
+          academicYear: resolved.academicYear,
+          availableErpYears: terms.years.map((y) => y.label).toList(growable: false),
+        );
+        if (matchedLabel != null) {
+          yearVal = terms.years
+                  .where((y) => y.label == matchedLabel)
+                  .map((y) => y.value)
+                  .firstOrNull ??
+              '';
+        }
       }
       if (yearVal.isEmpty && att.selectedYear.isNotEmpty) {
         yearVal = _matchOptionValue(
@@ -150,12 +171,25 @@ class TimetableController extends StateNotifier<TimetableState> {
       }
 
       var semVal = state.selectedSemesterValue;
-      if (semVal.isEmpty && prefs.currentSemester.isNotEmpty) {
+      if (semVal.isEmpty && !prefs.academicSessionAuto && prefs.currentSemester.isNotEmpty) {
         semVal = _matchOptionValue(
           terms.semesters,
           prefs.currentSemester,
           IstClock.normalizeSemesterKey,
         );
+      }
+      if (semVal.isEmpty && resolved != null) {
+        final matchedSem = SmartAcademicSessionService.matchVerifiedErpSemester(
+          session: resolved,
+          availableErpLabels: terms.semesters.map((s) => s.label).toList(growable: false),
+        );
+        if (matchedSem != null) {
+          semVal = terms.semesters
+                  .where((s) => s.label == matchedSem)
+                  .map((s) => s.value)
+                  .firstOrNull ??
+              '';
+        }
       }
       if (semVal.isEmpty && att.selectedSemester.isNotEmpty) {
         semVal = _matchOptionValue(
@@ -263,6 +297,35 @@ class TimetableController extends StateNotifier<TimetableState> {
       }
       state = state.copyWith(loadingReport: false, error: e);
     }
+  }
+
+  Future<void> applyGlobalAcademicSession() async {
+    final terms = state.terms;
+    final resolved = _ref.read(academicSessionProvider);
+    if (terms == null || resolved == null) return;
+    final matchedYear = SmartAcademicSessionService.matchVerifiedErpYear(
+      academicYear: resolved.academicYear,
+      availableErpYears: terms.years.map((y) => y.label).toList(growable: false),
+    );
+    final matchedSem = SmartAcademicSessionService.matchVerifiedErpSemester(
+      session: resolved,
+      availableErpLabels: terms.semesters.map((s) => s.label).toList(growable: false),
+    );
+    final yrVal = terms.years
+            .where((y) => y.label == matchedYear)
+            .map((y) => y.value)
+            .firstOrNull ??
+        terms.years.firstOrNull?.value ??
+        '';
+    final semVal = terms.semesters
+            .where((s) => s.label == matchedSem)
+            .map((s) => s.value)
+            .firstOrNull ??
+        terms.semesters.firstOrNull?.value ??
+        '';
+    if (yrVal.isEmpty || semVal.isEmpty) return;
+    if (yrVal == state.selectedYearValue && semVal == state.selectedSemesterValue) return;
+    await fetchReport(yearValue: yrVal, semesterValue: semVal);
   }
 
   void setSelectedDay(String day) {

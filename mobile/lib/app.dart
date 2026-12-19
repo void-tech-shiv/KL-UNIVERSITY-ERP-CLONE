@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'features/academic_session/presentation/academic_session_controller.dart';
 import 'features/auth/presentation/auth_controller.dart';
 import 'features/settings/presentation/settings_controller.dart';
 
@@ -13,11 +14,29 @@ class KLAttendlyApp extends ConsumerStatefulWidget {
   ConsumerState<KLAttendlyApp> createState() => _KLAttendlyAppState();
 }
 
-class _KLAttendlyAppState extends ConsumerState<KLAttendlyApp> {
+class _KLAttendlyAppState extends ConsumerState<KLAttendlyApp>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     Future.microtask(() => ref.read(authControllerProvider.notifier).initialize());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(academicSessionProvider.notifier).recalculate();
+      if (ref.read(authControllerProvider).isAuthenticated) {
+        ref.read(updateControllerProvider.notifier).checkOnStartupOnce();
+      }
+    }
   }
 
   @override
