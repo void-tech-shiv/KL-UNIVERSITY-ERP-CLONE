@@ -48,9 +48,9 @@ class OutpassState {
     this.hourlyReason = '',
     this.hourlyMeals = const OutpassMealPreferences(),
     this.multiDepDateIso = '',
-    this.multiDepTime = '09:00 AM',
+    this.multiDepTime = '09:00',
     this.multiRetDateIso = '',
-    this.multiRetTime = '06:00 PM',
+    this.multiRetTime = '18:00',
     this.multiReason = '',
     this.multiMeals = const OutpassMealPreferences(),
   });
@@ -419,8 +419,13 @@ class OutpassController extends StateNotifier<OutpassState> {
     checkEligibility(dateIso: dateIso);
   }
 
-  void setHourlyOutTime(String val) =>
-      state = state.copyWith(hourlyOutTime: val, hourlyInTime: '');
+  void setHourlyOutTime(String val) => state = state.copyWith(
+        hourlyOutTime: val,
+        hourlyInTime: OutpassEngine.resolveReturnTimeAfterOutChange(
+          val,
+          state.hourlyInTime,
+        ),
+      );
   void setHourlyInTime(String val) => state = state.copyWith(hourlyInTime: val);
   void setHourlyReason(String val) => state = state.copyWith(hourlyReason: val);
   void setHourlyMeals(OutpassMealPreferences meals) =>
