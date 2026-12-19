@@ -18,6 +18,12 @@ export const DAILY_OUTPASS_LIMIT_MESSAGE =
 export const NO_VALID_RETURN_TIME_MESSAGE =
   'No valid same-day return time is available.';
 
+export const OUTPASS_SUBMIT_CONFIRM_PROMPT =
+  'Submit this outpass request for warden approval?';
+
+export const OUTPASS_SUBMIT_SUCCESS_MESSAGE =
+  'Your outpass request has been submitted. Please wait for warden approval.';
+
 const MONTH_INDEX = {
   jan: 1,
   january: 1,
@@ -707,4 +713,66 @@ export function filterAndSortOutpassRequests(records, filters = {}) {
   });
 
   return filtered;
+}
+
+const VALID_MEAL_PREFERENCES = new Set(['required', 'not_required']);
+
+export function createOutpassSubmissionKey() {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `op_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+  }
+  return `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export function buildHourlyOutpassSubmissionPayload(input, nowMs = Date.now()) {
+  const errors = {};
+  const draft = {
+    appliedDateIso: parseOutpassDateIso(input?.appliedDateIso) || '',
+    outTime: formatOutpassTime24h(input?.outTime),
+    inTime: formatOutpassTime24h(input?.inTime),
+    reason: cleanOutpassText(input?.reason),
+  };
+
+  const validated = validateHourlyOutpassDraft(draft, nowMs);
+  Object.assign(errors, validated.errors);
+
+  const rawMeals = input?.meals && typeof input.meals === 'object' ? input.meals : null;
+  const meals = {};
+  for (const mealKey of ['breakfast', 'lunch', 'snack', 'dinner']) {
+    const val = rawMeals ? rawMeals[mealKey] : undefined;
+    if (!VALID_MEAL_PREFERENCES.has(val)) {
+      errors[`meals.${mealKey}`] = `Select a valid ${mealKey} meal preference.`;
+    } else {
+      meals[mealKey] = val;
+    }
+  }
+
+  const submissionKey = cleanOutpassText(input?.submissionKey);
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(submissionKey)) {
+    errors.submissionKey = 'Missing or invalid submission confirmation token.';
+  }
+
+  if (Object.keys(errors).length > 0 || !validated.valid || validated.durationMinutes === null) {
+    const firstErr = Object.values(errors)[0] || 'Complete all required hourly outpass fields.';
+    return {
+      ok: false,
+      message: String(firstErr),
+      errors,
+    };
+  }
+
+  return {
+    ok: true,
+    durationMinutes: validated.durationMinutes,
+    durationLabel: validated.durationLabel,
+    payload: {
+      category: 'hourly',
+      appliedDateIso: draft.appliedDateIso,
+      outTime: draft.outTime,
+      inTime: draft.inTime,
+      reason: draft.reason,
+      meals,
+      submissionKey,
+    },
+  };
 }

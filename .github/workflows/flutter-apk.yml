@@ -37,6 +37,8 @@ jobs:
       signing_mode: ${{ steps.keystore_setup.outputs.signing_mode }}
       version_code: ${{ steps.meta.outputs.version_code }}
       version_name: ${{ steps.meta.outputs.version_name }}
+      apk_version_code_arm64: ${{ steps.sign_verify.outputs.apk_version_code_arm64 }}
+      apk_version_code_armv7: ${{ steps.sign_verify.outputs.apk_version_code_armv7 }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -120,10 +122,16 @@ jobs:
       - name: Build signed Flutter release APKs
         working-directory: mobile
         run: |
+          CHANNEL="beta"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.release_channel }}" = "stable" ]; then
+            CHANNEL="stable"
+          fi
           flutter build apk --release \
-            --dart-define=ATTENDLY_BASE_URL=https://klattendly.codedev.co.in
+            --dart-define=ATTENDLY_BASE_URL=https://klattendly.codedev.co.in \
+            --dart-define=ATTENDLY_UPDATE_CHANNEL="$CHANNEL"
           flutter build apk --release --split-per-abi \
-            --dart-define=ATTENDLY_BASE_URL=https://klattendly.codedev.co.in
+            --dart-define=ATTENDLY_BASE_URL=https://klattendly.codedev.co.in \
+            --dart-define=ATTENDLY_UPDATE_CHANNEL="$CHANNEL"
 
       - name: Verify APK signature and capture signing identity
         id: sign_verify
@@ -131,6 +139,7 @@ jobs:
         run: |
           set -euo pipefail
           APK_ARM64="mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          APK_ARMV7="mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk"
           APK_UNIV="mobile/build/app/outputs/flutter-apk/app-release.apk"
           CERT_OUT="$("${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK_ARM64")"
           echo "$CERT_OUT"
@@ -140,10 +149,15 @@ jobs:
             exit 1
           fi
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "$APK_UNIV" >/dev/null
+          AAPT2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          ARM64_CODE="$("$AAPT2" dump badging "$APK_ARM64" | head -n1 | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+          ARMV7_CODE="$("$AAPT2" dump badging "$APK_ARMV7" | head -n1 | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
           echo "signing_sha256=${SIGNER_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "apk_version_code_arm64=${ARM64_CODE}" >> "$GITHUB_OUTPUT"
+          echo "apk_version_code_armv7=${ARMV7_CODE}" >> "$GITHUB_OUTPUT"
           cp "$APK_ARM64" mobile/build/app/outputs/flutter-apk/KLAttendly.apk
           cp "$APK_UNIV" mobile/build/app/outputs/flutter-apk/KLAttendly-universal.apk
-          cp mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk mobile/build/app/outputs/flutter-apk/KLAttendly-armeabi-v7a.apk
+          cp "$APK_ARMV7" mobile/build/app/outputs/flutter-apk/KLAttendly-armeabi-v7a.apk
 
       - name: Upload verified Flutter APK artifacts
         uses: actions/upload-artifact@v4
@@ -157,7 +171,7 @@ jobs:
           retention-days: 14
 
   publish-beta-release:
-    name: Publish Flutter 1.0 Beta Pre-release (keeps 0.7.2 stable intact)
+    name: Publish Flutter Beta Pre-release & Public /update-beta.json (keeps stable 0.7.2 intact)
     needs: build-flutter-apk
     if: github.event_name == 'workflow_dispatch' && inputs.release_channel == 'beta'
     runs-on: ubuntu-latest
@@ -165,6 +179,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
       - name: Download verified Flutter APK artifacts
         uses: actions/download-artifact@v4
         with:
@@ -172,6 +192,7 @@ jobs:
           path: dist
 
       - name: Publish Beta Pre-release on GitHub Releases
+        id: beta_rel
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -185,6 +206,7 @@ jobs:
           SHA_ARM64="$(sha256sum dist/KLAttendly.apk | awk '{print $1}')"
           SHA_UNIV="$(sha256sum dist/KLAttendly-universal.apk | awk '{print $1}')"
           TAG="attendly-flutter-v${VERSION_NAME}-b${VERSION_CODE}-beta"
+          RELEASE_DATE="$(date -u +%Y-%m-%d)"
 
           gh release delete "$TAG" --repo "${GITHUB_REPOSITORY}" --yes >/dev/null 2>&1 || true
           gh release create "$TAG" \
@@ -196,6 +218,80 @@ jobs:
             --title "KLAttendly Flutter ${VERSION_NAME} (build ${VERSION_CODE}) — Beta" \
             --notes "Native Flutter Beta release (${VERSION_NAME}, build ${VERSION_CODE}). Signing mode: ${SIGNING_MODE} (cert SHA-256: ${SIGNER_SHA256}). arm64-v8a SHA-256: ${SHA_ARM64} | universal SHA-256: ${SHA_UNIV}. Preserves stable 0.7.2 release." \
             --prerelease
+
+          echo "release_date=${RELEASE_DATE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish public Beta APK download & /update-beta.json manifest
+        env:
+          VERSION_NAME: ${{ needs.build-flutter-apk.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.build-flutter-apk.outputs.version_code }}
+          ARM64_CODE: ${{ needs.build-flutter-apk.outputs.apk_version_code_arm64 }}
+          ARMV7_CODE: ${{ needs.build-flutter-apk.outputs.apk_version_code_armv7 }}
+          SIGNER_SHA256: ${{ needs.build-flutter-apk.outputs.signing_sha256 }}
+          RELEASE_DATE: ${{ steps.beta_rel.outputs.release_date }}
+          TAG: ${{ steps.beta_rel.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p frontend/public/downloads/beta
+          cp dist/KLAttendly.apk frontend/public/downloads/beta/KLAttendly-beta.apk
+          cp dist/KLAttendly-armeabi-v7a.apk frontend/public/downloads/beta/KLAttendly-armeabi-v7a-beta.apk
+          SHA_ARM64="$(sha256sum frontend/public/downloads/beta/KLAttendly-beta.apk | awk '{print $1}')"
+          SIZE_ARM64="$(stat -c%s frontend/public/downloads/beta/KLAttendly-beta.apk)"
+          SHA_ARMV7="$(sha256sum frontend/public/downloads/beta/KLAttendly-armeabi-v7a-beta.apk | awk '{print $1}')"
+          SIZE_ARMV7="$(stat -c%s frontend/public/downloads/beta/KLAttendly-armeabi-v7a-beta.apk)"
+          export SHA_ARM64 SIZE_ARM64 SHA_ARMV7 SIZE_ARMV7
+          node -e '
+            const fs = require("fs");
+            const arm64Code = Number(process.env.ARM64_CODE || process.env.BUILD_NUMBER);
+            const armv7Code = Number(process.env.ARMV7_CODE || process.env.BUILD_NUMBER);
+            const manifest = {
+              status: "available",
+              versionName: process.env.VERSION_NAME,
+              versionCode: arm64Code,
+              buildNumber: Number(process.env.BUILD_NUMBER),
+              minimumSupportedVersionCode: 11,
+              downloadUrl: "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk",
+              sizeBytes: Number(process.env.SIZE_ARM64),
+              releaseDate: process.env.RELEASE_DATE,
+              publishedAt: new Date().toISOString(),
+              releaseChannel: "beta",
+              mandatory: false,
+              releaseNotes: [
+                `KLAttendly Flutter ${process.env.VERSION_NAME} (build ${process.env.BUILD_NUMBER}) — Beta`,
+                "V7 Hostel Outpass & updated Android features",
+                "Verified public download and SHA-256 package signature verification",
+              ],
+              sha256: process.env.SHA_ARM64,
+              signingIdentity: `SHA-256: ${process.env.SIGNER_SHA256}`,
+              artifacts: [
+                {
+                  abi: "arm64-v8a",
+                  versionCode: arm64Code,
+                  downloadUrl: "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk",
+                  sizeBytes: Number(process.env.SIZE_ARM64),
+                  sha256: process.env.SHA_ARM64,
+                },
+                {
+                  abi: "armeabi-v7a",
+                  versionCode: armv7Code,
+                  downloadUrl: "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-armeabi-v7a-beta.apk",
+                  sizeBytes: Number(process.env.SIZE_ARMV7),
+                  sha256: process.env.SHA_ARMV7,
+                },
+              ],
+            };
+            fs.writeFileSync("frontend/public/update-beta.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/public/downloads/beta/KLAttendly-beta.apk frontend/public/downloads/beta/KLAttendly-armeabi-v7a-beta.apk frontend/public/update-beta.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish Flutter Beta ${VERSION_NAME} (build ${BUILD_NUMBER}) manifest and APKs (${TAG})"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
 
   promote-stable-release:
     name: Promote verified Flutter APK to Stable & /update.json
@@ -261,7 +357,9 @@ jobs:
       - name: Update public APK download & /update.json manifest
         env:
           VERSION_NAME: ${{ needs.build-flutter-apk.outputs.version_name }}
-          VERSION_CODE: ${{ needs.build-flutter-apk.outputs.version_code }}
+          BUILD_NUMBER: ${{ needs.build-flutter-apk.outputs.version_code }}
+          ARM64_CODE: ${{ needs.build-flutter-apk.outputs.apk_version_code_arm64 }}
+          ARMV7_CODE: ${{ needs.build-flutter-apk.outputs.apk_version_code_armv7 }}
           SIGNER_SHA256: ${{ needs.build-flutter-apk.outputs.signing_sha256 }}
           APK_SHA256: ${{ steps.release.outputs.apk_sha256 }}
           RELEASE_DATE: ${{ steps.release.outputs.release_date }}
@@ -271,21 +369,21 @@ jobs:
           set -euo pipefail
           mkdir -p frontend/public/downloads
           cp dist/KLAttendly.apk frontend/public/downloads/KLAttendly.apk
-          SHA_ARM64="$(sha256sum dist/KLAttendly.apk | awk '{print $1}')"
-          SIZE_ARM64="$(stat -c%s dist/KLAttendly.apk)"
-          SHA_ARMV7="$(sha256sum dist/KLAttendly-armeabi-v7a.apk | awk '{print $1}')"
-          SIZE_ARMV7="$(stat -c%s dist/KLAttendly-armeabi-v7a.apk)"
-          SHA_UNIV="$(sha256sum dist/KLAttendly-universal.apk | awk '{print $1}')"
-          SIZE_UNIV="$(stat -c%s dist/KLAttendly-universal.apk)"
-          export SHA_ARM64 SIZE_ARM64 SHA_ARMV7 SIZE_ARMV7 SHA_UNIV SIZE_UNIV
+          cp dist/KLAttendly-armeabi-v7a.apk frontend/public/downloads/KLAttendly-armeabi-v7a.apk
+          SHA_ARM64="$(sha256sum frontend/public/downloads/KLAttendly.apk | awk '{print $1}')"
+          SIZE_ARM64="$(stat -c%s frontend/public/downloads/KLAttendly.apk)"
+          SHA_ARMV7="$(sha256sum frontend/public/downloads/KLAttendly-armeabi-v7a.apk | awk '{print $1}')"
+          SIZE_ARMV7="$(stat -c%s frontend/public/downloads/KLAttendly-armeabi-v7a.apk)"
+          export SHA_ARM64 SIZE_ARM64 SHA_ARMV7 SIZE_ARMV7
           node -e '
             const fs = require("fs");
-            const tag = process.env.TAG;
-            const repo = process.env.GITHUB_REPOSITORY;
+            const arm64Code = Number(process.env.ARM64_CODE || process.env.BUILD_NUMBER);
+            const armv7Code = Number(process.env.ARMV7_CODE || process.env.BUILD_NUMBER);
             const manifest = {
               status: "available",
               versionName: process.env.VERSION_NAME,
-              versionCode: Number(process.env.VERSION_CODE),
+              versionCode: arm64Code,
+              buildNumber: Number(process.env.BUILD_NUMBER),
               minimumSupportedVersionCode: 10,
               downloadUrl: "https://klattendly.codedev.co.in/downloads/KLAttendly.apk",
               sizeBytes: Number(process.env.SIZE_ARM64),
@@ -294,7 +392,7 @@ jobs:
               releaseChannel: "stable",
               mandatory: false,
               releaseNotes: [
-                `KLAttendly Flutter ${process.env.VERSION_NAME} (build ${process.env.VERSION_CODE}) release`,
+                `KLAttendly Flutter ${process.env.VERSION_NAME} (build ${process.env.BUILD_NUMBER}) release`,
                 "Smart academic year, programme, and trimester/semester engine",
                 "Verified native in-app APK download and SHA-256 package installation",
               ],
@@ -303,21 +401,17 @@ jobs:
               artifacts: [
                 {
                   abi: "arm64-v8a",
-                  downloadUrl: `https://github.com/${repo}/releases/download/${tag}/KLAttendly.apk`,
+                  versionCode: arm64Code,
+                  downloadUrl: "https://klattendly.codedev.co.in/downloads/KLAttendly.apk",
                   sizeBytes: Number(process.env.SIZE_ARM64),
                   sha256: process.env.SHA_ARM64,
                 },
                 {
                   abi: "armeabi-v7a",
-                  downloadUrl: `https://github.com/${repo}/releases/download/${tag}/KLAttendly-armeabi-v7a.apk`,
+                  versionCode: armv7Code,
+                  downloadUrl: "https://klattendly.codedev.co.in/downloads/KLAttendly-armeabi-v7a.apk",
                   sizeBytes: Number(process.env.SIZE_ARMV7),
                   sha256: process.env.SHA_ARMV7,
-                },
-                {
-                  abi: "universal",
-                  downloadUrl: `https://github.com/${repo}/releases/download/${tag}/KLAttendly-universal.apk`,
-                  sizeBytes: Number(process.env.SIZE_UNIV),
-                  sha256: process.env.SHA_UNIV,
                 },
               ],
             };
@@ -325,8 +419,8 @@ jobs:
           '
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add frontend/public/downloads/KLAttendly.apk frontend/public/update.json
+          git add frontend/public/downloads/KLAttendly.apk frontend/public/downloads/KLAttendly-armeabi-v7a.apk frontend/public/update.json
           if ! git diff --cached --quiet; then
-            git commit -m "Publish Flutter ${VERSION_NAME} (build ${VERSION_CODE}) manifest (${TAG})"
+            git commit -m "Publish Flutter ${VERSION_NAME} (build ${BUILD_NUMBER}) manifest (${TAG})"
             git push origin HEAD:main
           fi

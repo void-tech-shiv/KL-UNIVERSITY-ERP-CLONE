@@ -50,6 +50,18 @@ class OutpassRepository {
     );
   }
 
+  Future<OutpassSubmissionResult> submitHourlyOutpass(
+    OutpassSubmissionRequest request, {
+    CancelToken? cancelToken,
+  }) async {
+    final json = await _api.postJson(
+      '/api/erp/outpass/submit',
+      body: request.toJson(),
+      cancelToken: cancelToken,
+    );
+    return OutpassSubmissionResult.fromJson(json);
+  }
+
   /// Opens ONLY verified official KL University ERP HTTPS URLs externally.
   Future<bool> openOfficialErpUrl(String rawUrl) async {
     final uri = Uri.tryParse(rawUrl);

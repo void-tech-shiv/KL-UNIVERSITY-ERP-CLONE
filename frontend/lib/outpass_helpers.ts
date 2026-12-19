@@ -4,6 +4,8 @@ export {
   ERP_OUTPASS_LIST_URL,
   DAILY_OUTPASS_LIMIT_MESSAGE,
   NO_VALID_RETURN_TIME_MESSAGE,
+  OUTPASS_SUBMIT_CONFIRM_PROMPT,
+  OUTPASS_SUBMIT_SUCCESS_MESSAGE,
   cleanOutpassText,
   cleanNullableOutpassText,
   resolveMaxOutpassPages,
@@ -28,11 +30,14 @@ export {
   computeOutpassSummary,
   mergeOutpassPages,
   filterAndSortOutpassRequests,
+  createOutpassSubmissionKey,
+  buildHourlyOutpassSubmissionPayload,
 } from './outpass_helpers_core.mjs';
 
 export type {
   OutpassApprovalStatus,
   OutpassScheduleStatus,
+  OutpassCapabilities,
   OutpassCategory,
   MealPreferenceValue,
   OutpassMealPreferences,
@@ -41,6 +46,8 @@ export type {
   OutpassHistoryPageResponse,
   OutpassEligibilityApiResponse,
   OutpassDailyEligibility,
+  OutpassSubmissionRequest,
+  OutpassSubmissionResult,
   HourlyOutpassDraft,
   MultiDayOutpassDraft,
   OutpassSubView,

@@ -9,18 +9,26 @@ class AppConfig {
     defaultValue: 'https://klattendly.codedev.co.in',
   );
 
+  /// Release channel checked for in-app updates ('beta' or 'stable').
+  static const String updateChannel = String.fromEnvironment(
+    'ATTENDLY_UPDATE_CHANNEL',
+    defaultValue: 'beta',
+  );
+
   /// Identifies requests coming from the official Flutter Android client
   /// without ever spoofing browser `Origin` or bypassing server CSRF validation.
   static const String mobileClientId = 'klattendly-flutter-android';
 
-  /// Expected signing cert SHA-256 of verified CI releases (uppercase/lowercase hex without colons).
+  /// Expected signing cert SHA-256 of verified Flutter CI releases (without colons).
   static const String expectedCiSignerSha256 =
-      '7ffcbe32c57fc103a8f749511ef3014a353781568f773d9190652321f1a034b9';
+      '4a72eaa7c82cd74c5041cd02b937e0d5d21430ff9b759d679410a0e50f0184e5';
 
   static const Duration connectTimeout = Duration(seconds: 15);
   static const Duration receiveTimeout = Duration(seconds: 35);
   static const int maxNetworkRetries = 2;
 
   static Uri get baseUri => Uri.parse(baseUrl);
-  static String get updateManifestUrl => '$baseUrl/update.json';
+  static String get updateManifestPath =>
+      updateChannel == 'stable' ? '/update.json' : '/update-beta.json';
+  static String get updateManifestUrl => '$baseUrl$updateManifestPath';
 }

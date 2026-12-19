@@ -2,10 +2,14 @@ import type {
   HourlyOutpassDraft,
   MultiDayOutpassDraft,
   OutpassApprovalStatus,
+  OutpassCapabilities,
   OutpassCategory,
   OutpassDailyEligibility,
+  OutpassMealPreferences,
   OutpassRequest,
   OutpassScheduleStatus,
+  OutpassSubmissionRequest,
+  OutpassSubmissionResult,
   OutpassSummary,
 } from './outpass_types';
 
@@ -14,6 +18,8 @@ export declare const ERP_OUTPASS_HOURLY_URL: string;
 export declare const ERP_OUTPASS_LIST_URL: string;
 export declare const DAILY_OUTPASS_LIMIT_MESSAGE: string;
 export declare const NO_VALID_RETURN_TIME_MESSAGE: string;
+export declare const OUTPASS_SUBMIT_CONFIRM_PROMPT: string;
+export declare const OUTPASS_SUBMIT_SUCCESS_MESSAGE: string;
 
 export declare function cleanOutpassText(value: unknown): string;
 export declare function cleanNullableOutpassText(value: unknown): string | null;
@@ -105,3 +111,10 @@ export declare function filterAndSortOutpassRequests(
     sortBy?: 'newest' | 'oldest';
   },
 ): OutpassRequest[];
+export declare function createOutpassSubmissionKey(): string;
+export declare function buildHourlyOutpassSubmissionPayload(
+  input: unknown,
+  nowMs?: number,
+):
+  | { ok: true; payload: OutpassSubmissionRequest; durationMinutes: number; durationLabel: string | null }
+  | { ok: false; message: string; errors: Record<string, string> };

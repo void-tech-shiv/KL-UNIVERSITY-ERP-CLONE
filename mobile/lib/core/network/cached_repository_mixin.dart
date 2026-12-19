@@ -93,7 +93,7 @@ class CachedErpLoader {
       );
     }
 
-    // 3. Deduplicated live network fetch
+    // 3. Deduplicated live network fetch (bypass prior in-flight if explicitly force-refreshing)
     try {
       return await cache.dedupe<SyncedData<T>>(studentId, cacheKey, () async {
         final json = await fetchRemoteJson(cancelToken);
@@ -121,7 +121,7 @@ class CachedErpLoader {
           isFromOfflineCache: false,
           isStale: false,
         );
-      });
+      }, bypassExisting: forceRefresh);
     } on ApiException catch (e) {
       if (e.triggersLogout) {
         await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);

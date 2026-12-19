@@ -211,6 +211,8 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
     required List<MapEntry<String, String>> fields,
     required String portalUrl,
     required bool canContinue,
+    bool directSubmissionVerified = false,
+    VoidCallback? onDirectSubmitRequested,
   }) async {
     final c = context.colors;
     await showModalBottomSheet<void>(
@@ -259,7 +261,9 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                 borderColor: c.accent.withValues(alpha: 0.35),
                 padding: const EdgeInsets.all(10),
                 child: Text(
-                  'Direct ERP submission is routed to the verified university portal so official eligibility and approvals remain authoritative.',
+                  directSubmissionVerified
+                      ? 'Submitting sends a permission request using your authenticated student session. Official approval remains with the hostel warden.'
+                      : 'Direct ERP submission is routed to the verified university portal so official eligibility and approvals remain authoritative.',
                   style: TextStyle(fontSize: 12, color: c.textPrimary),
                 ),
               ),
@@ -273,16 +277,28 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                     onPressed: () => Navigator.of(ctx).pop(),
                     child: const Text('Edit Request'),
                   ),
-                  FilledButton.icon(
-                    onPressed: canContinue
-                        ? () {
-                            Navigator.of(ctx).pop();
-                            _launchOfficialErp(portalUrl);
-                          }
-                        : null,
-                    icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                    label: const Text('Continue to Official ERP'),
-                  ),
+                  if (directSubmissionVerified && onDirectSubmitRequested != null)
+                    FilledButton.icon(
+                      onPressed: canContinue
+                          ? () {
+                              Navigator.of(ctx).pop();
+                              onDirectSubmitRequested();
+                            }
+                          : null,
+                      icon: const Icon(Icons.send_rounded, size: 17),
+                      label: const Text('Submit Outpass Request'),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: canContinue
+                          ? () {
+                              Navigator.of(ctx).pop();
+                              _launchOfficialErp(portalUrl);
+                            }
+                          : null,
+                      icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                      label: const Text('Continue to Official ERP'),
+                    ),
                 ],
               ),
             ],
@@ -657,6 +673,111 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
     OutpassController ctrl,
   ) {
     final c = context.colors;
+
+    Future<void> confirmAndSubmitHourly() async {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          title: const Text('Confirm Outpass Submission'),
+          content: const Text(OutpassEngine.confirmSubmissionPrompt),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dCtx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dCtx).pop(true),
+              child: const Text('Confirm & Submit'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      final ok = await ctrl.submitHourlyRequest(
+        submissionKey: OutpassEngine.createSubmissionKey(),
+      );
+      if (ok && context.mounted) {
+        _hourlyReasonCtrl.clear();
+      }
+    }
+
+    if (state.submissionSuccess != null) {
+      final result = state.submissionSuccess!;
+      final approvalColors = _approvalColors(c, result.approvalStatus);
+      return [
+        AttendlyCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.check_circle_rounded, color: c.success, size: 22),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Outpass Request Submitted',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                OutpassEngine.submissionSuccessMessage,
+                style: TextStyle(fontSize: 13.5, color: c.textPrimary),
+              ),
+              const SizedBox(height: 12),
+              if (result.requestId != null && result.requestId!.isNotEmpty)
+                _DetailRow('Reference', result.requestId!),
+              _DetailRow(
+                'Applied Date',
+                IstClock.formatAcademicDateFull(result.appliedDateIso),
+              ),
+              _DetailRow(
+                'Out Time -> In Time',
+                '${OutpassEngine.formatTime24h(result.outTime)} -> ${OutpassEngine.formatTime24h(result.inTime)}',
+              ),
+              Row(
+                children: [
+                  Text(
+                    'Official Status: ',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                  StatusPill(
+                    label: result.approvalLabel,
+                    backgroundColor: approvalColors.bg,
+                    foregroundColor: approvalColors.fg,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: () {
+                  ctrl.clearSubmissionFeedback();
+                  _switchSubView(OutpassSubView.history);
+                },
+                icon: const Icon(Icons.history_rounded, size: 17),
+                label: const Text('View Request History'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () {
+                  ctrl.clearSubmissionFeedback();
+                  _switchSubView(OutpassSubView.dashboard);
+                },
+                child: const Text('Back to Overview'),
+              ),
+            ],
+          ),
+        ),
+      ];
+    }
+
     final depSlots = OutpassEngine.availableDepartureSlots(state.appliedDateIso);
     final outMins = IstClock.parseClockTimeMinutes(state.hourlyOutTime);
     final retSlots = outMins != null
@@ -670,6 +791,35 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
     );
 
     return [
+      if (state.submitError != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: AttendlyCard(
+            color: c.dangerSoft,
+            borderColor: c.danger.withValues(alpha: 0.35),
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  state.submitError!,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.danger,
+                  ),
+                ),
+                if (state.submitUncertain) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: () => _switchSubView(OutpassSubView.history),
+                    child: const Text('Check Request History'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
       AttendlyCard(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -783,7 +933,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                 (v) => ctrl.setHourlyMeals(state.hourlyMeals.copyWith(dinner: v))),
             const SizedBox(height: 12),
             FilledButton(
-              onPressed: !state.dailyEligibility.canApply
+              onPressed: !state.dailyEligibility.canApply || state.submitting
                   ? null
                   : () {
                       setState(() => _showHourlyValidation = true);
@@ -792,6 +942,10 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                         heading: 'Review Hourly Outpass',
                         portalUrl: kErpOutpassHourlyUrl,
                         canContinue: state.dailyEligibility.canApply,
+                        directSubmissionVerified: state.directSubmissionVerified,
+                        onDirectSubmitRequested: () {
+                          confirmAndSubmitHourly();
+                        },
                         fields: [
                           MapEntry('Applied Date', IstClock.formatAcademicDateFull(state.appliedDateIso)),
                           MapEntry('Out Time', OutpassEngine.formatTime24h(state.hourlyOutTime)),

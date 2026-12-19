@@ -2,18 +2,21 @@ class UpdateArtifact {
   const UpdateArtifact({
     required this.abi,
     required this.downloadUrl,
+    this.versionCode,
     this.sizeBytes,
     this.sha256,
   });
 
   final String abi;
   final String downloadUrl;
+  final int? versionCode;
   final int? sizeBytes;
   final String? sha256;
 
   factory UpdateArtifact.fromJson(Map<String, dynamic> json) => UpdateArtifact(
         abi: json['abi']?.toString().trim().toLowerCase() ?? 'universal',
         downloadUrl: json['downloadUrl']?.toString().trim() ?? '',
+        versionCode: (json['versionCode'] as num?)?.toInt(),
         sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
         sha256: json['sha256']?.toString().trim(),
       );
@@ -391,9 +394,10 @@ class AppUpdateEvaluation {
       deviceAbis,
     );
 
-    if ((manifest.versionCode ?? 0) <= 0 ||
-        (manifest.versionName ?? '').trim().isEmpty ||
-        bestArtifact == null) {
+    final availableCode = bestArtifact?.versionCode ?? manifest.versionCode;
+    if (bestArtifact == null ||
+        (availableCode ?? 0) <= 0 ||
+        (manifest.versionName ?? '').trim().isEmpty) {
       return AppUpdateEvaluation(
         state: UpdateCheckState.error,
         statusText: 'Unable to check for updates. Invalid release manifest.',
@@ -402,8 +406,7 @@ class AppUpdateEvaluation {
       );
     }
 
-    final availableCode = manifest.versionCode!;
-    final isNewer = availableCode > installedVersionCode;
+    final isNewer = availableCode! > installedVersionCode;
     return AppUpdateEvaluation(
       state: isNewer ? UpdateCheckState.available : UpdateCheckState.latest,
       statusText: isNewer ? 'Update available' : 'You are using the latest version.',

@@ -787,12 +787,22 @@ export default function Home() {
               )}
 
               {showAppDownload && (
-                <a
-                  href="/downloads/KLAttendly.apk"
-                  download="KLAttendly.apk"
-                  className="at-apk-download-btn">
-                  <Download size={16} aria-hidden="true" /> Download Android App
-                </a>
+                <div className="at-apk-download-group">
+                  <a
+                    href="/downloads/KLAttendly.apk"
+                    download="KLAttendly.apk"
+                    className="at-apk-download-btn">
+                    <Download size={16} aria-hidden="true" /> Download Android App
+                  </a>
+                  <a
+                    href="/downloads/beta/KLAttendly-beta.apk"
+                    download="KLAttendly-beta.apk"
+                    className="at-apk-download-btn at-apk-download-btn-beta">
+                    <Download size={16} aria-hidden="true" />
+                    <span>Download Latest Beta</span>
+                    <span className="at-beta-badge">v1.1.0</span>
+                  </a>
+                </div>
               )}
 
               <div className="at-login-security">

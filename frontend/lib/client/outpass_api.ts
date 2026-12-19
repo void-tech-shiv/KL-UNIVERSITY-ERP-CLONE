@@ -4,15 +4,26 @@ import { dashboardFetch } from './sessionExpiry';
 import type {
   OutpassEligibilityApiResponse,
   OutpassHistoryPageResponse,
+  OutpassSubmissionRequest,
+  OutpassSubmissionResult,
 } from '../outpass_types';
 
 export class OutpassApiError extends Error {
   status: number;
   code?: string;
-  constructor(message: string, status: number, code?: string) {
+  uncertain?: boolean;
+  fallbackUrl?: string;
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    extra: { uncertain?: boolean; fallbackUrl?: string } = {},
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.uncertain = extra.uncertain;
+    this.fallbackUrl = extra.fallbackUrl;
   }
 }
 
@@ -162,4 +173,67 @@ export async function fetchOutpassEligibility(
       signal: options.signal,
     },
   );
+}
+
+/**
+ * Submit an hourly outpass request once with session + CSRF verification.
+ * Never automatically retries uncertain POST failures to avoid duplicate submissions.
+ */
+export async function submitHourlyOutpassRequest(
+  payload: OutpassSubmissionRequest,
+  csrfToken: string,
+  signal?: AbortSignal,
+): Promise<OutpassSubmissionResult> {
+  let response: Response;
+  try {
+    response = await dashboardFetch(
+      '/api/erp/outpass/submit',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Attendly-CSRF': csrfToken,
+        },
+        body: JSON.stringify(payload),
+        signal,
+      },
+      { confirmSessionOn401: true },
+    );
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new OutpassApiError(
+        'Submission timed out while contacting University ERP. Check Request History before submitting again.',
+        504,
+        'OUTPASS_SUBMIT_TIMEOUT',
+        { uncertain: true },
+      );
+    }
+    throw new OutpassApiError(
+      'Network error during submission. Check Request History before submitting again.',
+      0,
+      'NETWORK_ERROR',
+      { uncertain: true },
+    );
+  }
+
+  const data: unknown = await response.json().catch(() => ({}));
+  const obj = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+  const code = typeof obj.code === 'string' ? obj.code : undefined;
+  const serverMsg = typeof obj.error === 'string' ? obj.error : '';
+  const uncertain = obj.uncertain === true;
+  const fallbackUrl = typeof obj.fallbackUrl === 'string' ? obj.fallbackUrl : undefined;
+
+  if (!response.ok) {
+    throw new OutpassApiError(
+      serverMsg || `Unable to submit outpass request (HTTP ${response.status}).`,
+      response.status,
+      code,
+      { uncertain, fallbackUrl },
+    );
+  }
+
+  invalidateErpMemoryPrefix('erp:outpass:');
+  return data as OutpassSubmissionResult;
 }

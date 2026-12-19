@@ -201,6 +201,47 @@ void main() {
         deviceAbis: ['x86_64'],
       );
       expect(evalFallback.selectedArtifact?.abi, 'universal');
+
+      // Per-ABI versionCode support (e.g. Flutter split-per-abi 2014 / 1014)
+      final betaManifest = AppUpdateManifest.fromJson({
+        'status': 'available',
+        'versionName': '1.1.0',
+        'versionCode': 2014,
+        'releaseChannel': 'beta',
+        'downloadUrl': 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk',
+        'artifacts': [
+          {
+            'abi': 'arm64-v8a',
+            'versionCode': 2014,
+            'downloadUrl': 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk',
+            'sizeBytes': 24295499,
+            'sha256': '44' * 32,
+          },
+          {
+            'abi': 'armeabi-v7a',
+            'versionCode': 1014,
+            'downloadUrl': 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-armeabi-v7a-beta.apk',
+            'sizeBytes': 22172299,
+            'sha256': '55' * 32,
+          },
+        ],
+      });
+      final evalV7Old = AppUpdateEvaluation.evaluate(
+        manifest: betaManifest,
+        installedVersionCode: 1013,
+        installedVersionName: '1.0.2',
+        deviceAbis: ['armeabi-v7a'],
+      );
+      expect(evalV7Old.availableVersionCode, 1014);
+      expect(evalV7Old.state, UpdateCheckState.available);
+
+      final evalV7Latest = AppUpdateEvaluation.evaluate(
+        manifest: betaManifest,
+        installedVersionCode: 1014,
+        installedVersionName: '1.1.0',
+        deviceAbis: ['armeabi-v7a'],
+      );
+      expect(evalV7Latest.state, UpdateCheckState.latest);
     });
   });
 

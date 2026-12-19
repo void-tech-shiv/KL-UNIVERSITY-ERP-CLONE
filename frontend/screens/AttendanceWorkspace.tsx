@@ -988,15 +988,27 @@ export default function AttendanceWorkspace({
                   );
                 })}
                 {group === 'ACCOUNT' && showAppDownload && (
-                  <a
-                    className="at-nav-item"
-                    data-attendly-download="true"
-                    href="/downloads/KLAttendly.apk"
-                    download="KLAttendly.apk"
-                    title="Download Android App">
-                    <Download size={18} />
-                    <span>Download Android App</span>
-                  </a>
+                  <>
+                    <a
+                      className="at-nav-item"
+                      data-attendly-download="true"
+                      href="/downloads/KLAttendly.apk"
+                      download="KLAttendly.apk"
+                      title="Download Android App (Stable v0.7.2)">
+                      <Download size={18} />
+                      <span>Download Android App</span>
+                    </a>
+                    <a
+                      className="at-nav-item"
+                      data-attendly-download="beta"
+                      href="/downloads/beta/KLAttendly-beta.apk"
+                      download="KLAttendly-beta.apk"
+                      title="Download Latest Beta (Flutter v1.1.0)">
+                      <Download size={18} />
+                      <span>Download Latest Beta</span>
+                      {!sidebarCollapsed && <span className="at-beta-badge">BETA</span>}
+                    </a>
+                  </>
                 )}
               </div>
             ))}
@@ -1226,6 +1238,7 @@ export default function AttendanceWorkspace({
                   <OutpassScreen
                     key={studentId}
                     studentId={studentId}
+                    csrfToken={csrfToken}
                     refreshNonce={outpassNonce}
                     initialSubView={outpassRouteSubView}
                   />

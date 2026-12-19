@@ -1,21 +1,29 @@
+import { createHash } from 'node:crypto';
 import { load } from 'cheerio/slim';
 import {
+  buildHourlyOutpassSubmissionPayload,
   cleanNullableOutpassText,
   cleanOutpassText,
   DEFAULT_MAX_OUTPASS_PAGES,
+  DAILY_OUTPASS_LIMIT_MESSAGE,
   ERP_OUTPASS_HOURLY_URL,
   ERP_OUTPASS_LIST_URL,
+  evaluateDailyOutpassEligibility,
   formatDurationMinutes,
   mergeOutpassPages,
   normalizeOutpassApprovalStatus,
+  OUTPASS_SUBMIT_SUCCESS_MESSAGE,
   parseOutpassDateIso,
   parseOutpassDateTimeMs,
   resolveMaxOutpassPages,
 } from '../outpass_helpers_core.mjs';
 import type {
+  OutpassCapabilities,
   OutpassCategory,
   OutpassHistoryPageResponse,
   OutpassRequest,
+  OutpassSubmissionRequest,
+  OutpassSubmissionResult,
 } from '../outpass_types';
 
 function hasLoginFormHtml($: ReturnType<typeof load>, html: string): boolean {
@@ -657,6 +665,17 @@ export function parseOutpassHourlyFormHtml(
   };
 }
 
+export function getOutpassCapabilities(): OutpassCapabilities {
+  return {
+    applyHoursUrl: ERP_OUTPASS_HOURLY_URL,
+    applyDaysPortalUrl: ERP_OUTPASS_LIST_URL,
+    directSubmissionVerified: false,
+    directMultiDaySubmissionVerified: false,
+    directCancellationVerified: false,
+    directDetailsEndpointVerified: false,
+  };
+}
+
 export function buildOutpassHistoryApiResponse({
   parsed,
   currentPage,
@@ -686,15 +705,564 @@ export function buildOutpassHistoryApiResponse({
     exceededMaxPages: parsed.totalPages > effectiveMax,
     duplicatesRemoved,
     records: parsed.records,
-    capabilities: {
-      applyHoursUrl: ERP_OUTPASS_HOURLY_URL,
-      applyDaysPortalUrl: ERP_OUTPASS_LIST_URL,
-      directSubmissionVerified: false,
-      directMultiDaySubmissionVerified: false,
-      directCancellationVerified: false,
-      directDetailsEndpointVerified: false,
+    capabilities: getOutpassCapabilities(),
+  };
+}
+
+export type HourlyOutpassSubmitContract = {
+  targetPath: string;
+  buildFormBody: (params: {
+    formHtml: string;
+    csrfToken: string;
+    submission: OutpassSubmissionRequest;
+  }) => URLSearchParams;
+};
+
+export type OutpassSubmitOutcome =
+  | { ok: true; status: 200; result: OutpassSubmissionResult }
+  | {
+      ok: false;
+      status: 400 | 401 | 403 | 409 | 501 | 502 | 504;
+      code: string;
+      error: string;
+      clearSession?: boolean;
+      fallbackUrl?: string;
+      uncertain?: boolean;
+    };
+
+type GuardRecord = {
+  state: 'in_flight' | 'succeeded' | 'uncertain';
+  updatedAtMs: number;
+  result?: OutpassSubmissionResult;
+};
+
+const MAX_SUBMISSION_GUARD_ENTRIES = 1024;
+const SUBMISSION_GUARD_TTL_MS = 10 * 60_000;
+const submissionGuardMap = new Map<string, GuardRecord>();
+const activeDateLockSet = new Set<string>();
+
+export function resetOutpassSubmissionGuardForTest(): void {
+  submissionGuardMap.clear();
+  activeDateLockSet.clear();
+}
+
+function opaqueStudentHash(studentId: string): string {
+  return createHash('sha256').update(studentId).digest('hex').slice(0, 20);
+}
+
+function pruneSubmissionGuard(nowMs: number): void {
+  for (const [k, v] of submissionGuardMap.entries()) {
+    if (v.state !== 'in_flight' && nowMs - v.updatedAtMs > SUBMISSION_GUARD_TTL_MS) {
+      submissionGuardMap.delete(k);
+    }
+  }
+  while (submissionGuardMap.size >= MAX_SUBMISSION_GUARD_ENTRIES) {
+    const oldest = submissionGuardMap.keys().next().value;
+    if (!oldest) break;
+    submissionGuardMap.delete(oldest);
+  }
+}
+
+export function extractOutpassFormCsrf(html: string): string | null {
+  const $ = load(html || '');
+  const formCsrf = $('form input[name="_csrf"]').first().attr('value');
+  const metaCsrf = $('meta[name="csrf-token"]').attr('content');
+  const token = cleanOutpassText(formCsrf || metaCsrf || '');
+  return token || null;
+}
+
+export function parseHourlyOutpassSubmitResponseHtml({
+  html,
+  authenticatedStudentId,
+  submission,
+  durationLabel,
+}: {
+  html: string;
+  authenticatedStudentId: string;
+  submission: OutpassSubmissionRequest;
+  durationLabel: string | null;
+}): OutpassSubmitOutcome {
+  const $ = load(html || '');
+  checkStudentOutpassMarkers($, html, authenticatedStudentId);
+
+  const errorSummary = cleanOutpassText(
+    $('.alert-danger, .error-summary, .help-block-error, .invalid-feedback').text(),
+  );
+  const warningText = cleanOutpassText($('.alert-warning').text());
+  const combinedAlert = cleanOutpassText(`${errorSummary} ${warningText}`);
+
+  if (/not\s+(?:a\s+)?hostel(?:ler|er)?|not\s+eligible\s+for\s+outpass|only\s+for\s+hostel/i.test(combinedAlert)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'OUTPASS_INELIGIBLE',
+      error: combinedAlert || 'Only eligible hostel residents can submit an outpass request.',
+    };
+  }
+
+  if (/already\s+applied|only\s+one\s+outpass|one\s+outpass\s+(?:is\s+permitted\s+)?per\s+day/i.test(combinedAlert)) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'OUTPASS_DAILY_LIMIT',
+      error: combinedAlert || DAILY_OUTPASS_LIMIT_MESSAGE,
+    };
+  }
+
+  if (errorSummary) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'OUTPASS_ERP_VALIDATION',
+      error: errorSummary,
+    };
+  }
+
+  // Check if response contains the history table with a matching submitted row
+  let matchingRow: OutpassRequest | null = null;
+  try {
+    const parsedList = parseOutpassHistoryPageHtml(html, authenticatedStudentId, 1);
+    matchingRow =
+      parsedList.records.find(
+        (r) =>
+          (r.outingDateIso === submission.appliedDateIso || r.outDateIso === submission.appliedDateIso) &&
+          r.outTime === submission.outTime &&
+          r.inTime === submission.inTime,
+      ) ||
+      parsedList.records.find(
+        (r) => r.outingDateIso === submission.appliedDateIso || r.outDateIso === submission.appliedDateIso,
+      ) ||
+      null;
+  } catch {
+    // Non-table confirmation page (flash success banner) is also checked below
+  }
+
+  const successBanner = cleanOutpassText($('.alert-success, .callout-success').text());
+  const confirmText = cleanOutpassText(successBanner || $('body').text());
+  const hasExplicitSuccess =
+    Boolean(matchingRow) ||
+    /outpass.*submitted|successfully\s+(?:applied|submitted|created|saved)|sent\s+for\s+warden\s+approval|request\s+submitted/i.test(
+      successBanner || confirmText,
+    );
+
+  if (!hasExplicitSuccess) {
+    return {
+      ok: false,
+      status: 502,
+      code: 'OUTPASS_SUBMIT_UNVERIFIED_RESPONSE',
+      error: 'University ERP did not confirm submission. Please check Request History before retrying.',
+      uncertain: true,
+    };
+  }
+
+  // Never auto-approve an outpass: preserve actual ERP-returned status (default Pending).
+  const approvalStatus = matchingRow?.approvalStatus ?? 'pending';
+  const approvalLabel = matchingRow?.approvalLabel ?? 'Pending';
+
+  return {
+    ok: true,
+    status: 200,
+    result: {
+      submitted: true,
+      source: 'erp',
+      upstreamVerified: true,
+      requestId: matchingRow?.requestId || null,
+      approvalStatus,
+      approvalLabel,
+      message: OUTPASS_SUBMIT_SUCCESS_MESSAGE,
+      appliedDateIso: submission.appliedDateIso,
+      outTime: submission.outTime,
+      inTime: submission.inTime,
+      durationLabel,
+      createdRequest: matchingRow,
     },
   };
+}
+
+export async function submitHourlyOutpassRequest({
+  authenticatedStudentId,
+  rawBody,
+  fetchGet,
+  fetchPost,
+  submitContract = null,
+  nowMs = Date.now(),
+}: {
+  authenticatedStudentId: string;
+  rawBody: unknown;
+  fetchGet: (path: string) => Promise<Response>;
+  fetchPost: (path: string, body: URLSearchParams) => Promise<Response>;
+  submitContract?: HourlyOutpassSubmitContract | null;
+  nowMs?: number;
+}): Promise<OutpassSubmitOutcome> {
+  if (!/^\d{5,24}$/.test(authenticatedStudentId)) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'UPSTREAM_LOGIN',
+      error: 'Your ERP session has expired. Please sign in again.',
+      clearSession: true,
+    };
+  }
+
+  const parsedPayload = buildHourlyOutpassSubmissionPayload(rawBody, nowMs);
+  if (!parsedPayload.ok) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'OUTPASS_INVALID_INPUT',
+      error: parsedPayload.message,
+    };
+  }
+
+  const submission = parsedPayload.payload;
+  const sHash = opaqueStudentHash(authenticatedStudentId);
+  const keySlot = `${sHash}:${submission.submissionKey}`;
+  const dateLockKey = `${sHash}:date:${submission.appliedDateIso}`;
+
+  pruneSubmissionGuard(nowMs);
+  const existing = submissionGuardMap.get(keySlot);
+  if (existing) {
+    if (existing.state === 'in_flight') {
+      return {
+        ok: false,
+        status: 409,
+        code: 'OUTPASS_DUPLICATE_SUBMISSION',
+        error: 'An outpass submission is already in progress. Please wait for confirmation.',
+      };
+    }
+    if (existing.state === 'uncertain') {
+      return {
+        ok: false,
+        status: 409,
+        code: 'OUTPASS_UNCERTAIN_SUBMISSION',
+        error:
+          'A previous submission attempt had an uncertain network outcome. Refresh Request History before trying again.',
+        uncertain: true,
+      };
+    }
+    return {
+      ok: false,
+      status: 409,
+      code: 'OUTPASS_DUPLICATE_SUBMISSION',
+      error: 'This outpass request has already been submitted.',
+    };
+  }
+
+  if (activeDateLockSet.has(dateLockKey)) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'OUTPASS_DUPLICATE_SUBMISSION',
+      error: 'Another outpass submission for this date is already in progress.',
+    };
+  }
+
+  submissionGuardMap.set(keySlot, { state: 'in_flight', updatedAtMs: nowMs });
+  activeDateLockSet.add(dateLockKey);
+
+  let releasePrePostKey = true;
+  try {
+    // 1. Authoritative history & daily-limit check before POST
+    const listRes = await fetchGet(buildOutpassPagePath(1));
+    if (
+      listRes.status === 401 ||
+      (listRes.status >= 300 &&
+        listRes.status < 400 &&
+        (listRes.headers.get('location') || '').toLowerCase().includes('login'))
+    ) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'UPSTREAM_LOGIN',
+        error: 'Your ERP session has expired. Please sign in again.',
+        clearSession: true,
+      };
+    }
+    if (listRes.status === 403) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'OUTPASS_INELIGIBLE',
+        error: 'Access to hostel outpass records was denied by University ERP.',
+      };
+    }
+    if (!listRes.ok) {
+      return {
+        ok: false,
+        status: 502,
+        code: `OUTPASS_LIST_HTTP_${listRes.status}`,
+        error: 'Unable to verify existing outpass history before submission.',
+      };
+    }
+
+    const listHtml = await listRes.text();
+    const parsedList = parseOutpassHistoryPageHtml(listHtml, authenticatedStudentId, 1);
+
+    // 2. Authoritative form eligibility & CSRF check
+    const formRes = await fetchGet(OUTPASS_HOURLY_FORM_PATH);
+    if (
+      formRes.status === 401 ||
+      (formRes.status >= 300 &&
+        formRes.status < 400 &&
+        (formRes.headers.get('location') || '').toLowerCase().includes('login'))
+    ) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'UPSTREAM_LOGIN',
+        error: 'Your ERP session has expired. Please sign in again.',
+        clearSession: true,
+      };
+    }
+
+    let ineligibleHostel = false;
+    let upstreamMessage: string | null = null;
+    let formHtml = '';
+    if (formRes.status === 403) {
+      ineligibleHostel = true;
+      upstreamMessage = 'Only eligible hostel students can apply for hostel outpass.';
+    } else if (formRes.ok) {
+      formHtml = await formRes.text();
+      const parsedForm = parseOutpassHourlyFormHtml(formHtml, authenticatedStudentId);
+      ineligibleHostel = parsedForm.ineligibleHostel;
+      upstreamMessage = parsedForm.upstreamMessage;
+    } else {
+      return {
+        ok: false,
+        status: 502,
+        code: `OUTPASS_FORM_HTTP_${formRes.status}`,
+        error: 'Unable to verify official ERP outpass form availability.',
+      };
+    }
+
+    const daily = evaluateDailyOutpassEligibility({
+      targetDateIso: submission.appliedDateIso,
+      historyRecords: parsedList.records,
+      eligibilityVerified: true,
+      ineligibleHostel,
+      upstreamBlockedMessage: upstreamMessage,
+    });
+    if (!daily.canApply) {
+      if (daily.status === 'ineligible') {
+        return {
+          ok: false,
+          status: 403,
+          code: 'OUTPASS_INELIGIBLE',
+          error: daily.message,
+        };
+      }
+      return {
+        ok: false,
+        status: 409,
+        code: 'OUTPASS_DAILY_LIMIT',
+        error: daily.message,
+      };
+    }
+
+    // 3. Enforce verified university write contract (never guess private write endpoints)
+    if (!submitContract || !submitContract.targetPath) {
+      return {
+        ok: false,
+        status: 501,
+        code: 'OUTPASS_SUBMIT_UNVERIFIED',
+        error:
+          'Direct outpass write submission is unavailable because the university form submission contract is not verified yet. Continue on the official KL ERP portal.',
+        fallbackUrl: ERP_OUTPASS_HOURLY_URL,
+      };
+    }
+
+    const erpCsrf = extractOutpassFormCsrf(formHtml);
+    if (!erpCsrf) {
+      return {
+        ok: false,
+        status: 502,
+        code: 'OUTPASS_ERP_CSRF_MISSING',
+        error: 'Official ERP form CSRF token was missing. Please retry or use the official portal.',
+        fallbackUrl: ERP_OUTPASS_HOURLY_URL,
+      };
+    }
+
+    const postBody = submitContract.buildFormBody({
+      formHtml,
+      csrfToken: erpCsrf,
+      submission,
+    });
+
+    // POST phase: never automatically retry an uncertain submission
+    releasePrePostKey = false;
+    let postRes: Response;
+    try {
+      postRes = await fetchPost(submitContract.targetPath, postBody);
+    } catch (err) {
+      submissionGuardMap.set(keySlot, { state: 'uncertain', updatedAtMs: nowMs });
+      const msg = err instanceof Error ? err.message : '';
+      const isTimeout =
+        (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
+        /timeout|timed out|abort/i.test(msg);
+      return {
+        ok: false,
+        status: isTimeout ? 504 : 502,
+        code: isTimeout ? 'OUTPASS_SUBMIT_TIMEOUT' : 'OUTPASS_SUBMIT_NETWORK_ERROR',
+        error:
+          'Connection was interrupted while submitting your outpass request. Check Request History before submitting again.',
+        uncertain: true,
+      };
+    }
+
+    if (postRes.status >= 300 && postRes.status < 400) {
+      const location = (postRes.headers.get('location') || '').toLowerCase();
+      if (location.includes('site/login') || location.includes('login')) {
+        releasePrePostKey = true;
+        return {
+          ok: false,
+          status: 401,
+          code: 'UPSTREAM_LOGIN',
+          error: 'Your ERP session has expired. Please sign in again.',
+          clearSession: true,
+        };
+      }
+      if (location.includes('my_outpass_list')) {
+        // ERP redirected cleanly to history list after creation; fetch updated page 1
+        const afterRes = await fetchGet(buildOutpassPagePath(1));
+        if (afterRes.ok) {
+          const afterHtml = await afterRes.text();
+          const parsedAfter = parseOutpassHistoryPageHtml(afterHtml, authenticatedStudentId, 1);
+          const created =
+            parsedAfter.records.find(
+              (r) =>
+                (r.outingDateIso === submission.appliedDateIso ||
+                  r.outDateIso === submission.appliedDateIso) &&
+                r.outTime === submission.outTime &&
+                r.inTime === submission.inTime,
+            ) || parsedAfter.records[0] || null;
+          const result: OutpassSubmissionResult = {
+            submitted: true,
+            source: 'erp',
+            upstreamVerified: true,
+            requestId: created?.requestId || null,
+            approvalStatus: created?.approvalStatus ?? 'pending',
+            approvalLabel: created?.approvalLabel ?? 'Pending',
+            message: OUTPASS_SUBMIT_SUCCESS_MESSAGE,
+            appliedDateIso: submission.appliedDateIso,
+            outTime: submission.outTime,
+            inTime: submission.inTime,
+            durationLabel: parsedPayload.durationLabel,
+            createdRequest: created,
+          };
+          submissionGuardMap.set(keySlot, {
+            state: 'succeeded',
+            updatedAtMs: nowMs,
+            result,
+          });
+          return { ok: true, status: 200, result };
+        }
+        submissionGuardMap.set(keySlot, { state: 'uncertain', updatedAtMs: nowMs });
+        return {
+          ok: false,
+          status: 502,
+          code: 'OUTPASS_SUBMIT_CONFIRM_FAILED',
+          error:
+            'Outpass request was sent, but history confirmation could not be loaded. Check Request History before submitting again.',
+          uncertain: true,
+        };
+      }
+      submissionGuardMap.set(keySlot, { state: 'uncertain', updatedAtMs: nowMs });
+      return {
+        ok: false,
+        status: 502,
+        code: 'OUTPASS_SUBMIT_REDIRECT',
+        error: 'Unexpected ERP redirect after submission. Check Request History before trying again.',
+        uncertain: true,
+      };
+    }
+
+    if (postRes.status === 401) {
+      releasePrePostKey = true;
+      return {
+        ok: false,
+        status: 401,
+        code: 'UPSTREAM_LOGIN',
+        error: 'Your ERP session has expired. Please sign in again.',
+        clearSession: true,
+      };
+    }
+    if (postRes.status === 403) {
+      releasePrePostKey = true;
+      return {
+        ok: false,
+        status: 403,
+        code: 'OUTPASS_INELIGIBLE',
+        error: 'University ERP denied this outpass submission.',
+      };
+    }
+    if (!postRes.ok) {
+      submissionGuardMap.set(keySlot, { state: 'uncertain', updatedAtMs: nowMs });
+      return {
+        ok: false,
+        status: 502,
+        code: `OUTPASS_SUBMIT_HTTP_${postRes.status}`,
+        error: 'University ERP could not confirm the submission. Check Request History before retrying.',
+        uncertain: true,
+      };
+    }
+
+    const postHtml = await postRes.text();
+    const outcome = parseHourlyOutpassSubmitResponseHtml({
+      html: postHtml,
+      authenticatedStudentId,
+      submission,
+      durationLabel: parsedPayload.durationLabel,
+    });
+
+    if (outcome.ok) {
+      submissionGuardMap.set(keySlot, {
+        state: 'succeeded',
+        updatedAtMs: nowMs,
+        result: outcome.result,
+      });
+    } else if (outcome.status === 400 || outcome.status === 403 || outcome.status === 409) {
+      // Deterministic ERP validation/eligibility rejection -> allow student to edit/correct and use a new submit attempt
+      releasePrePostKey = true;
+    } else {
+      submissionGuardMap.set(keySlot, { state: 'uncertain', updatedAtMs: nowMs });
+    }
+    return outcome;
+  } catch (err) {
+    if (err instanceof OutpassUpstreamError) {
+      if (err.code === 'UPSTREAM_LOGIN') {
+        releasePrePostKey = true;
+        return {
+          ok: false,
+          status: 401,
+          code: err.diagnosticCode,
+          error: err.message,
+          clearSession: true,
+        };
+      }
+      if (err.code === 'UPSTREAM_ACCOUNT_MISMATCH') {
+        releasePrePostKey = true;
+        return {
+          ok: false,
+          status: 502,
+          code: err.diagnosticCode,
+          error: err.message,
+          clearSession: true,
+        };
+      }
+      return {
+        ok: false,
+        status: 502,
+        code: err.diagnosticCode,
+        error: err.message,
+      };
+    }
+    throw err;
+  } finally {
+    activeDateLockSet.delete(dateLockKey);
+    if (releasePrePostKey) {
+      submissionGuardMap.delete(keySlot);
+    }
+  }
 }
 
 /**

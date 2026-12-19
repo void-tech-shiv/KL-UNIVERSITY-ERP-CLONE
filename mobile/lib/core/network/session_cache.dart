@@ -89,22 +89,35 @@ class SessionMemoryCache {
   }
 
   /// Deduplicates identical concurrent requests within the active session.
-  Future<T> dedupe<T>(String studentId, String key, Future<T> Function() loader) {
+  /// When [bypassExisting] is true (e.g. deliberate forceRefresh after cancelling
+  /// a prior token), starts a fresh tracked call instead of awaiting the cancelled one.
+  Future<T> dedupe<T>(
+    String studentId,
+    String key,
+    Future<T> Function() loader, {
+    bool bypassExisting = false,
+  }) {
     ensureOwner(studentId);
     final fullKey = _scopedKey(studentId, key);
-    final existing = _inFlight[fullKey];
-    if (existing != null) {
-      return existing as Future<T>;
+    if (!bypassExisting) {
+      final existing = _inFlight[fullKey];
+      if (existing != null) {
+        return existing as Future<T>;
+      }
     }
     final completer = Completer<T>();
     _inFlight[fullKey] = completer.future;
     loader().then(
       (value) {
-        _inFlight.remove(fullKey);
+        if (identical(_inFlight[fullKey], completer.future)) {
+          _inFlight.remove(fullKey);
+        }
         completer.complete(value);
       },
       onError: (Object err, StackTrace st) {
-        _inFlight.remove(fullKey);
+        if (identical(_inFlight[fullKey], completer.future)) {
+          _inFlight.remove(fullKey);
+        }
         completer.completeError(err, st);
       },
     );
@@ -113,6 +126,11 @@ class SessionMemoryCache {
 
   void invalidate(String studentId, String key) {
     _entries.remove(_scopedKey(studentId, key));
+  }
+
+  void invalidatePrefix(String studentId, String prefix) {
+    final fullPrefix = '$studentId::$prefix';
+    _entries.removeWhere((k, _) => k.startsWith(fullPrefix));
   }
 
   void clearAll() {
