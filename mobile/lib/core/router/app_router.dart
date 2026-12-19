@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../features/auth/domain/auth_models.dart';
 import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/auth/presentation/login_screen.dart';
+import '../../features/auth/presentation/splash_screen.dart';
 import '../../features/workspace/presentation/workspace_shell.dart';
 
 class _RouterRefreshNotifier extends ChangeNotifier {
@@ -21,21 +22,30 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.onDispose(refreshNotifier.dispose);
 
   return GoRouter(
-    initialLocation: '/login',
+    initialLocation: '/splash',
     refreshListenable: refreshNotifier,
     redirect: (context, state) {
       final session = ref.read(authControllerProvider);
-      final onLogin = state.matchedLocation == '/login';
+      final loc = state.matchedLocation;
+
+      if (session.isInitializing || session.hasRecoverableError) {
+        return loc == '/splash' ? null : '/splash';
+      }
 
       if (!session.canEnterWorkspace) {
-        return onLogin ? null : '/login';
+        return loc == '/login' ? null : '/login';
       }
-      if (onLogin || state.matchedLocation == '/') {
+
+      if (loc == '/splash' || loc == '/login' || loc == '/') {
         return '/app/overview';
       }
       return null;
     },
     routes: [
+      GoRoute(
+        path: '/splash',
+        builder: (context, state) => const SplashScreen(),
+      ),
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),

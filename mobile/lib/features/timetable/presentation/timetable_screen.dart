@@ -50,11 +50,11 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen>
       });
     }
 
-    if (state.isBusy && state.report == null) {
+    if (state.loadingTerms && state.terms == null) {
       return const SkeletonLoader(itemCount: 4, height: 108);
     }
 
-    if (state.error != null && state.report == null) {
+    if (state.error != null && state.terms == null) {
       return ErrorStateView.fromError(
         state.error!,
         onRetry: () => ctrl.loadTermsAndReport(forceRefresh: true),
@@ -153,6 +153,11 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen>
               ),
             ),
           const SizedBox(height: 10),
+          if (state.loadingReport)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 10),
+              child: LinearProgressIndicator(minHeight: 3),
+            ),
           if (report != null)
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -181,11 +186,25 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen>
               ),
             ),
           const SizedBox(height: 10),
-          if (report == null)
+          if (state.loadingReport && report == null)
+            const SkeletonLoader(itemCount: 3, height: 92)
+          else if (state.error != null && report == null)
+            AttendlyCard(
+              padding: const EdgeInsets.all(14),
+              child: ErrorStateView.fromError(
+                state.error!,
+                onRetry: () => ctrl.fetchReport(
+                  yearValue: state.selectedYearValue,
+                  semesterValue: state.selectedSemesterValue,
+                  forceRefresh: true,
+                ),
+              ),
+            )
+          else if (report == null)
             const EmptyStateView(
               icon: Icons.calendar_today_outlined,
               title: 'Select Session',
-              subtitle: 'Choose an academic year and semester to load your weekly timetable.',
+              subtitle: 'Choose an academic year and semester above to load your weekly timetable.',
             )
           else if (days.isEmpty)
             const EmptyStateView(

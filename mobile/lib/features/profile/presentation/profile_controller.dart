@@ -6,6 +6,7 @@ import '../../../core/network/cached_repository_mixin.dart';
 import '../../../core/network/session_cache.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../auth/presentation/auth_controller.dart';
+import '../../settings/presentation/settings_controller.dart';
 import '../../timetable/presentation/timetable_controller.dart';
 import '../domain/profile_models.dart';
 
@@ -43,32 +44,20 @@ class ProfileRepository {
     );
   }
 
-  Future<SyncedData<ProfileCoursesReport>> fetchCourses({
-    String search = '',
-    String academicYear = 'ALL',
-    String semester = 'ALL',
-    String ltps = 'ALL',
-    int page = 1,
-    int pageSize = 50,
+  /// Fetches the complete student course history across all ERP source pages in one
+  /// cached request (no restrictive query params so `hasExplicitFilters` stays false
+  /// and all academic years/semesters are returned for local instant filtering).
+  Future<SyncedData<ProfileCoursesReport>> fetchAllCourses({
     bool forceRefresh = false,
     CancelToken? cancelToken,
   }) {
-    final key = 'profile:courses:$academicYear:$semester:$ltps:$page:$pageSize:$search';
     return _loader.load<ProfileCoursesReport>(
       module: CacheModule.courses,
-      cacheKey: key,
+      cacheKey: 'profile:courses:unified:all',
       forceRefresh: forceRefresh,
       cancelToken: cancelToken,
       fetchRemoteJson: (token) => _api.getJson(
         '/api/profile/courses',
-        queryParameters: {
-          if (search.isNotEmpty) 'search': search,
-          if (academicYear.isNotEmpty) 'academicYear': academicYear,
-          if (semester.isNotEmpty) 'semester': semester,
-          if (ltps.isNotEmpty) 'ltps': ltps,
-          'page': page,
-          'pageSize': pageSize,
-        },
         cancelToken: token,
       ),
       parse: ProfileCoursesReport.fromJson,
@@ -95,8 +84,8 @@ class ProfileState {
     this.disciplineError,
     this.coursesError,
     this.courseSearch = '',
-    this.courseYear = '',
-    this.courseSemester = '',
+    this.courseYear = 'all',
+    this.courseSemester = 'all',
     this.courseLtps = 'ALL',
     this.allCoursesMode = false,
     this.syncedAtMs,
@@ -119,6 +108,54 @@ class ProfileState {
   final bool allCoursesMode;
   final int? syncedAtMs;
   final bool isOfflineStale;
+
+  List<ProfileCourseGroup> get filteredGroups {
+    final report = courses;
+    if (report == null) return const [];
+
+    final yearFilter = allCoursesMode ? 'all' : courseYear.trim();
+    final semFilter = allCoursesMode ? 'all' : courseSemester.trim();
+    final ltpsFilter = courseLtps.trim().toUpperCase();
+    final search = courseSearch.trim().toLowerCase();
+
+    final result = <ProfileCourseGroup>[];
+    for (final g in report.groups) {
+      if (yearFilter.isNotEmpty && yearFilter != 'all' && g.academicYear != yearFilter) {
+        continue;
+      }
+      if (semFilter.isNotEmpty && semFilter != 'all' && g.semester != semFilter) {
+        continue;
+      }
+
+      final matchedComponents = g.components.where((c) {
+        if (ltpsFilter != 'ALL' && c.ltps.toUpperCase() != ltpsFilter) {
+          return false;
+        }
+        if (search.isNotEmpty) {
+          final hay =
+              '${g.courseCode} ${g.courseName} ${c.facultyName} ${c.section}'.toLowerCase();
+          if (!hay.contains(search)) return false;
+        }
+        return true;
+      }).toList(growable: false);
+
+      if (matchedComponents.isEmpty) continue;
+
+      result.add(ProfileCourseGroup(
+        groupKey: g.groupKey,
+        year: g.year,
+        academicYear: g.academicYear,
+        semester: g.semester,
+        courseCode: g.courseCode,
+        courseName: g.courseName,
+        components: matchedComponents,
+      ));
+    }
+    return result;
+  }
+
+  int get filteredLtpsComponentCount =>
+      filteredGroups.fold<int>(0, (sum, g) => sum + g.components.length);
 
   ProfileState copyWith({
     bool? loadingProfile,
@@ -181,6 +218,9 @@ class ProfileController extends StateNotifier<ProfileState> {
         isOfflineStale: res.isStale,
       );
     } catch (e) {
+      if (e is ApiException && e.triggersLogout) {
+        await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+      }
       state = state.copyWith(loadingProfile: false, profileError: e);
     }
   }
@@ -194,30 +234,83 @@ class ProfileController extends StateNotifier<ProfileState> {
           .fetchDiscipline(forceRefresh: forceRefresh);
       state = state.copyWith(loadingDiscipline: false, discipline: res.value);
     } catch (e) {
+      if (e is ApiException && e.triggersLogout) {
+        await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+      }
       state = state.copyWith(loadingDiscipline: false, disciplineError: e);
     }
   }
 
   Future<void> loadCourses({bool forceRefresh = false}) async {
+    if (!forceRefresh && state.courses != null) return;
     state = state.copyWith(loadingCourses: true, clearCoursesError: true);
     try {
-      final res = await _ref.read(profileRepositoryProvider).fetchCourses(
-            search: state.courseSearch,
-            academicYear: state.allCoursesMode ? 'ALL' : state.courseYear,
-            semester: state.allCoursesMode ? 'ALL' : state.courseSemester,
-            ltps: state.courseLtps,
-            pageSize: 120,
-            forceRefresh: forceRefresh,
-          );
+      final res = await _ref
+          .read(profileRepositoryProvider)
+          .fetchAllCourses(forceRefresh: forceRefresh);
+      final report = res.value;
+      final prefs = _ref.read(settingsControllerProvider);
+
+      final resolvedYear = state.allCoursesMode
+          ? 'all'
+          : (prefs.currentYear.isNotEmpty &&
+                  report.availableYears.contains(prefs.currentYear))
+              ? prefs.currentYear
+              : (report.currentAcademicYear.isNotEmpty
+                  ? report.currentAcademicYear
+                  : 'all');
+
+      final resolvedSem = state.allCoursesMode
+          ? 'all'
+          : (prefs.currentSemester.isNotEmpty &&
+                  report.availableSemesters.contains(prefs.currentSemester))
+              ? prefs.currentSemester
+              : (report.currentSemester.isNotEmpty
+                  ? report.currentSemester
+                  : 'all');
+
       state = state.copyWith(
         loadingCourses: false,
-        courses: res.value,
-        courseYear: state.courseYear.isEmpty ? res.value.currentAcademicYear : null,
-        courseSemester: state.courseSemester.isEmpty ? res.value.currentSemester : null,
+        courses: report,
+        courseYear: resolvedYear,
+        courseSemester: resolvedSem,
       );
     } catch (e) {
+      if (e is ApiException && e.triggersLogout) {
+        await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+      }
       state = state.copyWith(loadingCourses: false, coursesError: e);
     }
+  }
+
+  void showAllCoursesHistory() {
+    state = state.copyWith(
+      allCoursesMode: true,
+      courseYear: 'all',
+      courseSemester: 'all',
+    );
+  }
+
+  void showCurrentSemester() {
+    final report = state.courses;
+    final prefs = _ref.read(settingsControllerProvider);
+    final year = (prefs.currentYear.isNotEmpty &&
+            (report?.availableYears.contains(prefs.currentYear) ?? false))
+        ? prefs.currentYear
+        : (report?.currentAcademicYear.isNotEmpty == true
+            ? report!.currentAcademicYear
+            : 'all');
+    final sem = (prefs.currentSemester.isNotEmpty &&
+            (report?.availableSemesters.contains(prefs.currentSemester) ?? false))
+        ? prefs.currentSemester
+        : (report?.currentSemester.isNotEmpty == true
+            ? report!.currentSemester
+            : 'all');
+    state = state.copyWith(
+      allCoursesMode: false,
+      courseYear: year,
+      courseSemester: sem,
+    );
   }
 
   void updateCourseFilters({
@@ -227,14 +320,43 @@ class ProfileController extends StateNotifier<ProfileState> {
     String? ltps,
     bool? allCourses,
   }) {
+    if (allCourses == true) {
+      state = state.copyWith(
+        allCoursesMode: true,
+        courseYear: 'all',
+        courseSemester: 'all',
+        courseSearch: search,
+        courseLtps: ltps,
+      );
+      return;
+    }
+    if (allCourses == false) {
+      showCurrentSemester();
+      if (search != null || ltps != null) {
+        state = state.copyWith(courseSearch: search, courseLtps: ltps);
+      }
+      return;
+    }
+    final nextYear = year ?? state.courseYear;
+    final nextSem = semester ?? state.courseSemester;
+    final nextAll = nextYear == 'all' && nextSem == 'all';
     state = state.copyWith(
       courseSearch: search,
       courseYear: year,
       courseSemester: semester,
       courseLtps: ltps,
-      allCoursesMode: allCourses,
+      allCoursesMode: nextAll,
     );
-    loadCourses(forceRefresh: false);
+  }
+
+  void resetCourseFilters() {
+    state = state.copyWith(
+      courseSearch: '',
+      courseYear: 'all',
+      courseSemester: 'all',
+      courseLtps: 'ALL',
+      allCoursesMode: true,
+    );
   }
 }
 

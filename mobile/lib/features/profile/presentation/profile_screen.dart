@@ -355,11 +355,14 @@ class _ProfileCoursesTab extends ConsumerWidget {
       );
     }
 
+    final groups = state.filteredGroups;
+    final visibleLtpsCount = state.filteredLtpsComponentCount;
+
     return RefreshIndicator(
       onRefresh: () => ctrl.loadCourses(forceRefresh: true),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 96),
-        itemCount: report.groups.length + 2,
+        itemCount: groups.length + 2,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Column(
@@ -387,26 +390,99 @@ class _ProfileCoursesTab extends ConsumerWidget {
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   TextField(
                     decoration: const InputDecoration(
-                      hintText: 'Search by code, subject, or faculty...',
+                      hintText: 'Search by code, subject, section, or faculty...',
                       prefixIcon: Icon(Icons.search_rounded),
                       isDense: true,
                     ),
                     onChanged: (v) => ctrl.updateCourseFilters(search: v),
                   ),
                   const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('yr_${state.courseYear}'),
+                          initialValue: state.courseYear == 'all' ||
+                                  report.availableYears.contains(state.courseYear)
+                              ? state.courseYear
+                              : 'all',
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Academic Year',
+                            isDense: true,
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                              value: 'all',
+                              child: Text('All Years', overflow: TextOverflow.ellipsis),
+                            ),
+                            ...report.availableYears.map(
+                              (y) => DropdownMenuItem(
+                                value: y,
+                                child: Text(y, overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) ctrl.updateCourseFilters(year: v);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('sem_${state.courseSemester}'),
+                          initialValue: state.courseSemester == 'all' ||
+                                  report.availableSemesters.contains(state.courseSemester)
+                              ? state.courseSemester
+                              : 'all',
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Semester',
+                            isDense: true,
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                              value: 'all',
+                              child: Text('All Semesters', overflow: TextOverflow.ellipsis),
+                            ),
+                            ...report.availableSemesters.map(
+                              (s) => DropdownMenuItem(
+                                value: s,
+                                child: Text(s, overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) ctrl.updateCourseFilters(semester: v);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        FilterChip(
-                          label: const Text('All Courses History'),
-                          selected: state.allCoursesMode,
-                          onSelected: (v) => ctrl.updateCourseFilters(allCourses: v),
+                        ChoiceChip(
+                          label: const Text('Current Semester'),
+                          selected: !state.allCoursesMode &&
+                              state.courseYear == report.currentAcademicYear &&
+                              state.courseSemester == report.currentSemester,
+                          onSelected: (_) => ctrl.showCurrentSemester(),
                         ),
                         const SizedBox(width: 6),
+                        ChoiceChip(
+                          label: const Text('All Courses History'),
+                          selected: state.allCoursesMode,
+                          onSelected: (_) => ctrl.showAllCoursesHistory(),
+                        ),
+                        const SizedBox(width: 8),
                         for (final ltps in const ['ALL', 'L', 'T', 'P', 'S']) ...[
                           ChoiceChip(
                             label: Text(ltps),
@@ -418,20 +494,42 @@ class _ProfileCoursesTab extends ConsumerWidget {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Showing ${groups.length} courses • $visibleLtpsCount LTPS records',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      if (state.courseSearch.isNotEmpty ||
+                          state.courseLtps != 'ALL' ||
+                          !state.allCoursesMode)
+                        TextButton(
+                          onPressed: ctrl.resetCourseFilters,
+                          child: const Text('Show All'),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             );
           }
 
-          if (report.groups.isEmpty) {
-            return const EmptyStateView(
+          if (groups.isEmpty) {
+            return EmptyStateView(
               icon: Icons.book_outlined,
               title: 'No Courses Match Filters',
-              subtitle: 'Toggle All Courses History or adjust LTPS search filters.',
+              subtitle: 'Switch to All Courses History or adjust year, semester, and LTPS filters.',
+              action: OutlinedButton(
+                onPressed: ctrl.resetCourseFilters,
+                child: const Text('Show All History'),
+              ),
             );
           }
 
-          final group = report.groups[index - 2];
+          final group = groups[index - 2];
           return Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: _CourseGroupCard(group: group),

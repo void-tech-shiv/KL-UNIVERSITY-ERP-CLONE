@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../settings/presentation/settings_controller.dart';
@@ -38,6 +39,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _loadInitial() async {
     final session = ref.read(authControllerProvider);
+    final remember = await ref.read(secureStoreProvider).readRememberLogin();
+    if (!mounted) return;
+    setState(() => _rememberId = remember);
     if (!_idSeeded && session.rememberedStudentId.isNotEmpty) {
       _idSeeded = true;
       _studentIdCtrl.text = session.rememberedStudentId;

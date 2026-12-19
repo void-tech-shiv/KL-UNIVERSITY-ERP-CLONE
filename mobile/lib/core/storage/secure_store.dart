@@ -130,6 +130,7 @@ class SecureStore {
   final SecureStorageBackend _backend;
 
   static const _rememberedIdKey = 'attendly.rememberedStudentId.v1';
+  static const _rememberLoginKey = 'attendly.rememberLogin.v1';
   static const _lastOfflineIdKey = 'attendly.lastOfflineStudentId.v1';
   static const _offlineCipherKeyKey = 'attendly.offlineCipherKey.v1';
   static const _prefsPrefix = 'attendly.prefs.v2.';
@@ -160,8 +161,26 @@ class SecureStore {
     await _backend.delete(_offlineCipherKeyKey);
   }
 
+  Future<bool> readRememberLogin() async {
+    try {
+      final raw = (await _backend.read(_rememberLoginKey) ?? '').trim().toLowerCase();
+      if (raw == 'false' || raw == '0') return false;
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> saveRememberLogin(bool enabled) async {
+    await _backend.write(_rememberLoginKey, enabled ? 'true' : 'false');
+    if (!enabled) {
+      await _backend.delete(_rememberedIdKey);
+    }
+  }
+
   Future<String> readRememberedStudentId() async {
     try {
+      if (!await readRememberLogin()) return '';
       final raw = (await _backend.read(_rememberedIdKey) ?? '').trim();
       return _studentIdRe.hasMatch(raw) ? raw : '';
     } catch (_) {
@@ -176,6 +195,22 @@ class SecureStore {
     } else {
       await _backend.delete(_rememberedIdKey);
     }
+  }
+
+  Future<String?> readCookieBlob(String key) async {
+    try {
+      return await _backend.read(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeCookieBlob(String key, String value) async {
+    await _backend.write(key, value);
+  }
+
+  Future<void> deleteCookieBlob(String key) async {
+    await _backend.delete(key);
   }
 
   Future<String> readLastOfflineStudentId() async {

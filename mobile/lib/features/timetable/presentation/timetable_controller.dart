@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/domain/ist_clock.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/network/cached_repository_mixin.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../attendance/presentation/attendance_controller.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../settings/presentation/settings_controller.dart';
 import '../data/timetable_repository.dart';
@@ -46,6 +48,22 @@ class TimetableState {
 
   bool get isBusy => loadingTerms || loadingReport;
 
+  String get selectedYearLabel {
+    final t = terms;
+    if (t == null || selectedYearValue.isEmpty) return '';
+    return t.years.where((y) => y.value == selectedYearValue).map((y) => y.label).firstOrNull ?? '';
+  }
+
+  String get selectedSemesterLabel {
+    final t = terms;
+    if (t == null || selectedSemesterValue.isEmpty) return '';
+    return t.semesters
+            .where((s) => s.value == selectedSemesterValue)
+            .map((s) => s.label)
+            .firstOrNull ??
+        '';
+  }
+
   TimetableState copyWith({
     bool? loadingTerms,
     bool? loadingReport,
@@ -54,6 +72,7 @@ class TimetableState {
     String? selectedSemesterValue,
     String? selectedDay,
     TimetableReport? report,
+    bool clearReport = false,
     int? syncedAtMs,
     bool? isOfflineStale,
     Object? error,
@@ -66,7 +85,7 @@ class TimetableState {
       selectedYearValue: selectedYearValue ?? this.selectedYearValue,
       selectedSemesterValue: selectedSemesterValue ?? this.selectedSemesterValue,
       selectedDay: selectedDay ?? this.selectedDay,
-      report: report ?? this.report,
+      report: clearReport ? null : (report ?? this.report),
       syncedAtMs: syncedAtMs ?? this.syncedAtMs,
       isOfflineStale: isOfflineStale ?? this.isOfflineStale,
       error: clearError ? null : (error ?? this.error),
@@ -86,6 +105,16 @@ class TimetableController extends StateNotifier<TimetableState> {
     await loadTermsAndReport(forceRefresh: forceRefresh);
   }
 
+  String _matchOptionValue(
+    List<TermOption> options,
+    String label,
+    String Function(String) normalize,
+  ) {
+    if (label.trim().isEmpty) return '';
+    final key = normalize(label);
+    return options.where((o) => normalize(o.label) == key).map((o) => o.value).firstOrNull ?? '';
+  }
+
   Future<void> loadTermsAndReport({bool forceRefresh = false}) async {
     final repo = _ref.read(timetableRepositoryProvider);
     state = state.copyWith(loadingTerms: true, clearError: true);
@@ -93,29 +122,53 @@ class TimetableController extends StateNotifier<TimetableState> {
       final termsResult = await repo.fetchTerms(forceRefresh: forceRefresh);
       final terms = termsResult.value;
       final prefs = _ref.read(settingsControllerProvider);
+      final att = _ref.read(attendanceControllerProvider);
 
       var yearVal = state.selectedYearValue;
+      var explicitSelection = yearVal.isNotEmpty;
+
       if (yearVal.isEmpty && prefs.currentYear.isNotEmpty) {
-        yearVal = terms.years
-                .where((y) => y.label == prefs.currentYear)
-                .map((y) => y.value)
-                .firstOrNull ??
-            '';
+        yearVal = _matchOptionValue(
+          terms.years,
+          prefs.currentYear,
+          IstClock.normalizeAcademicYearKey,
+        );
+        if (yearVal.isNotEmpty) explicitSelection = true;
+      }
+      if (yearVal.isEmpty && att.selectedYear.isNotEmpty) {
+        yearVal = _matchOptionValue(
+          terms.years,
+          att.selectedYear,
+          IstClock.normalizeAcademicYearKey,
+        );
       }
       if (yearVal.isEmpty && terms.years.isNotEmpty) {
-        yearVal = terms.years.first.value;
+        final idx = IstClock.resolvePreferredAcademicYearIndex(
+          terms.years.map((y) => y.label).toList(growable: false),
+        );
+        yearVal = idx >= 0 ? terms.years[idx].value : terms.years.first.value;
       }
 
       var semVal = state.selectedSemesterValue;
       if (semVal.isEmpty && prefs.currentSemester.isNotEmpty) {
-        semVal = terms.semesters
-                .where((s) => s.label.toLowerCase() == prefs.currentSemester.toLowerCase())
-                .map((s) => s.value)
-                .firstOrNull ??
-            '';
+        semVal = _matchOptionValue(
+          terms.semesters,
+          prefs.currentSemester,
+          IstClock.normalizeSemesterKey,
+        );
+      }
+      if (semVal.isEmpty && att.selectedSemester.isNotEmpty) {
+        semVal = _matchOptionValue(
+          terms.semesters,
+          att.selectedSemester,
+          IstClock.normalizeSemesterKey,
+        );
       }
       if (semVal.isEmpty && terms.semesters.isNotEmpty) {
-        semVal = terms.semesters.first.value;
+        final idx = IstClock.resolvePreferredSemesterIndex(
+          terms.semesters.map((s) => s.label).toList(growable: false),
+        );
+        semVal = idx >= 0 ? terms.semesters[idx].value : terms.semesters.first.value;
       }
 
       state = state.copyWith(
@@ -126,14 +179,56 @@ class TimetableController extends StateNotifier<TimetableState> {
       );
 
       if (yearVal.isNotEmpty && semVal.isNotEmpty) {
-        await fetchReport(
+        await _fetchWithFallbackIfEmpty(
+          terms: terms,
           yearValue: yearVal,
           semesterValue: semVal,
+          allowAlternateSemesterFallback: !explicitSelection,
           forceRefresh: forceRefresh,
         );
       }
     } catch (e) {
       state = state.copyWith(loadingTerms: false, error: e);
+    }
+  }
+
+  Future<void> _fetchWithFallbackIfEmpty({
+    required TimetableTerms terms,
+    required String yearValue,
+    required String semesterValue,
+    required bool allowAlternateSemesterFallback,
+    required bool forceRefresh,
+  }) async {
+    await fetchReport(
+      yearValue: yearValue,
+      semesterValue: semesterValue,
+      forceRefresh: forceRefresh,
+    );
+
+    // If unconfigured startup heuristic hit [TT_EMPTY_RESULT], try the other primary
+    // semester (Odd <-> Even) within the same academic year once before failing.
+    final err = state.error;
+    if (allowAlternateSemesterFallback &&
+        state.report == null &&
+        err is ApiException &&
+        err.message.contains('TT_EMPTY_RESULT')) {
+      final currentSemLabel = terms.semesters
+              .where((s) => s.value == semesterValue)
+              .map((s) => s.label)
+              .firstOrNull ??
+          '';
+      final currentKey = IstClock.normalizeSemesterKey(currentSemLabel);
+      final altKey = currentKey == 'odd' ? 'even' : 'odd';
+      final altSem = terms.semesters
+          .where((s) => IstClock.normalizeSemesterKey(s.label) == altKey)
+          .firstOrNull;
+      if (altSem != null) {
+        await fetchReport(
+          yearValue: yearValue,
+          semesterValue: altSem.value,
+          forceRefresh: forceRefresh,
+        );
+      }
     }
   }
 
@@ -147,6 +242,7 @@ class TimetableController extends StateNotifier<TimetableState> {
       loadingReport: true,
       selectedYearValue: yearValue,
       selectedSemesterValue: semesterValue,
+      clearReport: true,
       clearError: true,
     );
     try {
@@ -162,6 +258,9 @@ class TimetableController extends StateNotifier<TimetableState> {
         isOfflineStale: res.isStale,
       );
     } catch (e) {
+      if (e is ApiException && e.triggersLogout) {
+        await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+      }
       state = state.copyWith(loadingReport: false, error: e);
     }
   }

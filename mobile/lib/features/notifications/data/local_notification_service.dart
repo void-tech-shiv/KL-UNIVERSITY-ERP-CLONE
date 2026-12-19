@@ -119,9 +119,10 @@ class LocalNotificationService {
     required NotificationPrefs prefs,
     String publicTitle = 'KLAttendly Notification',
     String publicBody = 'Open KLAttendly to view details.',
+    bool bypassQuietHours = false,
   }) async {
     if (!prefs.isCategoryEnabled(category)) return;
-    if (prefs.isWithinQuietHours()) return;
+    if (!bypassQuietHours && prefs.isWithinQuietHours()) return;
     if (!_initialized) {
       await initialize();
     }
@@ -140,6 +141,28 @@ class LocalNotificationService {
       details,
       payload: targetView,
     );
+  }
+
+  Future<bool> sendTestNotification(NotificationPrefs prefs) async {
+    if (!prefs.masterEnabled) return false;
+    final hasPerm = await requestPermission();
+    if (!_initialized) {
+      await initialize();
+    }
+    if (!_pluginReady) return hasPerm;
+    await _plugin.show(
+      900101,
+      'KLAttendly Smart Notifications Ready',
+      'IST reminders active (${prefs.classReminderMinutes}m before class, briefing ${prefs.dailyBriefingTime}).',
+      _buildDetails(
+        category: NotificationCategory.academicUpdates,
+        prefs: prefs,
+        publicTitle: 'KLAttendly Test Alert',
+        publicBody: 'Open KLAttendly to review notification settings.',
+      ),
+      payload: 'settings',
+    );
+    return hasPerm;
   }
 
   Future<void> scheduleReminders(

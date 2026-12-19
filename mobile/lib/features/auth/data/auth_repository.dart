@@ -14,6 +14,7 @@ class AuthRepository {
   Future<({bool active, String studentId, String csrfToken})> checkSession({
     CancelToken? cancelToken,
   }) async {
+    await _api.ensureReady();
     final json = await _api.getJson('/api/erp/session', cancelToken: cancelToken, maxRetries: 1);
     final active = json['active'] == true;
     final studentId = json['studentId']?.toString() ?? '';

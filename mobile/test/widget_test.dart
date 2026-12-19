@@ -9,9 +9,13 @@ import 'package:klattendly/app.dart';
 import 'package:klattendly/core/network/api_client.dart';
 import 'package:klattendly/core/providers/core_providers.dart';
 import 'package:klattendly/core/storage/app_database.dart';
+import 'package:klattendly/core/storage/encrypted_cookie_storage.dart';
+import 'package:klattendly/core/storage/offline_cipher.dart';
 import 'package:klattendly/core/storage/secure_store.dart';
 import 'package:klattendly/features/exam_seating/presentation/exam_seating_screen.dart';
 import 'package:klattendly/features/fee_payments/presentation/fee_payments_screen.dart';
+import 'package:klattendly/features/profile/presentation/profile_controller.dart';
+import 'package:klattendly/features/profile/presentation/profile_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 // Valid 1x1 PNG bytes
@@ -22,6 +26,9 @@ final _tinyPng = base64Decode(
 class _MockBackendAdapter implements HttpClientAdapter {
   bool loggedIn = false;
   bool failFeeStructure = false;
+  bool failTimetable = false;
+  bool failSessionWith503 = false;
+  int challengeCalls = 0;
 
   @override
   Future<ResponseBody> fetch(
@@ -39,25 +46,36 @@ class _MockBackendAdapter implements HttpClientAdapter {
 
     switch (options.path) {
       case '/api/erp/session':
+        if (failSessionWith503) {
+          return jsonResp({'error': 'Upstream overload', 'code': 'UPSTREAM_503'}, 503);
+        }
         return jsonResp(
           loggedIn
               ? {'active': true, 'studentId': '2400030199', 'csrfToken': 'csrf-123'}
               : {'active': false},
         );
       case '/api/erp/challenge':
+        challengeCalls++;
         return jsonResp({
           'csrfToken': 'chal-csrf',
           'image': 'data:image/png;base64,${base64Encode(_tinyPng)}',
         });
       case '/api/erp/login':
         loggedIn = true;
-        return jsonResp({
-          'ok': true,
-          'verified': true,
-          'stage': 'login-only',
-          'studentId': '2400030199',
-          'csrfToken': 'csrf-123',
-        });
+        return ResponseBody.fromString(
+          jsonEncode({
+            'ok': true,
+            'verified': true,
+            'stage': 'login-only',
+            'studentId': '2400030199',
+            'csrfToken': 'csrf-123',
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+            'set-cookie': ['attendly_private_erp=mock-session; Path=/api; HttpOnly; Max-Age=1200'],
+          },
+        );
       case '/api/profile':
         return jsonResp({
           'source': 'erp',
@@ -70,6 +88,46 @@ class _MockBackendAdapter implements HttpClientAdapter {
             'dateOfBirth': '01-01-2006',
             'admissionDate': '01-08-2024',
           },
+        });
+      case '/api/profile/courses':
+        return jsonResp({
+          'source': 'erp',
+          'upstreamVerified': true,
+          'currentAcademicYear': '2026-2027',
+          'currentSemester': 'Odd Sem',
+          'availableYears': ['2026-2027', '2025-2026'],
+          'availableSemesters': ['Odd Sem', 'Even Sem'],
+          'stats': {
+            'totalUniqueCourses': 2,
+            'totalLtpsRecords': 2,
+            'currentSemesterCourses': 1,
+            'academicYearsAvailable': 2,
+          },
+          'pagination': {'pagesFetched': 2, 'totalSourcePages': 2},
+          'groups': [
+            {
+              'groupKey': '2026-2027|Odd Sem|25AI2101',
+              'year': '2',
+              'academicYear': '2026-2027',
+              'semester': 'Odd Sem',
+              'courseCode': '25AI2101',
+              'courseName': 'Machine Learning',
+              'components': [
+                {'id': 'c1', 'ltps': 'L', 'section': 'S1', 'facultyName': 'Dr. Rao', 'year': '2'},
+              ],
+            },
+            {
+              'groupKey': '2025-2026|Even Sem|24CS1202',
+              'year': '1',
+              'academicYear': '2025-2026',
+              'semester': 'Even Sem',
+              'courseCode': '24CS1202',
+              'courseName': 'Data Structures Historical',
+              'components': [
+                {'id': 'c2', 'ltps': 'P', 'section': 'S2', 'facultyName': 'Prof. Nair', 'year': '1'},
+              ],
+            },
+          ],
         });
       case '/api/erp/terms':
         return jsonResp({
@@ -93,10 +151,22 @@ class _MockBackendAdapter implements HttpClientAdapter {
         });
       case '/api/erp/timetable/terms':
         return jsonResp({
-          'years': [{'value': '1', 'label': '2026-2027'}],
-          'semesters': [{'value': '1', 'label': 'Odd Sem'}],
+          'years': [
+            {'value': '1', 'label': '2019-2020'},
+            {'value': '9', 'label': '2026-2027'},
+          ],
+          'semesters': [
+            {'value': '1', 'label': 'Odd Sem'},
+            {'value': '2', 'label': 'Even Sem'},
+          ],
         });
       case '/api/erp/timetable':
+        if (failTimetable || options.queryParameters['year'] != '9') {
+          return jsonResp(
+            {'error': 'ERP returned no timetable entries for this session [TT_EMPTY_RESULT]'},
+            502,
+          );
+        }
         return jsonResp({
           'academicYear': '2026-2027',
           'semester': 'Odd Sem',
@@ -206,10 +276,19 @@ class _MockBackendAdapter implements HttpClientAdapter {
 }
 
 void main() {
-  testWidgets('Login flow authenticates into WorkspaceShell with persistent BottomNavigation & Fee retry preservation',
+  testWidgets('Login flow enters 6-item Bottom Nav on 360dp viewport & preserves Fee Structure retry state',
       (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
     final adapter = _MockBackendAdapter()..failFeeStructure = true;
-    final api = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: adapter);
+    final store = SecureStore(backend: InMemorySecureStorageBackend());
+    final api = AttendlyApiClient(
+      baseUrl: 'https://klattendly.codedev.co.in',
+      adapter: adapter,
+      cookieStorage: EncryptedCookieStorage(store, OfflineCipher(store)),
+    );
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(() => db.close());
 
@@ -218,9 +297,7 @@ void main() {
         overrides: [
           apiClientProvider.overrideWithValue(api),
           appDatabaseProvider.overrideWithValue(db),
-          secureStoreProvider.overrideWithValue(
-            SecureStore(backend: InMemorySecureStorageBackend()),
-          ),
+          secureStoreProvider.overrideWithValue(store),
         ],
         child: const KLAttendlyApp(),
       ),
@@ -236,19 +313,27 @@ void main() {
     await tester.tap(find.text('Connect to KL ERP'));
     await tester.pumpAndSettle();
 
-    // Verify WorkspaceShell Overview + Bottom NavigationBar
+    // Verify 6 bottom nav items fit cleanly on 360dp without overflow
     expect(find.textContaining('Welcome,'), findsOneWidget);
-    expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.text('Machine Learning'), findsNothing); // Only on Attendance tab
+    for (final label in const [
+      'Overview',
+      'Timetable',
+      'Attendance',
+      'Bunk Planner',
+      'Exam Seating',
+      'More',
+    ]) {
+      expect(find.text(label), findsWidgets);
+    }
 
-    // Navigate to Attendance via Bottom Navigation
+    // Navigate to Attendance via Bottom Nav
     await tester.tap(find.text('Attendance').last);
     await tester.pumpAndSettle();
     expect(find.text('Machine Learning'), findsOneWidget);
     expect(find.text('90.00%'), findsOneWidget);
 
-    // Navigate to Exam Seating via Bottom Navigation
-    await tester.tap(find.text('Seating').last);
+    // Navigate to Exam Seating via Bottom Nav
+    await tester.tap(find.text('Exam Seating').last);
     await tester.pumpAndSettle();
     expect(find.text('Upcoming Exams'), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -263,11 +348,15 @@ void main() {
     );
     expect(find.text('All (1)'), findsOneWidget);
 
-    // Navigate to Fee Payments via Drawer and confirm 503 on Fee Structure preserves session
-    await tester.tap(find.byTooltip('Open workspace navigation'));
+    // Open More bottom sheet -> Fee Structure directly & verify 503 preserves session
+    await tester.tap(find.text('More').last);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Fee Payments'));
-    await tester.tap(find.text('Fee Payments'));
+    await tester.tap(find.text('Fee Structure').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Student Sign In'), findsNothing);
+
+    await tester.tap(find.text('Payment History'));
     await tester.pumpAndSettle();
     expect(find.text('Total Paid'), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -282,9 +371,97 @@ void main() {
     );
     expect(find.text('Tuition Fee'), findsOneWidget);
 
-    await tester.tap(find.text('Fee Structure'));
+    // Open Profile -> Courses -> Verify All Courses History includes historical semester
+    await tester.tap(find.text('More').last);
     await tester.pumpAndSettle();
-    expect(find.text('Retry'), findsOneWidget);
+    await tester.tap(find.text('Student Profile'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Courses'));
+    await tester.pumpAndSettle();
+    expect(find.text('Machine Learning'), findsOneWidget);
+    expect(find.text('Data Structures Historical'), findsNothing);
+
+    await tester.tap(find.text('All Courses History'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Data Structures Historical'),
+      140,
+      scrollable: find
+          .descendant(
+            of: find.byType(ProfileScreen),
+            matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down),
+          )
+          .first,
+    );
+    expect(find.text('Data Structures Historical'), findsOneWidget);
+    expect(find.byType(ProfileScreen), findsOneWidget);
+    expect(ProviderScope.containerOf(tester.element(find.byType(ProfileScreen))).read(profileControllerProvider).filteredGroups.length, 2);
+  });
+
+  testWidgets('App launch with active server session skips login flicker completely & handles 503 recovery cleanly',
+      (tester) async {
+    final adapter = _MockBackendAdapter()..loggedIn = true;
+    final store = SecureStore(backend: InMemorySecureStorageBackend());
+    final api = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: adapter);
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() => db.close());
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          appDatabaseProvider.overrideWithValue(db),
+          secureStoreProvider.overrideWithValue(store),
+        ],
+        child: const KLAttendlyApp(),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Welcome,'), findsOneWidget);
+    expect(find.text('Student Sign In'), findsNothing);
+    expect(adapter.challengeCalls, 0);
+
+    // Timetable failure displays Unavailable on Overview instead of 0
+    final failAdapter = _MockBackendAdapter()
+      ..loggedIn = true
+      ..failTimetable = true;
+    final failApi = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: failAdapter);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(failApi),
+          appDatabaseProvider.overrideWithValue(db),
+          secureStoreProvider.overrideWithValue(store),
+        ],
+        child: const KLAttendlyApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Unavailable'), findsOneWidget);
+  });
+
+  testWidgets('Transient 503 on startup session check shows Retry Connection rather than forced logout',
+      (tester) async {
+    final adapter = _MockBackendAdapter()..failSessionWith503 = true;
+    final store = SecureStore(backend: InMemorySecureStorageBackend());
+    final api = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: adapter);
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() => db.close());
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          appDatabaseProvider.overrideWithValue(db),
+          secureStoreProvider.overrideWithValue(store),
+        ],
+        child: const KLAttendlyApp(),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('Retry Connection'), findsOneWidget);
     expect(find.text('Student Sign In'), findsNothing);
   });
 }
