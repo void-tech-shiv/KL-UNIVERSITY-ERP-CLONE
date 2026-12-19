@@ -77,7 +77,7 @@ class _CgpaScreenState extends ConsumerState<CgpaScreen>
       onRefresh: () => ctrl.load(forceRefresh: true),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 96),
-        itemCount: filtered.length + 2,
+        itemCount: filtered.isEmpty ? 3 : filtered.length + 2,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Column(

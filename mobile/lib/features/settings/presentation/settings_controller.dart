@@ -32,12 +32,13 @@ class SettingsController extends StateNotifier<StudentPrefs> {
   Future<void> _loadForCurrentStudent() async {
     final id = _studentId;
     if (id.isEmpty) {
-      state = const StudentPrefs();
+      if (mounted) state = const StudentPrefs();
       return;
     }
     final loaded = await _ref.read(secureStoreProvider).readPrefs(id);
+    if (!mounted) return;
     state = loaded;
-    await _applyPerformanceMode(loaded.performanceMode);
+    unawaited(_applyPerformanceMode(loaded.performanceMode));
   }
 
   Future<void> updatePrefs(StudentPrefs next) async {
@@ -81,10 +82,17 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
 
   bool _checking = false;
   DateTime? _lastCheckedAt;
+  Future<AppUpdateEvaluation>? _checkInFlight;
   CancelToken? _downloadCancelToken;
   int? _promptedVersionCode;
 
   bool get isChecking => _checking;
+
+  @override
+  void dispose() {
+    _downloadCancelToken?.cancel();
+    super.dispose();
+  }
 
   Future<AppUpdateEvaluation?> checkOnStartupOnce() async {
     final prefs = _ref.read(settingsControllerProvider);
@@ -107,11 +115,35 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
     _promptedVersionCode = versionCode;
   }
 
-  Future<AppUpdateEvaluation> check() async {
-    if (_checking && state != null) return state!;
+  Future<AppUpdateEvaluation> check() {
+    final activeState = state;
+    if (activeState != null &&
+        (activeState.state == UpdateCheckState.downloading ||
+            activeState.state == UpdateCheckState.verifying ||
+            activeState.state == UpdateCheckState.readyToInstall)) {
+      return Future.value(activeState);
+    }
+    if (_checkInFlight != null) return _checkInFlight!;
+    final pending = _performCheck().whenComplete(() {
+      _checking = false;
+      _checkInFlight = null;
+    });
+    _checkInFlight = pending;
+    return pending;
+  }
+
+  Future<AppUpdateEvaluation> _performCheck() async {
     _checking = true;
     final repo = _ref.read(updateRepositoryProvider);
     final pkg = await repo.readInstalledPackage();
+    if (!mounted) {
+      return AppUpdateEvaluation(
+        state: UpdateCheckState.error,
+        statusText: 'Update check cancelled.',
+        installedVersionName: pkg.versionName,
+        installedVersionCode: pkg.versionCode,
+      );
+    }
     state = AppUpdateEvaluation(
       state: UpdateCheckState.checking,
       statusText: 'Checking for updates...',
@@ -119,7 +151,7 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
       installedVersionCode: pkg.versionCode,
     );
     final result = await repo.checkForUpdates();
-    _checking = false;
+    if (!mounted) return result;
     _lastCheckedAt = DateTime.now();
     state = result;
     return result;
@@ -150,6 +182,9 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
       evaluation: current,
       cancelToken: cancelToken,
       onProgress: (received, total) {
+        if (!mounted || cancelToken.isCancelled || _downloadCancelToken != cancelToken) {
+          return;
+        }
         final cur = state;
         if (cur != null && cur.state == UpdateCheckState.downloading) {
           final isComplete = total > 0 && received >= total;
@@ -165,6 +200,10 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
       },
     );
 
+    if (!mounted || cancelToken.isCancelled || _downloadCancelToken != cancelToken) {
+      return;
+    }
+
     if (!result.ok || result.apkPath == null) {
       state = current.copyWith(
         state: result.isVerificationFailure
@@ -178,6 +217,9 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
     }
 
     final canInstall = await repo.canRequestPackageInstalls();
+    if (!mounted || cancelToken.isCancelled || _downloadCancelToken != cancelToken) {
+      return;
+    }
     state = current.copyWith(
       state: UpdateCheckState.readyToInstall,
       statusText: canInstall
@@ -190,7 +232,10 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
   }
 
   void cancelDownload() {
-    _downloadCancelToken?.cancel();
+    final activeToken = _downloadCancelToken;
+    _downloadCancelToken = null;
+    activeToken?.cancel();
+    if (!mounted) return;
     final current = state;
     if (current != null &&
         (current.state == UpdateCheckState.downloading ||

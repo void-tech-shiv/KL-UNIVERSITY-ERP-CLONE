@@ -18,6 +18,13 @@ class EncryptedCookieStorage implements Storage {
 
   static const _entryPrefix = 'attendly.cookiejar.v1.';
   static const _keyIndexKey = 'attendly.cookiejar.v1.__index';
+  Future<void> _indexTail = Future<void>.value();
+
+  Future<T> _runIndexExclusive<T>(Future<T> Function() action) {
+    final next = _indexTail.then((_) => action(), onError: (_) => action());
+    _indexTail = next.then((_) {}, onError: (_) {});
+    return next;
+  }
 
   @override
   Future<void> init(bool persistSession, bool ignoreExpires) async {
@@ -48,14 +55,14 @@ class EncryptedCookieStorage implements Storage {
   }
 
   @override
-  Future<void> deleteAll(List<String> keys) async {
-    final tracked = await _readTrackedKeys();
-    final combined = <String>{...keys, ...tracked};
-    for (final k in combined) {
-      await _secureStore.deleteCookieBlob(_storageKey(k));
-    }
-    await _secureStore.deleteCookieBlob(_keyIndexKey);
-  }
+  Future<void> deleteAll(List<String> keys) => _runIndexExclusive(() async {
+        final tracked = await _readTrackedKeys();
+        final combined = <String>{...keys, ...tracked};
+        for (final k in combined) {
+          await _secureStore.deleteCookieBlob(_storageKey(k));
+        }
+        await _secureStore.deleteCookieBlob(_keyIndexKey);
+      });
 
   Future<Set<String>> _readTrackedKeys() async {
     try {
@@ -73,29 +80,29 @@ class EncryptedCookieStorage implements Storage {
     return <String>{};
   }
 
-  Future<void> _registerKey(String key) async {
-    final current = await _readTrackedKeys();
-    if (current.add(key)) {
-      final sealed = await _cipher.encryptString(
-        jsonEncode(current.toList(growable: false)),
-        aad: 'cookiejar::__index',
-      );
-      await _secureStore.writeCookieBlob(_keyIndexKey, sealed);
-    }
-  }
+  Future<void> _registerKey(String key) => _runIndexExclusive(() async {
+        final current = await _readTrackedKeys();
+        if (current.add(key)) {
+          final sealed = await _cipher.encryptString(
+            jsonEncode(current.toList(growable: false)),
+            aad: 'cookiejar::__index',
+          );
+          await _secureStore.writeCookieBlob(_keyIndexKey, sealed);
+        }
+      });
 
-  Future<void> _unregisterKey(String key) async {
-    final current = await _readTrackedKeys();
-    if (current.remove(key)) {
-      if (current.isEmpty) {
-        await _secureStore.deleteCookieBlob(_keyIndexKey);
-      } else {
-        final sealed = await _cipher.encryptString(
-          jsonEncode(current.toList(growable: false)),
-          aad: 'cookiejar::__index',
-        );
-        await _secureStore.writeCookieBlob(_keyIndexKey, sealed);
-      }
-    }
-  }
+  Future<void> _unregisterKey(String key) => _runIndexExclusive(() async {
+        final current = await _readTrackedKeys();
+        if (current.remove(key)) {
+          if (current.isEmpty) {
+            await _secureStore.deleteCookieBlob(_keyIndexKey);
+          } else {
+            final sealed = await _cipher.encryptString(
+              jsonEncode(current.toList(growable: false)),
+              aad: 'cookiejar::__index',
+            );
+            await _secureStore.writeCookieBlob(_keyIndexKey, sealed);
+          }
+        }
+      });
 }

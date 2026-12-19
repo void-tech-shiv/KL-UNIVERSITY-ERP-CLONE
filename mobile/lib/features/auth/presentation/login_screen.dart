@@ -49,13 +49,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (session.errorMessage != null && session.errorMessage!.isNotEmpty) {
       setState(() => _errorText = session.errorMessage);
     }
-    await _refreshChallenge();
+    await _refreshChallenge(preserveError: true);
   }
 
-  Future<void> _refreshChallenge() async {
+  Future<void> _refreshChallenge({bool preserveError = false}) async {
     setState(() {
       _loadingChallenge = true;
-      _errorText = null;
+      if (!preserveError) {
+        _errorText = null;
+      }
       _captchaCtrl.clear();
     });
     try {
@@ -281,6 +283,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               labelText: 'ERP Password',
                               prefixIcon: const Icon(Icons.lock_outline_rounded),
                               suffixIcon: IconButton(
+                                tooltip: _obscurePassword ? 'Show password' : 'Hide password',
                                 onPressed: () =>
                                     setState(() => _obscurePassword = !_obscurePassword),
                                 icon: Icon(

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/domain/academic_session_engine.dart';
@@ -100,6 +101,13 @@ class TimetableController extends StateNotifier<TimetableState> {
 
   final Ref _ref;
   bool _initialized = false;
+  CancelToken? _reportCancelToken;
+
+  @override
+  void dispose() {
+    _reportCancelToken?.cancel();
+    super.dispose();
+  }
 
   Future<void> ensureLoaded({bool forceRefresh = false}) async {
     if (_initialized && !forceRefresh && state.report != null) return;
@@ -122,6 +130,7 @@ class TimetableController extends StateNotifier<TimetableState> {
     state = state.copyWith(loadingTerms: true, clearError: true);
     try {
       final termsResult = await repo.fetchTerms(forceRefresh: forceRefresh);
+      if (!mounted) return;
       final terms = termsResult.value;
       final prefs = _ref.read(settingsControllerProvider);
       final att = _ref.read(attendanceControllerProvider);
@@ -222,6 +231,7 @@ class TimetableController extends StateNotifier<TimetableState> {
         );
       }
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(loadingTerms: false, error: e);
     }
   }
@@ -272,6 +282,9 @@ class TimetableController extends StateNotifier<TimetableState> {
     bool forceRefresh = false,
   }) async {
     final repo = _ref.read(timetableRepositoryProvider);
+    _reportCancelToken?.cancel();
+    final token = CancelToken();
+    _reportCancelToken = token;
     state = state.copyWith(
       loadingReport: true,
       selectedYearValue: yearValue,
@@ -284,7 +297,9 @@ class TimetableController extends StateNotifier<TimetableState> {
         yearValue: yearValue,
         semesterValue: semesterValue,
         forceRefresh: forceRefresh,
+        cancelToken: token,
       );
+      if (!mounted || token.isCancelled || _reportCancelToken != token) return;
       state = state.copyWith(
         loadingReport: false,
         report: res.value,
@@ -292,9 +307,12 @@ class TimetableController extends StateNotifier<TimetableState> {
         isOfflineStale: res.isStale,
       );
     } catch (e) {
+      if (!mounted || token.isCancelled || _reportCancelToken != token) return;
+      if (e is ApiException && e.kind == ApiErrorKind.cancelled) return;
       if (e is ApiException && e.triggersLogout) {
         await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
       }
+      if (!mounted) return;
       state = state.copyWith(loadingReport: false, error: e);
     }
   }

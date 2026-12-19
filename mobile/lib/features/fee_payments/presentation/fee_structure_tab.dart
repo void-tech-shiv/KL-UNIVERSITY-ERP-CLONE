@@ -43,6 +43,11 @@ class _FeeStructureTabState extends ConsumerState<FeeStructureTab> {
         icon: Icons.account_balance_outlined,
         title: 'Fee Structure Not Loaded',
         subtitle: 'Tap Retry below to retrieve your semester fee breakdown.',
+        action: FilledButton.icon(
+          onPressed: () => ctrl.loadFeeStructure(forceRefresh: true),
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Retry'),
+        ),
       );
     }
 
@@ -59,7 +64,8 @@ class _FeeStructureTabState extends ConsumerState<FeeStructureTab> {
             physics: const NeverScrollableScrollPhysics(),
             mainAxisSpacing: 8,
             crossAxisSpacing: 8,
-            childAspectRatio: 2.0,
+            childAspectRatio:
+                MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 1.5 : 2.0,
             children: [
               _SumCard(
                 'Total Payable',
@@ -88,8 +94,12 @@ class _FeeStructureTabState extends ConsumerState<FeeStructureTab> {
                   currency: sum.currency,
                   masked: state.hideAmounts,
                 ),
-                (sum.totalOutstandingMinor ?? 0) > 0 ? c.dangerSoft : c.mint,
-                (sum.totalOutstandingMinor ?? 0) > 0 ? c.danger : c.mintInk,
+                sum.totalOutstandingMinor == null
+                    ? c.borderSubtle
+                    : (sum.totalOutstandingMinor! > 0 ? c.dangerSoft : c.mint),
+                sum.totalOutstandingMinor == null
+                    ? c.textSecondary
+                    : (sum.totalOutstandingMinor! > 0 ? c.danger : c.mintInk),
               ),
               _SumCard(
                 'Concession / Waiver',
@@ -147,7 +157,9 @@ class _FeeStructureTabState extends ConsumerState<FeeStructureTab> {
                             ),
                             style: TextStyle(
                               fontWeight: FontWeight.w800,
-                              color: (due.dueMinor ?? 0) > 0 ? c.danger : c.success,
+                              color: due.dueMinor == null
+                                  ? c.textSecondary
+                                  : (due.dueMinor! > 0 ? c.danger : c.success),
                             ),
                           ),
                         ],
@@ -266,7 +278,16 @@ class _SumCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(label, style: TextStyle(fontSize: 11.5, color: c.textSecondary, fontWeight: FontWeight.w600)),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: c.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           const SizedBox(height: 4),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

@@ -369,7 +369,7 @@ class _ProfileCoursesTab extends ConsumerWidget {
       onRefresh: () => ctrl.loadCourses(forceRefresh: true),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 96),
-        itemCount: groups.length + 2,
+        itemCount: groups.isEmpty ? 3 : groups.length + 2,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Column(
@@ -380,7 +380,8 @@ class _ProfileCoursesTab extends ConsumerWidget {
                   physics: const NeverScrollableScrollPhysics(),
                   mainAxisSpacing: 8,
                   crossAxisSpacing: 8,
-                  childAspectRatio: 2.2,
+                  childAspectRatio:
+                      MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 1.65 : 2.2,
                   children: [
                     _CourseStatCard('Unique Courses', '${report.totalUniqueCourses}', c.accentSoft, c.accentDark),
                     _CourseStatCard('LTPS Records', '${report.totalLtpsRecords}', c.mint, c.mintInk),
@@ -627,16 +628,21 @@ class _CourseGroupCardState extends State<_CourseGroupCard> {
                       ],
                     ),
                   ),
-                  Wrap(
-                    spacing: 4,
-                    children: [
-                      for (final comp in g.components)
-                        StatusPill(
-                          label: comp.ltps,
-                          backgroundColor: c.accentSoft,
-                          foregroundColor: c.accentDark,
-                        ),
-                    ],
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      alignment: WrapAlignment.end,
+                      children: [
+                        for (final comp in g.components)
+                          StatusPill(
+                            label: comp.ltps,
+                            backgroundColor: c.accentSoft,
+                            foregroundColor: c.accentDark,
+                          ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -659,9 +665,15 @@ class _CourseGroupCardState extends State<_CourseGroupCard> {
                             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                           ),
                         ),
-                        Text(
-                          'Sec ${comp.section}',
-                          style: Theme.of(context).textTheme.bodySmall,
+                        const SizedBox(width: 8),
+                        Flexible(
+                          flex: 0,
+                          child: Text(
+                            'Sec ${comp.section}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         ),
                       ],
                     ),

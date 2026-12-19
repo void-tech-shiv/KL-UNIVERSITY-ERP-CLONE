@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { getERPState } from '../../../lib/server/erp';
+import { getERPState, validateCSRF, validOrigin } from '../../../lib/server/erp';
 import { getResilienceState } from '../../../lib/server/erp_resilience';
 import {
   getObservabilitySnapshot,
@@ -56,8 +56,15 @@ export async function GET(request: NextRequest) {
 
 /** Accept privacy-safe aggregate cache hit/miss counters from authenticated sessions (zero PII). */
 export async function POST(request: NextRequest) {
+  if (!(await validOrigin())) {
+    return NextResponse.json({ ok: false }, { status: 403, headers: PRIVATE_NO_STORE });
+  }
   const state = await getERPState();
-  if (!state || state.phase !== 'authenticated') {
+  if (
+    !state ||
+    state.phase !== 'authenticated' ||
+    !validateCSRF(request.headers.get('x-attendly-csrf') || '', state.csrf)
+  ) {
     return NextResponse.json({ ok: false }, { status: 401, headers: PRIVATE_NO_STORE });
   }
   const body = (await request.json().catch(() => null)) as { hits?: unknown; misses?: unknown } | null;

@@ -20,15 +20,19 @@ class AttendanceScreen extends ConsumerStatefulWidget {
 
 class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
     with AutomaticKeepAliveClientMixin {
+  String? _lastNotifSyncKey;
+
   @override
   bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
-    Future.microtask(
-      () => ref.read(attendanceControllerProvider.notifier).ensureLoaded(),
-    );
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(attendanceControllerProvider.notifier).ensureLoaded();
+      }
+    });
   }
 
   @override
@@ -39,12 +43,19 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
     final ctrl = ref.read(attendanceControllerProvider.notifier);
 
     if (state.report != null) {
-      Future.microtask(() {
-        ref.read(notificationsControllerProvider.notifier).syncFromAcademicData(
-              attendanceCourses: state.report!.courses,
-              targetPercent: state.targetPercent,
-            );
-      });
+      final syncKey = '${identityHashCode(state.report)}|${state.targetPercent}';
+      if (_lastNotifSyncKey != syncKey) {
+        _lastNotifSyncKey = syncKey;
+        final courses = state.report!.courses;
+        final target = state.targetPercent;
+        Future.microtask(() {
+          if (!mounted) return;
+          ref.read(notificationsControllerProvider.notifier).syncFromAcademicData(
+                attendanceCourses: courses,
+                targetPercent: target,
+              );
+        });
+      }
     }
 
     if (state.isBusy && state.report == null) {
@@ -80,11 +91,32 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
       onRefresh: () => ctrl.loadTermsAndSync(forceRefresh: true),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 96),
-        itemCount: filtered.length + 3,
+        itemCount: filtered.isEmpty ? 4 : filtered.length + 3,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Column(
               children: [
+                if (state.error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: AttendlyCard(
+                      color: c.dangerSoft,
+                      borderColor: c.danger.withValues(alpha: 0.45),
+                      padding: const EdgeInsets.all(10),
+                      child: Row(
+                        children: [
+                          Icon(Icons.error_outline_rounded, size: 18, color: c.danger),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              state.error.toString(),
+                              style: TextStyle(fontSize: 12.5, color: c.danger, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (state.syncedAtMs != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
@@ -105,6 +137,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
                           children: [
                             Expanded(
                               child: DropdownButtonFormField<String>(
+                                key: ValueKey('att_yr_${state.selectedYear}'),
                                 initialValue: state.selectedYear.isEmpty
                                     ? null
                                     : state.selectedYear,
@@ -134,6 +167,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
                             const SizedBox(width: 8),
                             Expanded(
                               child: DropdownButtonFormField<String>(
+                                key: ValueKey('att_sem_${state.selectedSemester}'),
                                 initialValue: state.selectedSemester.isEmpty
                                     ? null
                                     : state.selectedSemester,

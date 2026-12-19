@@ -459,6 +459,10 @@ void main() {
         child: const KLAttendlyApp(),
       ),
     );
+    await tester.pump();
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
     await tester.pumpAndSettle();
     expect(find.text('Unavailable'), findsOneWidget);
   });
@@ -601,6 +605,43 @@ void main() {
     expect(find.text('Smart Academic Session Engine'), findsOneWidget);
     expect(find.text('Update Now'), findsOneWidget);
     expect(find.text('Later'), findsOneWidget);
+  });
+
+  testWidgets('Compact 320dp viewport at 1.4x accessibility text scaling renders Overview & Bottom Nav without overflow',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final adapter = _MockBackendAdapter()..loggedIn = true;
+    final store = SecureStore(backend: InMemorySecureStorageBackend());
+    final api = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: adapter);
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() => db.close());
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          appDatabaseProvider.overrideWithValue(db),
+          secureStoreProvider.overrideWithValue(store),
+        ],
+        child: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 640),
+            textScaler: TextScaler.linear(1.4),
+          ),
+          child: const KLAttendlyApp(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Welcome,'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 

@@ -326,8 +326,9 @@ class AppUpdateEvaluation {
   }
 
   static bool isValidSha256(String? hash) {
-    if (hash == null || hash.isEmpty) return true;
-    return RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(hash.trim());
+    if (hash == null || hash.trim().isEmpty) return true;
+    final norm = UpdatePackageVerifier.normalizeHexHash(hash);
+    return RegExp(r'^[a-f0-9]{64}$').hasMatch(norm);
   }
 
   static UpdateArtifact? selectArtifactForAbis(

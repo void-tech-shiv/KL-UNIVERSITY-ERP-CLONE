@@ -291,7 +291,13 @@ export async function executeWithUpstreamResilience(params: {
   enforceRateLimits(actorKey, now);
   const isHalfOpenProbe = checkCircuitBeforeCall(now);
 
-  const release = await acquireConcurrencySlot(signal);
+  let release: () => void;
+  try {
+    release = await acquireConcurrencySlot(signal);
+  } catch (err) {
+    if (isHalfOpenProbe) halfOpenProbeInFlight = false;
+    throw err;
+  }
   const maxAttempts = method.toUpperCase() === 'GET' && !isHalfOpenProbe ? 2 : 1;
 
   try {
@@ -322,7 +328,7 @@ export async function executeWithUpstreamResilience(params: {
         lastError = err;
         const isTimeout =
           err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
-        if (!signal?.aborted && attempt + 1 < maxAttempts) {
+        if (!signal?.aborted && !isTimeout && attempt + 1 < maxAttempts) {
           continue;
         }
         onUpstreamFailure(isHalfOpenProbe, !signal?.aborted || isTimeout, Date.now());

@@ -1,6 +1,8 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/domain/academic_session_engine.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../academic_session/presentation/academic_session_controller.dart';
 import '../../auth/presentation/auth_controller.dart';
@@ -78,6 +80,13 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
 
   final Ref _ref;
   bool _initialized = false;
+  CancelToken? _loadCancelToken;
+
+  @override
+  void dispose() {
+    _loadCancelToken?.cancel();
+    super.dispose();
+  }
 
   Future<void> ensureLoaded({bool forceRefresh = false}) async {
     if (_initialized && !forceRefresh && state.report != null) return;
@@ -91,11 +100,18 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
     bool forceRefresh = false,
   }) async {
     final repo = _ref.read(internalMarksRepositoryProvider);
+    _loadCancelToken?.cancel();
+    final token = CancelToken();
+    _loadCancelToken = token;
     state = state.copyWith(loading: true, clearError: true);
     try {
       InternalMarksTermsResponse? terms = state.terms;
       if (terms == null || forceRefresh) {
-        final tRes = await repo.fetchTerms(forceRefresh: forceRefresh);
+        final tRes = await repo.fetchTerms(
+          forceRefresh: forceRefresh,
+          cancelToken: token,
+        );
+        if (!mounted || token.isCancelled || _loadCancelToken != token) return;
         terms = tRes.value;
       }
 
@@ -163,7 +179,9 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
         year: targetYear,
         semester: targetSem,
         forceRefresh: forceRefresh,
+        cancelToken: token,
       );
+      if (!mounted || token.isCancelled || _loadCancelToken != token) return;
 
       state = state.copyWith(
         loading: false,
@@ -175,6 +193,8 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
         isOfflineStale: res.isStale,
       );
     } catch (e) {
+      if (!mounted || token.isCancelled || _loadCancelToken != token) return;
+      if (e is ApiException && e.kind == ApiErrorKind.cancelled) return;
       state = state.copyWith(loading: false, error: e);
     }
   }
@@ -204,17 +224,19 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
       try {
         final detail = await repo.fetchComponentDetail(token);
         nextDetails[token] = detail;
-      } catch (_) {
-        nextDetails[token] = AssessmentDetail(
-          detailState: 'unavailable',
-          courseCode: course.courseCode,
-          componentName: '',
-          statusMessage: 'Marks unavailable',
-        );
+      } catch (e) {
+        if (e is ApiException && e.triggersLogout) {
+          await _ref
+              .read(authControllerProvider.notifier)
+              .handleSessionExpired(e.message);
+          break;
+        }
+        // Do not permanently cache transient failures so users can retry on re-expand.
       } finally {
         nextLoading.remove(token);
       }
     }
+    if (!mounted) return;
 
     state = state.copyWith(
       detailsByToken: nextDetails,

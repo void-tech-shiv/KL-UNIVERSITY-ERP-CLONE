@@ -46,6 +46,7 @@ class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> 
   Future<void> _initialize() async {
     final repo = _ref.read(academicCalendarRepositoryProvider);
     final loaded = await repo.loadBestAvailableLocalCalendar();
+    if (!mounted) return;
     if (_calendar == null || loaded.calendarVersion != _calendar!.calendarVersion) {
       _calendar = loaded;
       recalculate();
@@ -59,6 +60,7 @@ class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> 
   Future<void> syncRemoteCalendarIfUpdated() async {
     final repo = _ref.read(academicCalendarRepositoryProvider);
     final updated = await repo.trySyncRemoteCalendar();
+    if (!mounted) return;
     if (updated != null &&
         (_calendar == null || updated.calendarVersion != _calendar!.calendarVersion)) {
       _calendar = updated;
@@ -101,6 +103,7 @@ class AcademicSessionController extends StateNotifier<ResolvedAcademicSession?> 
   }
 
   void recalculate({int? nowMs}) {
+    if (!mounted) return;
     final cal = _calendar;
     if (cal == null) return;
 

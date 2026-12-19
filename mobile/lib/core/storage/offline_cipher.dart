@@ -12,16 +12,26 @@ class OfflineCipher {
   final SecureStore _secureStore;
   final AesGcm _aesGcm = AesGcm.with256bits();
   SecretKey? _cachedKey;
+  Future<SecretKey>? _keyInFlight;
 
-  Future<SecretKey> _loadKey() async {
-    if (_cachedKey != null) return _cachedKey!;
-    final bytes = await _secureStore.readOrCreateOfflineCipherKeyBytes();
-    _cachedKey = SecretKey(bytes);
-    return _cachedKey!;
+  Future<SecretKey> _loadKey() {
+    if (_cachedKey != null) return Future.value(_cachedKey!);
+    if (_keyInFlight != null) return _keyInFlight!;
+    final pending = () async {
+      final bytes = await _secureStore.readOrCreateOfflineCipherKeyBytes();
+      final key = SecretKey(bytes);
+      _cachedKey = key;
+      return key;
+    }().whenComplete(() {
+      _keyInFlight = null;
+    });
+    _keyInFlight = pending;
+    return pending;
   }
 
   Future<void> clearCachedKey() async {
     _cachedKey = null;
+    _keyInFlight = null;
   }
 
   Future<String> encryptString(String plaintext, {required String aad}) async {

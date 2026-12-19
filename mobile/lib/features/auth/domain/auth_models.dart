@@ -84,5 +84,5 @@ class AuthSession {
 
   bool get canEnterWorkspace => isAuthenticated || isOfflineMode;
 
-  String get activeStudentId => studentId.isNotEmpty ? studentId : rememberedStudentId;
+  String get activeStudentId => canEnterWorkspace ? studentId : '';
 }

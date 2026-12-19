@@ -8,6 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/network/api_client.dart';
 import '../domain/update_models.dart';
 
@@ -294,8 +295,37 @@ class UpdateRepository {
       );
     }
 
+    if (cancelToken?.isCancelled ?? false) {
+      await _safeDelete(filePath);
+      return (
+        ok: false,
+        apkPath: null,
+        errorMessage: 'Download cancelled.',
+        isVerificationFailure: false,
+      );
+    }
+
     final actualSha = await _bridge.computeFileSha256(filePath);
+    if (cancelToken?.isCancelled ?? false) {
+      await _safeDelete(filePath);
+      return (
+        ok: false,
+        apkPath: null,
+        errorMessage: 'Download cancelled.',
+        isVerificationFailure: false,
+      );
+    }
+
     final inspection = await _bridge.inspectApk(filePath);
+    if (cancelToken?.isCancelled ?? false) {
+      await _safeDelete(filePath);
+      return (
+        ok: false,
+        apkPath: null,
+        errorMessage: 'Download cancelled.',
+        isVerificationFailure: false,
+      );
+    }
     if (inspection == null) {
       await _safeDelete(filePath);
       return (
@@ -306,6 +336,12 @@ class UpdateRepository {
       );
     }
 
+    final effectiveManifestSigner =
+        (deviceInfo.installedSignerSha256.trim().isEmpty &&
+                evaluation.signingIdentity.trim().isEmpty)
+            ? AppConfig.expectedCiSignerSha256
+            : evaluation.signingIdentity;
+
     final verifyResult = UpdatePackageVerifier.verify(
       actualFileSha256: actualSha,
       expectedSha256: evaluation.sha256,
@@ -313,7 +349,7 @@ class UpdateRepository {
       installedVersionCode: evaluation.installedVersionCode,
       expectedPackageName: deviceInfo.packageName,
       installedSignerSha256: deviceInfo.installedSignerSha256,
-      manifestSigningIdentity: evaluation.signingIdentity,
+      manifestSigningIdentity: effectiveManifestSigner,
     );
 
     if (!verifyResult.valid) {

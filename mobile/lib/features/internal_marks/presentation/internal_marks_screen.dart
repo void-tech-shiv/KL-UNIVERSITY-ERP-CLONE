@@ -61,12 +61,33 @@ class _InternalMarksScreenState extends ConsumerState<InternalMarksScreen>
       onRefresh: () => ctrl.load(forceRefresh: true),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 96),
-        itemCount: filtered.length + 2,
+        itemCount: filtered.isEmpty ? 3 : filtered.length + 2,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (state.error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: AttendlyCard(
+                      color: c.dangerSoft,
+                      borderColor: c.danger.withValues(alpha: 0.45),
+                      padding: const EdgeInsets.all(10),
+                      child: Row(
+                        children: [
+                          Icon(Icons.error_outline_rounded, size: 18, color: c.danger),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              state.error.toString(),
+                              style: TextStyle(fontSize: 12.5, color: c.danger, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (state.syncedAtMs != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
@@ -114,6 +135,7 @@ class _InternalMarksScreenState extends ConsumerState<InternalMarksScreen>
                           children: [
                             Expanded(
                               child: DropdownButtonFormField<String>(
+                                key: ValueKey('im_yr_${state.selectedYear}'),
                                 initialValue: state.selectedYear.isEmpty
                                     ? null
                                     : state.selectedYear,
@@ -140,6 +162,7 @@ class _InternalMarksScreenState extends ConsumerState<InternalMarksScreen>
                             const SizedBox(width: 8),
                             Expanded(
                               child: DropdownButtonFormField<String>(
+                                key: ValueKey('im_sem_${state.selectedSemester}'),
                                 initialValue: state.selectedSemester.isEmpty
                                     ? null
                                     : state.selectedSemester,
@@ -315,9 +338,11 @@ class _InternalMarksCourseCardState extends State<_InternalMarksCourseCard> {
                                 height: 14,
                                 child: CircularProgressIndicator(strokeWidth: 2),
                               )
-                            else if (obtained != null && maximum != null)
+                            else if (obtained != null)
                               Text(
-                                '${_formatScore(obtained)} / ${_formatScore(maximum)}',
+                                maximum != null
+                                    ? '${_formatScore(obtained)} / ${_formatScore(maximum)}'
+                                    : _formatScore(obtained),
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w800,

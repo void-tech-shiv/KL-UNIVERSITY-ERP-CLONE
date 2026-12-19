@@ -5,6 +5,7 @@ import '../../../core/providers/core_providers.dart';
 import '../../../core/storage/app_database.dart';
 import '../../../core/storage/biometric_gate.dart';
 import '../../../core/storage/secure_store.dart';
+import '../../notifications/presentation/notifications_controller.dart';
 import '../data/auth_repository.dart';
 import '../domain/auth_models.dart';
 
@@ -192,6 +193,9 @@ class AuthController extends StateNotifier<AuthSession> {
   Future<void> handleSessionExpired([String? reason]) async {
     await _ref.read(apiClientProvider).clearSession();
     _ref.read(sessionCacheProvider).clearAll();
+    try {
+      await _ref.read(localNotificationServiceProvider).cancelAll();
+    } catch (_) {}
     final remembered = await _secure.readRememberedStudentId();
     final offlineId = await _secure.readLastOfflineStudentId();
     final offlineCandidate = remembered.isNotEmpty ? remembered : offlineId;
@@ -210,10 +214,14 @@ class AuthController extends StateNotifier<AuthSession> {
     final activeId = state.activeStudentId;
     await _repo.logout();
     _ref.read(sessionCacheProvider).clearAll();
+    try {
+      await _ref.read(localNotificationServiceProvider).cancelAll();
+    } catch (_) {}
     if (activeId.isNotEmpty && clearOfflineCache) {
       await _db.clearAllOnLogout(activeId);
       await _secure.clearAccountSessionState(activeId);
       await _secure.deleteOfflineCipherKey();
+      await _ref.read(offlineCipherProvider).clearCachedKey();
     }
     final remembered = await _secure.readRememberedStudentId();
     final remaining = (!clearOfflineCache && remembered.isNotEmpty)

@@ -23,7 +23,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen>
     with AutomaticKeepAliveClientMixin {
   final _nicknameCtrl = TextEditingController();
-  bool _seeded = false;
+  bool _nicknameDirty = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -32,6 +32,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   void initState() {
     super.initState();
     Future.microtask(() {
+      if (!mounted) return;
       ref.read(profileControllerProvider.notifier).loadOverview();
       ref.read(updateControllerProvider.notifier).check();
     });
@@ -71,8 +72,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     final updateEval = ref.watch(updateControllerProvider);
     final rememberLogin = ref.watch(rememberLoginProvider).valueOrNull ?? true;
 
-    if (!_seeded) {
-      _seeded = true;
+    if (!_nicknameDirty && _nicknameCtrl.text != prefs.nickname) {
       _nicknameCtrl.text = prefs.nickname;
     }
 
@@ -118,6 +118,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               const SizedBox(height: 10),
               TextField(
                 controller: _nicknameCtrl,
+                onChanged: (_) => _nicknameDirty = true,
                 decoration: InputDecoration(
                   labelText: 'Custom Greeting Nickname',
                   hintText: 'Leave empty to use ERP full name',
@@ -126,6 +127,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     tooltip: 'Save nickname',
                     icon: const Icon(Icons.check_rounded),
                     onPressed: () {
+                      _nicknameDirty = false;
                       ctrl.updatePrefs(prefs.copyWith(nickname: _nicknameCtrl.text.trim()));
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('Nickname updated')),

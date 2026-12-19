@@ -177,7 +177,7 @@ export async function GET(request: NextRequest) {
             : 'Unable to retrieve internal marks from ERP.',
         code: transport === 'timeout' ? 'IM_TIMEOUT' : 'IM_UPSTREAM_ERROR',
       },
-      { status: 502, headers: PRIVATE_HEADERS },
+      { status: transport === 'timeout' ? 504 : 502, headers: PRIVATE_HEADERS },
     );
   }
 }

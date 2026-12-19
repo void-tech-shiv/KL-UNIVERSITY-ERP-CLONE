@@ -20,15 +20,19 @@ class ExamSeatingScreen extends ConsumerStatefulWidget {
 
 class _ExamSeatingScreenState extends ConsumerState<ExamSeatingScreen>
     with AutomaticKeepAliveClientMixin {
+  SeatingReport? _lastNotifReport;
+
   @override
   bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
-    Future.microtask(
-      () => ref.read(seatingControllerProvider.notifier).ensureLoaded(),
-    );
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(seatingControllerProvider.notifier).ensureLoaded();
+      }
+    });
   }
 
   @override
@@ -38,10 +42,13 @@ class _ExamSeatingScreenState extends ConsumerState<ExamSeatingScreen>
     final state = ref.watch(seatingControllerProvider);
     final ctrl = ref.read(seatingControllerProvider.notifier);
 
-    if (state.report != null) {
+    if (state.report != null && !identical(_lastNotifReport, state.report)) {
+      _lastNotifReport = state.report;
+      final seats = state.report!.records;
       Future.microtask(() {
+        if (!mounted) return;
         ref.read(notificationsControllerProvider.notifier).syncFromAcademicData(
-              seats: state.report!.records,
+              seats: seats,
             );
       });
     }
@@ -80,7 +87,7 @@ class _ExamSeatingScreenState extends ConsumerState<ExamSeatingScreen>
       onRefresh: () => ctrl.load(forceRefresh: true),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 96),
-        itemCount: filtered.length + 2,
+        itemCount: filtered.isEmpty ? 3 : filtered.length + 2,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Column(
@@ -100,7 +107,8 @@ class _ExamSeatingScreenState extends ConsumerState<ExamSeatingScreen>
                   physics: const NeverScrollableScrollPhysics(),
                   mainAxisSpacing: 8,
                   crossAxisSpacing: 8,
-                  childAspectRatio: 2.05,
+                  childAspectRatio:
+                      MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 1.55 : 2.05,
                   children: [
                     _SeatingSummaryCard("Today's Exams", '${summary.today}', c.successSoft, c.success),
                     _SeatingSummaryCard('Upcoming Exams', '${summary.upcoming}', c.sky, c.skyInk),
@@ -212,12 +220,18 @@ class _ExamSeatingScreenState extends ConsumerState<ExamSeatingScreen>
 
           final seat = filtered[index - 2];
           final cat = seat.dateCategory;
-          final (label, bg, fg) = switch (cat) {
-            ExamDateCategory.today => ('Today', c.successSoft, c.success),
-            ExamDateCategory.upcoming => ('Upcoming', c.sky, c.skyInk),
-            _ => ('Past', c.borderSubtle, c.textSecondary),
-          };
+          final (label, bg, fg) = seat.cancelled
+              ? ('Cancelled', c.dangerSoft, c.danger)
+              : switch (cat) {
+                  ExamDateCategory.today => ('Today', c.successSoft, c.success),
+                  ExamDateCategory.upcoming => ('Upcoming', c.sky, c.skyInk),
+                  _ => ('Past', c.borderSubtle, c.textSecondary),
+                };
           final normIso = IstClock.normalizeExamDateIso(seat.examDate);
+          final timeSuffix =
+              (seat.startTime != null && seat.endTime != null)
+                  ? ' • ${seat.startTime} - ${seat.endTime}'
+                  : '';
 
           return Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -225,34 +239,41 @@ class _ExamSeatingScreenState extends ConsumerState<ExamSeatingScreen>
               padding: const EdgeInsets.all(13),
               child: Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: c.accentSoft,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          seat.roomNo,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 13.5,
-                            color: c.accentDark,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 108),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.accentSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            seat.roomNo,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                              color: c.accentDark,
+                            ),
                           ),
-                        ),
-                        Text(
-                          seat.examSlot,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: c.textSecondary,
+                          Text(
+                            seat.examSlot,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: c.textSecondary,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -269,12 +290,13 @@ class _ExamSeatingScreenState extends ConsumerState<ExamSeatingScreen>
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${normIso != null ? IstClock.formatAcademicDateFull(normIso) : seat.examDate} • ${seat.examType}',
+                          '${normIso != null ? IstClock.formatAcademicDateFull(normIso) : seat.examDate} • ${seat.examType}$timeSuffix',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
                   StatusPill(label: label, backgroundColor: bg, foregroundColor: fg),
                 ],
               ),

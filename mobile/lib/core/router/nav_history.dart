@@ -42,14 +42,18 @@ class NavHistoryEntry {
   final String tabId;
   final int subTab;
 
+  static bool _supportsSubTab(String tabId) =>
+      tabId == 'profile' || tabId == 'payments';
+
   @override
   bool operator ==(Object other) =>
       other is NavHistoryEntry &&
       other.tabId == tabId &&
-      (tabId != 'profile' || other.subTab == subTab);
+      (!_supportsSubTab(tabId) || other.subTab == subTab);
 
   @override
-  int get hashCode => Object.hash(tabId, tabId == 'profile' ? subTab : 0);
+  int get hashCode =>
+      Object.hash(tabId, _supportsSubTab(tabId) ? subTab : 0);
 }
 
 /// Chronological navigation history stack supporting hardware back button & swipe navigation.
@@ -71,7 +75,9 @@ class NavHistoryStack {
   void push(NavHistoryEntry next) {
     final normalized = NavHistoryEntry(
       tabId: kWorkspaceTabs.any((t) => t.id == next.tabId) ? next.tabId : 'overview',
-      subTab: next.tabId == 'profile' ? next.subTab.clamp(0, 2) : 0,
+      subTab: next.tabId == 'profile'
+          ? next.subTab.clamp(0, 2)
+          : (next.tabId == 'payments' ? next.subTab.clamp(0, 1) : 0),
     );
     if (_entries.isNotEmpty && _entries.last == normalized) return;
     _entries.add(normalized);
