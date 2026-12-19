@@ -58,7 +58,7 @@ test('Overview, Timetable, Attendance, Bunk Planner, Internal Marks, CGPA, Exam 
     assert.match(navConfig, new RegExp(`label:\\s*'${label}'`));
   }
   assert.doesNotMatch(sidebar,/My subjects|Attendance planner|Stay in the know/);
-  assert.equal((sidebar.match(/<a\b[^>]*data-attendly-download="true"/g)||[]).length,1);
+  assert.equal((sidebar.match(/<a\b[^>]*data-attendly-download="beta"/g)||[]).length,1);
 });
 test('dashboard does not show crossed-out metric cards or secondary screens', () => {
   assert.doesNotMatch(attendance,/<Metrics\s*\/>|at-metrics|at-metric-value/);
