@@ -789,12 +789,6 @@ export default function Home() {
               {showAppDownload && (
                 <div className="at-apk-download-group">
                   <a
-                    href="/downloads/KLAttendly.apk"
-                    download="KLAttendly.apk"
-                    className="at-apk-download-btn">
-                    <Download size={16} aria-hidden="true" /> Download Android App
-                  </a>
-                  <a
                     href="/downloads/beta/KLAttendly-beta.apk"
                     download="KLAttendly-beta.apk"
                     className="at-apk-download-btn at-apk-download-btn-beta">
