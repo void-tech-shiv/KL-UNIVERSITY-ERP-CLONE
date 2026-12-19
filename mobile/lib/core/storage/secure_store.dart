@@ -152,7 +152,10 @@ class SecureStore {
   static const _lastOfflineIdKey = 'attendly.lastOfflineStudentId.v1';
   static const _offlineCipherKeyKey = 'attendly.offlineCipherKey.v1';
   static const _prefsPrefix = 'attendly.prefs.v2.';
+  static const _cloudVersionPrefix = 'attendly.cloudPrefsVer.v1.';
   static const _notifPrefsPrefix = 'attendly.notifPrefs.v2.';
+  static const _deviceIdKey = 'attendly.deviceId.v1';
+  static const _pushConsentKey = 'attendly.pushConsent.v1';
   static final _studentIdRe = RegExp(r'^[0-9]{5,24}$');
 
   Future<Uint8List> readOrCreateOfflineCipherKeyBytes() async {
@@ -289,7 +292,41 @@ class SecureStore {
     await _backend.write('$_notifPrefsPrefix$studentId', jsonEncode(json));
   }
 
+  Future<int> readCloudSettingsVersion(String studentId) async {
+    if (studentId.isEmpty) return 1;
+    final raw = await _backend.read('$_cloudVersionPrefix$studentId');
+    final parsed = int.tryParse((raw ?? '').trim());
+    return parsed != null && parsed >= 1 ? parsed : 1;
+  }
+
+  Future<void> writeCloudSettingsVersion(String studentId, int version) async {
+    if (studentId.isEmpty) return;
+    await _backend.write('$_cloudVersionPrefix$studentId', '$version');
+  }
+
+  Future<String> readOrCreateDeviceId() async {
+    final existing = (await _backend.read(_deviceIdKey) ?? '').trim();
+    if (existing.length >= 8) return existing;
+    final rng = Random.secure();
+    final bytes = List<int>.generate(12, (_) => rng.nextInt(256));
+    final created = 'dev_${base64Url.encode(bytes).replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '')}';
+    await _backend.write(_deviceIdKey, created);
+    return created;
+  }
+
+  Future<bool> readPushConsent() async {
+    final raw = (await _backend.read(_pushConsentKey) ?? '').trim().toLowerCase();
+    return raw == 'true' || raw == '1';
+  }
+
+  Future<void> writePushConsent(bool consent) async {
+    await _backend.write(_pushConsentKey, consent ? 'true' : 'false');
+  }
+
   Future<void> clearAccountSessionState(String studentId) async {
     await _backend.delete(_lastOfflineIdKey);
+    if (studentId.isNotEmpty) {
+      await _backend.delete('$_cloudVersionPrefix$studentId');
+    }
   }
 }

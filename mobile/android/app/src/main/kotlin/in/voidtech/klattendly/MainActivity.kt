@@ -22,6 +22,7 @@ import java.security.MessageDigest
 class MainActivity : FlutterFragmentActivity() {
     private val displayChannel = "in.voidtech.attendly/display"
     private val updaterChannel = "in.voidtech.attendly/updater"
+    private val pushChannel = "in.voidtech.attendly/push"
     private var performanceMode = "auto"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,6 +55,21 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "getDisplayRefreshHz" -> {
                         result.success(currentDisplayRefreshHz())
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, pushChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getPushStatus" -> {
+                        result.success(
+                            mapOf(
+                                "fcmAvailable" to isFirebaseMessagingConfigured(),
+                                "token" to ""
+                            )
+                        )
                     }
                     else -> result.notImplemented()
                 }
@@ -237,6 +253,17 @@ class MainActivity : FlutterFragmentActivity() {
             )
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun isFirebaseMessagingConfigured(): Boolean {
+        return try {
+            val appClass = Class.forName("com.google.firebase.FirebaseApp")
+            val getApps = appClass.getMethod("getApps", Context::class.java)
+            val apps = getApps.invoke(null, applicationContext) as? List<*>
+            apps != null && apps.isNotEmpty()
+        } catch (_: Exception) {
+            false
         }
     }
 

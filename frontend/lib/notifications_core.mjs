@@ -15,6 +15,7 @@ export const NOTIFICATION_CATEGORIES = {
   FEE_REMINDERS: 'fee_reminders',
   HOSTEL_OUTPASS: 'hostel_outpass',
   APP_UPDATES: 'app_updates',
+  ADMIN_ANNOUNCEMENT: 'admin_announcement',
 };
 
 export const ANDROID_CHANNEL_CONFIG = [
@@ -75,6 +76,7 @@ export const DEFAULT_NOTIFICATION_PREFS = {
   hostelOutpass: true,
   dailyBriefing: true,
   appUpdateAlerts: true,
+  adminAnnouncements: true,
   sound: true,
   vibration: true,
   lockScreenPrivacy: true, // Always hide marks, CGPA, money & personal IDs on lock screens by default
@@ -122,6 +124,7 @@ export function sanitizeNotificationPrefs(input) {
     hostelOutpass: src.hostelOutpass !== false,
     dailyBriefing: src.dailyBriefing !== false,
     appUpdateAlerts: src.appUpdateAlerts !== false,
+    adminAnnouncements: src.adminAnnouncements !== false,
     sound: src.sound !== false,
     vibration: src.vibration !== false,
     lockScreenPrivacy: src.lockScreenPrivacy !== false,
@@ -142,6 +145,7 @@ export function isCategoryEnabled(prefs, category) {
   if (category === NOTIFICATION_CATEGORIES.FEE_REMINDERS) return Boolean(prefs.feeReminders);
   if (category === NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS) return Boolean(prefs.hostelOutpass);
   if (category === NOTIFICATION_CATEGORIES.APP_UPDATES) return Boolean(prefs.appUpdateAlerts);
+  if (category === NOTIFICATION_CATEGORIES.ADMIN_ANNOUNCEMENT) return prefs.adminAnnouncements !== false;
   return true;
 }
 

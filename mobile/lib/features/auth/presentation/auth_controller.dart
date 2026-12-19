@@ -5,6 +5,7 @@ import '../../../core/providers/core_providers.dart';
 import '../../../core/storage/app_database.dart';
 import '../../../core/storage/biometric_gate.dart';
 import '../../../core/storage/secure_store.dart';
+import '../../notifications/data/push_token_service.dart';
 import '../../notifications/presentation/notifications_controller.dart';
 import '../data/auth_repository.dart';
 import '../domain/auth_models.dart';
@@ -140,6 +141,9 @@ class AuthController extends StateNotifier<AuthSession> {
     final trimmedId = studentId.trim();
     final previousOfflineId = await _secure.readLastOfflineStudentId();
     if (previousOfflineId.isNotEmpty && previousOfflineId != trimmedId) {
+      try {
+        await _ref.read(pushTokenServiceProvider).clearCurrentDeviceOnLogout();
+      } catch (_) {}
       await _db.clearAllOnLogout(previousOfflineId);
       _ref.read(sessionCacheProvider).clearAll();
     }
@@ -212,6 +216,9 @@ class AuthController extends StateNotifier<AuthSession> {
 
   Future<void> logout({bool clearOfflineCache = true}) async {
     final activeId = state.activeStudentId;
+    try {
+      await _ref.read(pushTokenServiceProvider).clearCurrentDeviceOnLogout();
+    } catch (_) {}
     await _repo.logout();
     _ref.read(sessionCacheProvider).clearAll();
     try {

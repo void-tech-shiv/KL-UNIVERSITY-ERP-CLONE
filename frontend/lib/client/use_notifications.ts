@@ -24,6 +24,11 @@ import {
   type AppNotificationItem,
   type NotificationPreferences,
 } from '../notifications';
+import {
+  fetchAuthenticatedAnnouncements,
+  markAllServerAnnouncementsRead,
+  markServerAnnouncementRead,
+} from './cloud_sync';
 import { useVisibleMinuteClock } from './use_visible_clock';
 
 const PREFS_KEY_PREFIX = 'attendly:notif:prefs:v1:';
@@ -129,6 +134,9 @@ export function useSmartNotifications({
   timetable,
   timetableLoadedAtMs = 0,
   seating,
+  csrfToken = '',
+  adminAnnouncementsEnabled = true,
+  externalPrefs,
   onNavigate,
 }: {
   studentId: string;
@@ -154,6 +162,9 @@ export function useSmartNotifications({
   } | null;
   timetableLoadedAtMs?: number;
   seating: ReadonlyArray<Record<string, unknown>> | null;
+  csrfToken?: string;
+  adminAnnouncementsEnabled?: boolean;
+  externalPrefs?: Partial<NotificationPreferences> | null;
   onNavigate: (tab: MainWorkspaceTabId) => void;
 }) {
   const scope = useMemo(() => hashAccountScope(studentId), [studentId]);
@@ -202,6 +213,42 @@ export function useSmartNotifications({
     setNotifications(Array.isArray(saved) ? saved.slice(0, MAX_STORED_NOTIFICATIONS) : []);
     setMeta(safeReadJson<AccountMeta>(META_KEY_PREFIX + scope, {}));
   }, [scope]);
+
+  // Apply cloud-synced notification preferences when loaded
+  useEffect(() => {
+    if (!externalPrefs) return;
+    setPrefs((prev) => sanitizeNotificationPrefs({ ...prev, ...externalPrefs }));
+  }, [externalPrefs]);
+
+  // Hydrate centralized KLAttendly announcements & cross-device read status
+  useEffect(() => {
+    if (!studentId || !adminAnnouncementsEnabled || prefs.adminAnnouncements === false) return;
+    let cancelled = false;
+    void fetchAuthenticatedAnnouncements().then((list) => {
+      if (cancelled || !list.length) return;
+      const incoming: AppNotificationItem[] = list.map((item) => ({
+        id: `cloud:${item.id}`,
+        category: NOTIFICATION_CATEGORIES.ADMIN_ANNOUNCEMENT,
+        title: item.title,
+        body: item.message,
+        publicTitle: 'KLAttendly Service Announcement',
+        publicBody: item.title,
+        createdAtMs: item.scheduledAt || item.createdAt,
+        read: Boolean(item.read),
+        targetView: item.category === 'app_update' ? 'settings' : 'overview',
+        sourceType: 'admin',
+        announcementCategory: item.category,
+      }));
+      setNotifications((prev) => {
+        const readOverrides = new Map(incoming.map((x) => [x.id, x.read]));
+        const merged = mergeNotifications(prev, incoming, MAX_STORED_NOTIFICATIONS).merged;
+        return merged.map((n) => (readOverrides.has(n.id) ? { ...n, read: Boolean(readOverrides.get(n.id)) } : n));
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [studentId, adminAnnouncementsEnabled, prefs.adminAnnouncements]);
 
   // Keep local storage synchronized for this authenticated account only
   useEffect(() => {
@@ -626,13 +673,22 @@ export function useSmartNotifications({
     setPrefs((prev) => sanitizeNotificationPrefs(updater(prev)));
   }, []);
 
-  const markAsRead = useCallback((id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-  }, []);
+  const markAsRead = useCallback(
+    (id: string) => {
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      if (id.startsWith('cloud:') && csrfToken) {
+        void markServerAnnouncementRead(csrfToken, id.slice('cloud:'.length));
+      }
+    },
+    [csrfToken],
+  );
 
   const markAllAsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  }, []);
+    if (csrfToken) {
+      void markAllServerAnnouncementsRead(csrfToken);
+    }
+  }, [csrfToken]);
 
   const deleteNotification = useCallback((id: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));

@@ -9,6 +9,7 @@ import {
 import { authorizeProfileRequest } from '../../../../lib/server/erp_profile_auth';
 import { resolveMaxOutpassPages } from '../../../../lib/outpass_helpers_core.mjs';
 import { HOSTEL_OUTPASS_ENABLED } from '../../../../lib/feature_flags.mjs';
+import { isFeatureFlagEnabled } from '../../../../lib/server/cloud_v8.mjs';
 import { classifyERPTransportError } from '../../../../lib/server/erp_transport';
 
 const FORBIDDEN_ROUTE_PARAMS = ['url', 'href', 'path', 'r'];
@@ -30,7 +31,7 @@ function outpassError(message: string, code: string, status = 502) {
 }
 
 export async function GET(request: NextRequest) {
-  if (!HOSTEL_OUTPASS_ENABLED) {
+  if (!HOSTEL_OUTPASS_ENABLED && !(await isFeatureFlagEnabled('hostel_outpass'))) {
     return outpassError('Hostel Outpass is temporarily disabled.', 'HOSTEL_OUTPASS_DISABLED', 503);
   }
   for (const param of FORBIDDEN_ROUTE_PARAMS) {

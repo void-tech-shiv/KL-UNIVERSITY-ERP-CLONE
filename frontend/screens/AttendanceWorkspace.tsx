@@ -22,6 +22,21 @@ import {
 import { fmt, PARTS, projection, totals, type Course, type Part } from '../lib/calculator';
 import { readERP, writeERP } from '../lib/client/erp_cache';
 import { HOSTEL_OUTPASS_ENABLED } from '../lib/feature_flags.mjs';
+import {
+  DEFAULT_FEATURE_FLAGS,
+  sanitizeCloudNotificationPrefs,
+  type FeatureFlagsMap,
+} from '../lib/cloud_v8_core.mjs';
+import {
+  deleteCloudPreferences,
+  fetchCloudPreferences,
+  fetchPublicFeatureFlags,
+  fetchPublicWebAds,
+  registerWebDeviceSession,
+  saveCloudPreferences,
+  type PublicAdItem,
+} from '../lib/client/cloud_sync';
+import { SponsoredAdSlot } from '../components/SponsoredAdSlot';
 import { normalizeProfileFieldValue } from '../lib/profile_helpers';
 import { fetchPaymentsHistory, PaymentsApiError } from '../lib/client/payments_api';
 import { fetchProfileOverview, ProfileApiError } from '../lib/client/profile_api';
@@ -253,8 +268,19 @@ export default function AttendanceWorkspace({
     );
   }, []);
 
-  const { perfMode } = useTheme();
+  const { mode, setMode, perfMode } = useTheme();
   const maxKeepAliveViews = perfMode === 'battery' ? 3 : perfMode === 'high' ? 6 : 5;
+
+  const [cloudFlags, setCloudFlags] = useState<FeatureFlagsMap>(() => ({ ...DEFAULT_FEATURE_FLAGS }));
+  const [maintenanceMessage, setMaintenanceMessage] = useState('');
+  const [publicAds, setPublicAds] = useState<PublicAdItem[]>([]);
+  const [cloudVersion, setCloudVersion] = useState(1);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState('Local only');
+  const [cloudConflictMessage, setCloudConflictMessage] = useState('');
+  const [cloudNotifOverride, setCloudNotifOverride] = useState<Record<string, unknown> | null>(null);
+  const cloudVersionRef = useRef(1);
+  const cloudReadyRef = useRef(false);
+  const cloudDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [view, setView] = useState<WorkspaceTab>('overview');
   const [outpassRouteSubView, setOutpassRouteSubView] = useState<OutpassSubView>('dashboard');
@@ -474,8 +500,9 @@ export default function AttendanceWorkspace({
 
   const navigateTo = useCallback(
     (nextView: WorkspaceTab, nextSubTab?: ProfileSubTabId) => {
+      const outpassAllowed = HOSTEL_OUTPASS_ENABLED || cloudFlags.hostel_outpass;
       const resolvedView: WorkspaceTab =
-        !HOSTEL_OUTPASS_ENABLED && nextView === 'outpass' ? 'overview' : nextView;
+        !outpassAllowed && nextView === 'outpass' ? 'overview' : nextView;
       const targetSub =
         resolvedView === 'profile'
           ? nextSubTab || preservedSubTabsRef.current.profile || 'overview'
@@ -623,11 +650,167 @@ export default function AttendanceWorkspace({
     return () => controller.abort();
   }, [studentId, view, paymentsTab, paymentsNonce]);
 
+  useEffect(() => {
+    if (!studentId) return;
+    let cancelled = false;
+    cloudReadyRef.current = false;
+
+    void fetchPublicFeatureFlags().then((res) => {
+      if (cancelled) return;
+      setCloudFlags(res.flags);
+      setMaintenanceMessage(res.maintenanceMessage);
+      if (res.flags.advertisements) {
+        void fetchPublicWebAds().then((ads) => {
+          if (!cancelled) setPublicAds(ads);
+        });
+      } else {
+        setPublicAds([]);
+      }
+      if (res.flags.cloud_settings_sync) {
+        void fetchCloudPreferences().then((prefRes) => {
+          if (cancelled || prefRes.disabled) return;
+          if (prefRes.exists && prefRes.settings) {
+            const s = prefRes.settings;
+            cloudVersionRef.current = s.settingsVersion;
+            setCloudVersion(s.settingsVersion);
+            setCloudSyncStatus('Synced with cloud');
+            const syncedLocal = sanitizeStudentPreferences({
+              nickname: s.nickname,
+              currentYear: s.selectedAcademicYear,
+              currentSemester: s.selectedSemester,
+              showCgpa: s.showCgpa,
+            });
+            setPreferences(syncedLocal);
+            setPreferencesForStudent(studentId);
+            if (syncedLocal.currentYear && syncedLocal.currentSemester) {
+              setYear(syncedLocal.currentYear);
+              setSemester(syncedLocal.currentSemester);
+            }
+            setTarget(s.attendanceTarget);
+            writeTarget(studentId, s.attendanceTarget);
+            if (s.theme === 'light' || s.theme === 'dark' || s.theme === 'system') {
+              setMode(s.theme);
+            }
+            if (s.notificationPreferences) {
+              setCloudNotifOverride(s.notificationPreferences as unknown as Record<string, unknown>);
+            }
+            try {
+              writeStudentPreferences(window.localStorage, studentId, syncedLocal);
+            } catch {
+              /* Ignore storage error */
+            }
+          } else {
+            setCloudSyncStatus('Ready to sync');
+          }
+          cloudReadyRef.current = true;
+        });
+      } else {
+        setCloudSyncStatus('Disabled remotely');
+        cloudReadyRef.current = true;
+      }
+    });
+
+    if (csrfToken) {
+      void registerWebDeviceSession(csrfToken);
+    }
+
+    return () => {
+      cancelled = true;
+      if (cloudDebounceRef.current) clearTimeout(cloudDebounceRef.current);
+    };
+  }, [studentId, csrfToken, setMode]);
+
+  const queueCloudSync = useCallback(
+    (overrides?: {
+      prefs?: StudentPreferences;
+      nextTarget?: number;
+      nextTheme?: 'system' | 'light' | 'dark';
+      nextNotifPrefs?: Record<string, unknown>;
+    }) => {
+      if (!cloudFlags.cloud_settings_sync || !csrfToken || !cloudReadyRef.current) return;
+      if (cloudDebounceRef.current) clearTimeout(cloudDebounceRef.current);
+      cloudDebounceRef.current = setTimeout(() => {
+        const effPrefs = overrides?.prefs || activePreferences;
+        const effTarget = overrides?.nextTarget ?? target;
+        const effTheme = overrides?.nextTheme ?? mode;
+        const payload = {
+          nickname: effPrefs.nickname,
+          theme: effTheme,
+          attendanceTarget: effTarget,
+          academicSessionMode:
+            effPrefs.currentYear && effPrefs.currentSemester ? ('manual' as const) : ('auto' as const),
+          selectedAcademicYear: effPrefs.currentYear,
+          selectedSemester: effPrefs.currentSemester,
+          showCgpa: effPrefs.showCgpa,
+          ...(overrides?.nextNotifPrefs
+            ? { notificationPreferences: sanitizeCloudNotificationPrefs(overrides.nextNotifPrefs) }
+            : {}),
+          baseVersion: cloudVersionRef.current,
+        };
+        setCloudSyncStatus('Syncing…');
+        void saveCloudPreferences(csrfToken, payload).then((res) => {
+          if (res.ok) {
+            cloudVersionRef.current = res.settings.settingsVersion;
+            setCloudVersion(res.settings.settingsVersion);
+            setCloudSyncStatus('Synced with cloud');
+            setCloudConflictMessage('');
+          } else if (res.conflict) {
+            cloudVersionRef.current = res.serverSettings.settingsVersion;
+            setCloudVersion(res.serverSettings.settingsVersion);
+            setCloudSyncStatus('Resolved conflict from newer cloud copy');
+            setCloudConflictMessage(
+              `Adopted newer settings saved on another device (v${res.serverSettings.settingsVersion}).`,
+            );
+          } else {
+            setCloudSyncStatus('Saved locally (offline / sync deferred)');
+          }
+        });
+      }, 700);
+    },
+    [cloudFlags.cloud_settings_sync, csrfToken, activePreferences, target, mode],
+  );
+
+  const handleResetCloudSettings = useCallback(() => {
+    const clean = { ...DEFAULT_STUDENT_PREFERENCES };
+    setPreferences(clean);
+    setPreferencesForStudent(studentId);
+    setTarget(75);
+    writeTarget(studentId, 75);
+    setMode('system');
+    try {
+      writeStudentPreferences(window.localStorage, studentId, clean);
+    } catch {
+      /* Ignore */
+    }
+    if (cloudFlags.cloud_settings_sync && csrfToken) {
+      void saveCloudPreferences(csrfToken, { resetToDefault: true, force: true }).then((res) => {
+        if (res.ok) {
+          cloudVersionRef.current = res.settings.settingsVersion;
+          setCloudVersion(res.settings.settingsVersion);
+          setCloudSyncStatus('Reset & synced');
+        }
+      });
+    }
+  }, [studentId, setMode, cloudFlags.cloud_settings_sync, csrfToken]);
+
+  const handleDeleteCloudSettings = useCallback(() => {
+    if (!csrfToken) return;
+    void deleteCloudPreferences(csrfToken).then((deleted) => {
+      if (deleted) {
+        cloudVersionRef.current = 1;
+        setCloudVersion(1);
+        setCloudSyncStatus('Cloud copy deleted');
+        setCloudConflictMessage('Synchronized cloud settings were deleted for this account.');
+      }
+    });
+  }, [csrfToken]);
+
   const updateTarget = useCallback((next: number) => {
     const clamped = Math.min(95, Math.max(50, Math.round(next)));
     setTarget(clamped);
     writeTarget(studentId, clamped);
-  }, [studentId]);
+    queueCloudSync({ nextTarget: clamped });
+  }, [studentId, queueCloudSync]);
 
   const activePreferencesYearRef = useRef(activePreferences.currentYear);
   const activePreferencesSemesterRef = useRef(activePreferences.currentSemester);
@@ -658,7 +841,8 @@ export default function AttendanceWorkspace({
     } catch {
       /* Preferences are still applied during this session. */
     }
-  }, [studentId, terms]);
+    queueCloudSync({ prefs: clean });
+  }, [studentId, terms, queueCloudSync]);
 
   const handleToggleCollapse = useCallback(() => setSidebarCollapsed((c) => !c), []);
   const handleSelectCourse = useCallback(
@@ -909,6 +1093,9 @@ export default function AttendanceWorkspace({
     timetable: overviewTimetable?.studentId === studentId ? overviewTimetable.value : null,
     timetableLoadedAtMs: overviewTimetable?.studentId === studentId ? overviewTimetable.loadedAt : 0,
     seating: seatingSnapshot?.studentId === studentId ? seatingSnapshot.records : null,
+    csrfToken,
+    adminAnnouncementsEnabled: cloudFlags.admin_announcements,
+    externalPrefs: cloudNotifOverride,
     onNavigate: navigateTo,
   });
   const recordSyncSnapshotRef = useRef(smartNotifs.recordSyncSnapshot);
@@ -1013,6 +1200,11 @@ export default function AttendanceWorkspace({
                 )}
               </div>
             ))}
+            {!sidebarCollapsed && cloudFlags.advertisements && publicAds.length > 0 && (
+              <div style={{ marginTop: 10 }}>
+                <SponsoredAdSlot ads={publicAds} placement="web_sidebar" compact />
+              </div>
+            )}
           </nav>
           <AppSidebarFooter
             collapsed={sidebarCollapsed}
@@ -1046,6 +1238,11 @@ export default function AttendanceWorkspace({
         />
 
         <main className="at-workspace" ref={workspaceRef}>
+          {cloudFlags.maintenance_mode && maintenanceMessage && (
+            <div className="at-maintenance-banner" role="status">
+              <strong>Scheduled Maintenance Notice:</strong> {maintenanceMessage}
+            </div>
+          )}
           {logoutError && (
             <div className="at-message at-message-error" role="alert">
               {logoutError}
@@ -1076,11 +1273,23 @@ export default function AttendanceWorkspace({
                   nativeNotificationCaps={smartNotifs.nativeCaps}
                   webNotificationPermission={smartNotifs.webPermission}
                   appUpdateInfo={smartNotifs.appUpdate}
-                  onUpdateNotificationPrefs={smartNotifs.updatePrefs}
+                  onUpdateNotificationPrefs={(updater) => {
+                    smartNotifs.updatePrefs((prev) => {
+                      const next = updater(prev);
+                      queueCloudSync({ nextNotifPrefs: next as unknown as Record<string, unknown> });
+                      return next;
+                    });
+                  }}
                   onRequestNotificationPermission={() => void smartNotifs.requestPermission()}
                   onOpenNativeNotificationSettings={smartNotifs.openNativeNotificationSettings}
                   onSendTestNotification={smartNotifs.sendTestNotification}
                   onCheckAppUpdate={() => void smartNotifs.checkAppUpdate()}
+                  cloudSyncEnabled={cloudFlags.cloud_settings_sync}
+                  cloudSyncStatus={cloudSyncStatus}
+                  cloudSyncVersion={cloudVersion}
+                  cloudConflictMessage={cloudConflictMessage}
+                  onResetCloudSettings={handleResetCloudSettings}
+                  onDeleteCloudSettings={handleDeleteCloudSettings}
                 />
               </div>
             )}
@@ -1113,6 +1322,7 @@ export default function AttendanceWorkspace({
                     attendanceError={error}
                     onRefreshAttendance={syncAttendance}
                     onNavigate={navigateTo}
+                    ads={cloudFlags.advertisements ? publicAds : []}
                   />
                 </FeatureErrorBoundary>
               </div>
@@ -1262,6 +1472,12 @@ export default function AttendanceWorkspace({
                   <ShieldCheck size={15} /> Secure ERP session
                 </span>
               </div>
+
+              {cloudFlags.advertisements && publicAds.length > 0 && (
+                <div style={{ marginBottom: 14 }}>
+                  <SponsoredAdSlot ads={publicAds} placement="attendance_card" />
+                </div>
+              )}
 
               <section className="at-term-card">
                 <div className="at-term-card-heading">

@@ -254,6 +254,16 @@ export const NotificationSettingsSection = memo(function NotificationSettingsSec
               onUpdatePrefs((prev) => ({ ...prev, appUpdateAlerts: !prev.appUpdateAlerts }))
             }
           />
+          <SwitchRow
+            id="at-notif-admin"
+            label="KLAttendly service announcements"
+            description="Admin maintenance notices, release notes, and service advisories (separate from ERP alerts)."
+            checked={prefs.adminAnnouncements !== false}
+            disabled={categoriesDisabled}
+            onToggle={() =>
+              onUpdatePrefs((prev) => ({ ...prev, adminAnnouncements: !prev.adminAnnouncements }))
+            }
+          />
         </div>
 
         <div className="at-notif-col">

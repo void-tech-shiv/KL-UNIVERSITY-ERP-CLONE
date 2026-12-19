@@ -7,6 +7,7 @@ import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/skeleton_loader.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../academic_session/presentation/academic_session_sheet.dart';
+import '../../ads/presentation/sponsored_ad_card.dart';
 import '../../notifications/presentation/notifications_controller.dart';
 import '../domain/attendance_models.dart';
 import 'attendance_controller.dart';
@@ -126,6 +127,10 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
                       onRefresh: () => ctrl.loadTermsAndSync(forceRefresh: true),
                     ),
                   ),
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: SponsoredAdCard(placement: 'attendance_card'),
+                ),
                 if (state.terms != null)
                   AttendlyCard(
                     padding: const EdgeInsets.all(12),

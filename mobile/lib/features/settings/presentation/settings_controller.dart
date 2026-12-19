@@ -8,6 +8,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/storage/secure_store.dart';
 import '../../auth/presentation/auth_controller.dart';
+import '../../cloud_sync/data/cloud_v8_repository.dart';
+import '../../cloud_sync/presentation/cloud_v8_providers.dart';
+import '../../notifications/presentation/notifications_controller.dart';
 import '../data/update_repository.dart';
 import '../domain/update_models.dart';
 
@@ -17,6 +20,10 @@ final updateRepositoryProvider = Provider<UpdateRepository>((ref) {
   return UpdateRepository(ref.watch(apiClientProvider));
 });
 
+final cloudSyncStatusProvider = StateProvider<String>((ref) => 'Local only');
+final cloudSettingsVersionProvider = StateProvider<int>((ref) => 1);
+final cloudConflictNoticeProvider = StateProvider<String>((ref) => '');
+
 class SettingsController extends StateNotifier<StudentPrefs> {
   SettingsController(this._ref) : super(const StudentPrefs()) {
     _loadForCurrentStudent();
@@ -24,30 +31,218 @@ class SettingsController extends StateNotifier<StudentPrefs> {
 
   final Ref _ref;
   static const _displayChannel = MethodChannel('in.voidtech.attendly/display');
+  Timer? _cloudDebounce;
+  bool _cloudHydrated = false;
+  bool _localWritten = false;
 
   String get _studentId => _ref.read(authControllerProvider).activeStudentId;
+
+  @override
+  void dispose() {
+    _cloudDebounce?.cancel();
+    super.dispose();
+  }
 
   Future<void> reload() => _loadForCurrentStudent();
 
   Future<void> _loadForCurrentStudent() async {
     final id = _studentId;
     if (id.isEmpty) {
-      if (mounted) state = const StudentPrefs();
+      if (mounted && !_localWritten) state = const StudentPrefs();
       return;
     }
-    final loaded = await _ref.read(secureStoreProvider).readPrefs(id);
-    if (!mounted) return;
+    final secure = _ref.read(secureStoreProvider);
+    final loaded = await secure.readPrefs(id);
+    final ver = await secure.readCloudSettingsVersion(id);
+    if (!mounted || _localWritten) return;
     state = loaded;
+    _ref.read(cloudSettingsVersionProvider.notifier).state = ver;
     unawaited(_applyPerformanceMode(loaded.performanceMode));
   }
 
+  Future<void> syncFromCloud() async {
+    final id = _studentId;
+    if (!mounted || id.isEmpty) return;
+    final flags = await _ref.read(remoteFeatureFlagsProvider.notifier).refresh();
+    if (!mounted || !flags.cloudSettingsSync) {
+      if (mounted) {
+        _ref.read(cloudSyncStatusProvider.notifier).state = 'Disabled remotely';
+      }
+      _cloudHydrated = true;
+      return;
+    }
+
+    try {
+      final res = await _ref.read(cloudV8RepositoryProvider).fetchCloudPreferences();
+      if (!mounted) return;
+      if (res.disabled) {
+        _ref.read(cloudSyncStatusProvider.notifier).state = 'Local only';
+        _cloudHydrated = true;
+        return;
+      }
+      if (res.exists && res.settings != null) {
+        await _applyServerSettings(id, res.settings!);
+        if (mounted) {
+          _ref.read(cloudSyncStatusProvider.notifier).state = 'Synced with cloud';
+        }
+      } else {
+        if (mounted) {
+          _ref.read(cloudSyncStatusProvider.notifier).state = 'Ready to sync';
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        _ref.read(cloudSyncStatusProvider.notifier).state = 'Saved locally (offline)';
+      }
+    } finally {
+      _cloudHydrated = true;
+    }
+  }
+
+  Future<void> _applyServerSettings(String id, Map<String, dynamic> raw) async {
+    final ver = (raw['settingsVersion'] as num?)?.toInt() ?? 1;
+    final merged = state.copyWith(
+      nickname: raw['nickname']?.toString() ?? state.nickname,
+      themeMode: const {'light', 'dark', 'system'}.contains(raw['theme']?.toString())
+          ? raw['theme'].toString()
+          : state.themeMode,
+      targetAttendance:
+          (raw['attendanceTarget'] as num?)?.toDouble().clamp(50.0, 99.0) ??
+              state.targetAttendance,
+      academicSessionAuto: raw['academicSessionMode']?.toString() != 'manual',
+      currentYear: raw['selectedAcademicYear']?.toString() ?? state.currentYear,
+      currentSemester: raw['selectedSemester']?.toString() ?? state.currentSemester,
+      programmeId: raw['programmePreference']?.toString() ?? state.programmeId,
+      showCgpa: raw['showCgpa'] == true,
+    );
+    state = merged;
+    final secure = _ref.read(secureStoreProvider);
+    await secure.writePrefs(id, merged);
+    await secure.writeCloudSettingsVersion(id, ver);
+    if (mounted) {
+      _ref.read(cloudSettingsVersionProvider.notifier).state = ver;
+    }
+    if (raw['notificationPreferences'] is Map<String, dynamic>) {
+      await _ref
+          .read(notificationsControllerProvider.notifier)
+          .applySyncedPrefs(raw['notificationPreferences'] as Map<String, dynamic>);
+    }
+  }
+
   Future<void> updatePrefs(StudentPrefs next) async {
+    _localWritten = true;
     state = next;
     final id = _studentId;
     if (id.isNotEmpty) {
       await _ref.read(secureStoreProvider).writePrefs(id, next);
+      _scheduleCloudPatch(id, next);
     }
     unawaited(_applyPerformanceMode(next.performanceMode));
+  }
+
+  void notifyNotificationPrefsChanged() {
+    final id = _studentId;
+    if (id.isNotEmpty) {
+      _scheduleCloudPatch(id, state);
+    }
+  }
+
+  void _scheduleCloudPatch(String studentId, StudentPrefs prefs) {
+    if (!_cloudHydrated) return;
+    final flags = _ref.read(remoteFeatureFlagsProvider);
+    if (!flags.cloudSettingsSync) return;
+
+    _cloudDebounce?.cancel();
+    _cloudDebounce = Timer(const Duration(milliseconds: 700), () async {
+      await pushNowToCloud(studentId: studentId, prefs: prefs);
+    });
+  }
+
+  Future<void> pushNowToCloud({
+    String? studentId,
+    StudentPrefs? prefs,
+    bool resetToDefault = false,
+    bool force = false,
+  }) async {
+    final id = studentId ?? _studentId;
+    if (id.isEmpty) return;
+    final current = prefs ?? state;
+    final baseVersion = _ref.read(cloudSettingsVersionProvider);
+    final notifJson = _ref.read(notificationsControllerProvider).prefs.toJson();
+
+    final payload = <String, dynamic>{
+      'nickname': current.nickname,
+      'theme': current.themeMode,
+      'attendanceTarget': current.targetAttendance.round(),
+      'academicSessionMode': current.academicSessionAuto ? 'auto' : 'manual',
+      'selectedAcademicYear': current.currentYear,
+      'selectedSemester': current.currentSemester,
+      'programmePreference': current.programmeId,
+      'showCgpa': current.showCgpa,
+      'notificationPreferences': notifJson,
+      'baseVersion': baseVersion,
+      if (resetToDefault) 'resetToDefault': true,
+      if (force) 'force': true,
+    };
+
+    try {
+      _ref.read(cloudSyncStatusProvider.notifier).state = 'Syncing...';
+      final saved = await _ref.read(cloudV8RepositoryProvider).patchCloudPreferences(payload);
+      final ver = (saved['settingsVersion'] as num?)?.toInt() ?? (baseVersion + 1);
+      await _ref.read(secureStoreProvider).writeCloudSettingsVersion(id, ver);
+      if (mounted) {
+        _ref.read(cloudSettingsVersionProvider.notifier).state = ver;
+        _ref.read(cloudSyncStatusProvider.notifier).state = 'Synced with cloud';
+        _ref.read(cloudConflictNoticeProvider.notifier).state = '';
+      }
+    } on CloudSettingsConflictException catch (conflict) {
+      await _applyServerSettings(id, conflict.serverSettings);
+      if (mounted) {
+        final serverVer = _ref.read(cloudSettingsVersionProvider);
+        _ref.read(cloudSyncStatusProvider.notifier).state =
+            'Adopted newer cloud settings (v$serverVer)';
+        _ref.read(cloudConflictNoticeProvider.notifier).state =
+            'Adopted newer cloud preferences saved from another device (v$serverVer).';
+      }
+    } catch (_) {
+      if (mounted) {
+        _ref.read(cloudSyncStatusProvider.notifier).state =
+            'Saved locally (offline / deferred)';
+      }
+    }
+  }
+
+  Future<void> resetSyncedPreferencesToDefault() async {
+    final id = _studentId;
+    if (id.isEmpty) return;
+    final clean = StudentPrefs(
+      performanceMode: state.performanceMode,
+      offlineModeEnabled: state.offlineModeEnabled,
+      offlineLockEnabled: state.offlineLockEnabled,
+      autoCheckUpdates: state.autoCheckUpdates,
+    );
+    state = clean;
+    await _ref.read(secureStoreProvider).writePrefs(id, clean);
+    await pushNowToCloud(
+      studentId: id,
+      prefs: clean,
+      resetToDefault: true,
+      force: true,
+    );
+  }
+
+  Future<bool> deleteCloudSyncedPreferences() async {
+    final id = _studentId;
+    if (id.isEmpty) return false;
+    final ok = await _ref.read(cloudV8RepositoryProvider).deleteCloudPreferences();
+    if (ok && mounted) {
+      await _ref.read(secureStoreProvider).writeCloudSettingsVersion(id, 1);
+      _ref.read(cloudSettingsVersionProvider.notifier).state = 1;
+      _ref.read(cloudSyncStatusProvider.notifier).state = 'Cloud copy deleted';
+      _ref.read(cloudConflictNoticeProvider.notifier).state =
+          'Deleted synchronized cloud preferences for this account.';
+    }
+    return ok;
   }
 
   Future<void> _applyPerformanceMode(String mode) async {
