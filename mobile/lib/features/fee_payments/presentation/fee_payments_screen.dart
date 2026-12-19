@@ -499,13 +499,19 @@ class _PaymentTransactionCard extends ConsumerWidget {
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                   color: c.textPrimary,
                 ),
               ),
-              const Spacer(),
-              Text(
-                'Order #${tx.orderNumber} • ${tx.orderDate}',
-                style: Theme.of(context).textTheme.bodySmall,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Order #${tx.orderNumber} • ${tx.orderDate}',
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
             ],
           ),
