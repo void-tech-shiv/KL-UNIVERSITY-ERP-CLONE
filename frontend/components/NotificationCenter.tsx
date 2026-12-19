@@ -24,6 +24,7 @@ import {
   type NotificationCategory,
 } from '../lib/notifications';
 import type { MainWorkspaceTabId } from '../lib/client/mobile_navigation';
+import { HOSTEL_OUTPASS_ENABLED } from '../lib/feature_flags.mjs';
 
 function categoryMeta(category: NotificationCategory) {
   switch (category) {
@@ -72,10 +73,15 @@ export const NotificationCenter = memo(function NotificationCenter({
 }) {
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
 
-  const visibleItems = useMemo(
-    () => (filter === 'unread' ? notifications.filter((n) => !n.read) : notifications),
-    [notifications, filter],
-  );
+  const visibleItems = useMemo(() => {
+    const allowed = HOSTEL_OUTPASS_ENABLED
+      ? notifications
+      : notifications.filter(
+          (n) =>
+            n.category !== NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS && n.targetView !== 'outpass',
+        );
+    return filter === 'unread' ? allowed.filter((n) => !n.read) : allowed;
+  }, [notifications, filter]);
   const grouped = useMemo(() => groupNotificationsByDay(visibleItems), [visibleItems]);
 
   if (!open) return null;
@@ -183,7 +189,11 @@ export const NotificationCenter = memo(function NotificationCenter({
                         onClick={() => {
                           onMarkRead(item.id);
                           onClose();
-                          onNavigateTarget(item.targetView || 'overview');
+                          const target =
+                            !HOSTEL_OUTPASS_ENABLED && item.targetView === 'outpass'
+                              ? 'overview'
+                              : item.targetView || 'overview';
+                          onNavigateTarget(target);
                         }}>
                         <span className={'at-notif-cat-icon ' + cls} aria-hidden="true">
                           <Icon size={15} />

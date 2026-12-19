@@ -18,6 +18,7 @@ export type NavHistoryEntry = {
   subTab?: ProfileSubTabId;
 };
 
+export declare const ALL_MAIN_WORKSPACE_TABS: readonly MainWorkspaceTabId[];
 export declare const MAIN_WORKSPACE_TABS: readonly MainWorkspaceTabId[];
 export declare const NESTED_SUBTABS: {
   readonly profile: readonly ProfileSubTabId[];

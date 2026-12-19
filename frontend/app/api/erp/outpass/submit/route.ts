@@ -11,6 +11,7 @@ import { authorizeProfileRequest } from '../../../../../lib/server/erp_profile_a
 import { submitHourlyOutpassRequest } from '../../../../../lib/server/erp_outpass';
 import { classifyERPTransportError } from '../../../../../lib/server/erp_transport';
 import { ERP_OUTPASS_HOURLY_URL } from '../../../../../lib/outpass_helpers_core.mjs';
+import { HOSTEL_OUTPASS_ENABLED } from '../../../../../lib/feature_flags.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,6 +40,9 @@ function submitError(
 }
 
 export async function POST(request: NextRequest) {
+  if (!HOSTEL_OUTPASS_ENABLED) {
+    return submitError('Hostel Outpass is temporarily disabled.', 'HOSTEL_OUTPASS_DISABLED', 503);
+  }
   if (!(await validOrigin())) {
     return submitError('Origin rejected.', 'OUTPASS_ORIGIN_REJECTED', 403);
   }

@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../config/feature_flags.dart';
+
 enum WorkspaceGroup {
   main('MAIN'),
   financial('FINANCIAL'),
@@ -39,11 +41,12 @@ const List<WorkspaceTabMeta> kWorkspaceTabs = [
   WorkspaceTabMeta(id: 'cgpa', label: 'CGPA', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'seating', label: 'Exam Seating', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'payments', label: 'Fee Payments', group: WorkspaceGroup.financial),
-  WorkspaceTabMeta(
-    id: 'outpass',
-    label: 'Hostel Outpass',
-    group: WorkspaceGroup.hostelServices,
-  ),
+  if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
+    WorkspaceTabMeta(
+      id: 'outpass',
+      label: 'Hostel Outpass',
+      group: WorkspaceGroup.hostelServices,
+    ),
   WorkspaceTabMeta(id: 'profile', label: 'Profile', group: WorkspaceGroup.account),
   WorkspaceTabMeta(id: 'settings', label: 'Settings', group: WorkspaceGroup.account),
 ];

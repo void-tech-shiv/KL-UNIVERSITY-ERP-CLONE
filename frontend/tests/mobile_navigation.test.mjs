@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { HOSTEL_OUTPASS_ENABLED } from '../lib/feature_flags.mjs';
 import {
+  ALL_MAIN_WORKSPACE_TABS,
   ANDROID_EDGE_GUARD_PX,
   createInitialNavHistory,
   DOUBLE_BACK_EXIT_WINDOW_MS,
@@ -15,7 +17,7 @@ import {
 } from '../lib/client/mobile_navigation_core.mjs';
 
 test('single source of truth main navigation tabs match exact 11-tab grouped order', () => {
-  assert.deepEqual(MAIN_WORKSPACE_TABS, [
+  const expectedAll = [
     'overview',
     'timetable',
     'attendance',
@@ -27,7 +29,13 @@ test('single source of truth main navigation tabs match exact 11-tab grouped ord
     'outpass',
     'profile',
     'settings',
-  ]);
+  ];
+  assert.deepEqual(ALL_MAIN_WORKSPACE_TABS, expectedAll);
+  assert.deepEqual(
+    MAIN_WORKSPACE_TABS,
+    HOSTEL_OUTPASS_ENABLED ? expectedAll : expectedAll.filter((id) => id !== 'outpass'),
+  );
+  assert.equal(MAIN_WORKSPACE_TABS.includes('outpass'), HOSTEL_OUTPASS_ENABLED);
 });
 
 test('horizontal swipe thresholds prioritize vertical scroll and support distance or fast flick', () => {
@@ -83,7 +91,7 @@ test('adjacent swipe steps through nested Profile sub-tabs cleanly and never wra
   );
   assert.deepEqual(
     resolveAdjacentSwipeTarget({ currentView: 'profile', currentSubTab: 'overview', direction: 'prev' }),
-    { view: 'outpass', isInternalTransition: false },
+    { view: HOSTEL_OUTPASS_ENABLED ? 'outpass' : 'payments', isInternalTransition: false },
   );
 
   // Dynamic enabled tab list excludes unavailable tabs without hardcoding

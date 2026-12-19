@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { HOSTEL_OUTPASS_ENABLED } from '../lib/feature_flags.mjs';
+import { MAIN_WORKSPACE_TABS } from '../lib/client/mobile_navigation_core.mjs';
 import {
   buildHourlyOutpassSubmissionPayload,
   classifyOutpassSchedule,
@@ -523,10 +525,30 @@ test('Outpass notifications evaluate status/cancellation diffs and mask private 
   assert.equal(masked.body.includes('Private clinic visit'), false);
 });
 
-test('Sidebar, navigation source, and privacy invariants include Hostel Outpass cleanly', () => {
+test('Sidebar, navigation source, feature flag, and privacy invariants respect HOSTEL_OUTPASS_ENABLED cleanly', () => {
+  assert.equal(HOSTEL_OUTPASS_ENABLED, false);
+  assert.equal(MAIN_WORKSPACE_TABS.includes('outpass'), HOSTEL_OUTPASS_ENABLED);
+
   const navSrc = readFileSync(new URL('../lib/client/mobile_navigation.ts', import.meta.url), 'utf8');
   assert.match(navSrc, /HOSTEL SERVICES/);
   assert.match(navSrc, /Hostel Outpass/);
+  assert.match(navSrc, /\.filter\(\(entry\) => entry\.items\.length > 0\)/);
+
+  const workspaceSrc = readFileSync(new URL('../screens/AttendanceWorkspace.tsx', import.meta.url), 'utf8');
+  assert.match(workspaceSrc, /HOSTEL_OUTPASS_ENABLED/);
+
+  const clientApiSrc = readFileSync(new URL('../lib/client/outpass_api.ts', import.meta.url), 'utf8');
+  assert.match(clientApiSrc, /HOSTEL_OUTPASS_DISABLED/);
+
+  for (const routeFile of [
+    '../app/api/erp/outpass/route.ts',
+    '../app/api/erp/outpass/eligibility/route.ts',
+    '../app/api/erp/outpass/submit/route.ts',
+  ]) {
+    const src = readFileSync(new URL(routeFile, import.meta.url), 'utf8');
+    assert.match(src, /HOSTEL_OUTPASS_ENABLED/);
+    assert.match(src, /HOSTEL_OUTPASS_DISABLED/);
+  }
 });
 
 test('Native hourly outpass submission workflow covers all 9 mocked scenarios safely', async () => {

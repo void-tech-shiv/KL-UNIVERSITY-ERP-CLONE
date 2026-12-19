@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../config/feature_flags.dart';
 import '../../features/auth/domain/auth_models.dart';
 import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/auth/presentation/login_screen.dart';
@@ -37,6 +38,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       }
 
       if (loc == '/splash' || loc == '/login' || loc == '/') {
+        return '/app/overview';
+      }
+      if (!FeatureFlags.HOSTEL_OUTPASS_ENABLED &&
+          (loc == '/outpass' ||
+              loc.startsWith('/outpass/') ||
+              loc == '/app/outpass')) {
         return '/app/overview';
       }
       return null;

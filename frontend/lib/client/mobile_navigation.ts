@@ -132,7 +132,9 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = MAIN_WORKSPACE_T
 export const WORKSPACE_NAV_GROUPS: ReadonlyArray<{
   group: WorkspaceNavGroupId;
   items: readonly WorkspaceNavItem[];
-}> = (['MAIN', 'FINANCIAL', 'HOSTEL SERVICES', 'ACCOUNT'] as const).map((group) => ({
-  group,
-  items: WORKSPACE_NAV_ITEMS.filter((item) => item.group === group),
-}));
+}> = (['MAIN', 'FINANCIAL', 'HOSTEL SERVICES', 'ACCOUNT'] as const)
+  .map((group) => ({
+    group,
+    items: WORKSPACE_NAV_ITEMS.filter((item) => item.group === group),
+  }))
+  .filter((entry) => entry.items.length > 0);

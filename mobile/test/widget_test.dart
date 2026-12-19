@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:klattendly/app.dart';
+import 'package:klattendly/core/config/feature_flags.dart';
 import 'package:klattendly/core/network/api_client.dart';
 import 'package:klattendly/core/providers/core_providers.dart';
 import 'package:klattendly/core/storage/app_database.dart';
@@ -740,6 +741,23 @@ void main() {
 
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
+
+    if (!FeatureFlags.HOSTEL_OUTPASS_ENABLED) {
+      expect(find.text('Hostel Outpass'), findsNothing);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.menu_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('HOSTEL SERVICES'), findsNothing);
+      expect(find.text('Hostel Outpass'), findsNothing);
+      await tester.tapAt(const Offset(340, 200));
+      await tester.pumpAndSettle();
+      expect(find.byType(OutpassScreen), findsNothing);
+      expect(tester.takeException(), isNull);
+      return;
+    }
+
     await tester.ensureVisible(find.text('Hostel Outpass'));
     await tester.tap(find.text('Hostel Outpass'));
     await tester.pumpAndSettle();

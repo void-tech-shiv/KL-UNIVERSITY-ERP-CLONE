@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/feature_flags.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_avatar.dart';
 import '../../../core/widgets/attendly_card.dart';
@@ -348,16 +349,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                         )
                     : null,
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Hostel Outpass Alerts'),
-                value: notifState.prefs.hostelOutpassAlerts,
-                onChanged: notifState.prefs.masterEnabled
-                    ? (v) => notifCtrl.updatePrefs(
-                          notifState.prefs.copyWith(hostelOutpassAlerts: v),
-                        )
-                    : null,
-              ),
+              if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Hostel Outpass Alerts'),
+                  value: notifState.prefs.hostelOutpassAlerts,
+                  onChanged: notifState.prefs.masterEnabled
+                      ? (v) => notifCtrl.updatePrefs(
+                            notifState.prefs.copyWith(hostelOutpassAlerts: v),
+                          )
+                      : null,
+                ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Notification Sound'),

@@ -8,6 +8,7 @@ import {
 } from '../../../../lib/server/erp_outpass';
 import { authorizeProfileRequest } from '../../../../lib/server/erp_profile_auth';
 import { resolveMaxOutpassPages } from '../../../../lib/outpass_helpers_core.mjs';
+import { HOSTEL_OUTPASS_ENABLED } from '../../../../lib/feature_flags.mjs';
 import { classifyERPTransportError } from '../../../../lib/server/erp_transport';
 
 const FORBIDDEN_ROUTE_PARAMS = ['url', 'href', 'path', 'r'];
@@ -29,6 +30,9 @@ function outpassError(message: string, code: string, status = 502) {
 }
 
 export async function GET(request: NextRequest) {
+  if (!HOSTEL_OUTPASS_ENABLED) {
+    return outpassError('Hostel Outpass is temporarily disabled.', 'HOSTEL_OUTPASS_DISABLED', 503);
+  }
   for (const param of FORBIDDEN_ROUTE_PARAMS) {
     if (request.nextUrl.searchParams.has(param)) {
       return outpassError('Custom ERP route parameters are not permitted.', 'OUTPASS_FORBIDDEN_PARAM', 400);

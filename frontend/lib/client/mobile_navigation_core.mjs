@@ -1,4 +1,6 @@
-export const MAIN_WORKSPACE_TABS = [
+import { HOSTEL_OUTPASS_ENABLED } from '../feature_flags.mjs';
+
+export const ALL_MAIN_WORKSPACE_TABS = [
   'overview',
   'timetable',
   'attendance',
@@ -11,6 +13,10 @@ export const MAIN_WORKSPACE_TABS = [
   'profile',
   'settings',
 ];
+
+export const MAIN_WORKSPACE_TABS = HOSTEL_OUTPASS_ENABLED
+  ? ALL_MAIN_WORKSPACE_TABS
+  : ALL_MAIN_WORKSPACE_TABS.filter((id) => id !== 'outpass');
 
 export const NESTED_SUBTABS = {
   profile: ['overview', 'discipline', 'courses'],

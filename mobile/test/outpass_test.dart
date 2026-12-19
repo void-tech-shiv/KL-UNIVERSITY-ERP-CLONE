@@ -6,6 +6,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:klattendly/core/config/feature_flags.dart';
 import 'package:klattendly/core/domain/ist_clock.dart';
 import 'package:klattendly/core/network/api_client.dart';
 import 'package:klattendly/core/providers/core_providers.dart';
@@ -16,9 +17,11 @@ import 'package:klattendly/features/auth/domain/auth_models.dart';
 import 'package:klattendly/features/auth/presentation/auth_controller.dart';
 import 'package:klattendly/features/notifications/domain/notification_engine.dart';
 import 'package:klattendly/features/notifications/domain/notification_models.dart';
+import 'package:klattendly/features/outpass/data/outpass_repository.dart';
 import 'package:klattendly/features/outpass/domain/outpass_engine.dart';
 import 'package:klattendly/features/outpass/domain/outpass_models.dart';
 import 'package:klattendly/features/outpass/presentation/outpass_controller.dart';
+import 'package:klattendly/features/timetable/presentation/timetable_controller.dart';
 
 class _MockOutpassHttpAdapter implements HttpClientAdapter {
   _MockOutpassHttpAdapter(this.handler);
@@ -327,18 +330,19 @@ void main() {
       expect(deduped.duplicatesRemoved, 1);
     });
 
-    test('kWorkspaceTabs keeps Hostel Outpass under HOSTEL SERVICES and NotificationEngine builds reminders safely', () {
-      final outTab = kWorkspaceTabs.firstWhere((t) => t.id == 'outpass');
-      expect(outTab.group, WorkspaceGroup.hostelServices);
-      expect(outTab.group.heading, 'HOSTEL SERVICES');
+    test('kWorkspaceTabs & NotificationEngine respect HOSTEL_OUTPASS_ENABLED cleanly', () {
+      expect(FeatureFlags.HOSTEL_OUTPASS_ENABLED, false);
+      expect(
+        kWorkspaceTabs.any((t) => t.id == 'outpass'),
+        FeatureFlags.HOSTEL_OUTPASS_ENABLED,
+      );
 
       final stack = NavHistoryStack();
       stack.push(const NavHistoryEntry(tabId: 'outpass', subTab: 3));
-      stack.push(const NavHistoryEntry(tabId: 'outpass', subTab: 4));
-      expect(stack.current.subTab, 4);
-      final popped = stack.pop();
-      expect(popped.current.tabId, 'outpass');
-      expect(popped.current.subTab, 3);
+      expect(
+        stack.current.tabId,
+        FeatureFlags.HOSTEL_OUTPASS_ENABLED ? 'outpass' : 'overview',
+      );
 
       final futureOut = DateTime.utc(2026, 12, 20, 6, 30).millisecondsSinceEpoch; // 12:00 PM IST
       final futureIn = DateTime.utc(2026, 12, 20, 12, 30).millisecondsSinceEpoch; // 06:00 PM IST
@@ -372,8 +376,9 @@ void main() {
 
     ProviderContainer makeContainer(
       _MockOutpassHttpAdapter adapter,
-      _FixedAuthController auth,
-    ) {
+      _FixedAuthController auth, {
+      bool? outpassEnabled,
+    }) {
       TestWidgetsFlutterBinding.ensureInitialized();
       driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
       final store = SecureStore(backend: InMemorySecureStorageBackend());
@@ -389,9 +394,49 @@ void main() {
           appDatabaseProvider.overrideWithValue(db),
           secureStoreProvider.overrideWithValue(store),
           authControllerProvider.overrideWith((ref) => auth),
+          outpassRepositoryProvider.overrideWith(
+            (ref) => OutpassRepository(
+              api,
+              ref.watch(cachedLoaderProvider),
+              outpassEnabled: outpassEnabled,
+            ),
+          ),
+          outpassControllerProvider.overrideWith(
+            (ref) => OutpassController(ref, outpassEnabled: outpassEnabled),
+          ),
         ],
       );
     }
+
+    test('disabled feature flag blocks all Outpass repository & controller requests without HTTP calls', () async {
+      var requestsAttempted = 0;
+      final adapter = _MockOutpassHttpAdapter((_) async {
+        requestsAttempted++;
+        return jsonResp({'unexpected': true}, 500);
+      });
+      final auth = _FixedAuthController('2400030199');
+      final container = makeContainer(adapter, auth);
+      addTearDown(container.dispose);
+
+      final ctrl = container.read(outpassControllerProvider.notifier);
+      await ctrl.ensureLoaded(forceRefresh: true);
+      await ctrl.refreshAll(forceRefresh: true);
+      final submitted = await ctrl.submitHourlyRequest(submissionKey: 'op_disabled_1');
+
+      expect(submitted, false);
+      expect(requestsAttempted, 0);
+      expect(
+        container.read(outpassControllerProvider).submitError,
+        contains('disabled'),
+      );
+
+      final repo = container.read(outpassRepositoryProvider);
+      await expectLater(
+        () => repo.fetchHistoryPage(page: 1),
+        throwsA(isA<ApiException>().having((e) => e.code, 'code', 'HOSTEL_OUTPASS_DISABLED')),
+      );
+      expect(requestsAttempted, 0);
+    });
 
     test('supports full submission lifecycle: confirmation, pending status, duplicate block, 401/403/409, and zero POST retries', () async {
       final todayIso = IstClock.parts().dateIso;
@@ -493,7 +538,7 @@ void main() {
       });
 
       final auth = _FixedAuthController('2400030199');
-      final container = makeContainer(adapter, auth);
+      final container = makeContainer(adapter, auth, outpassEnabled: true);
       addTearDown(container.dispose);
 
       final ctrl = container.read(outpassControllerProvider.notifier);

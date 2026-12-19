@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/feature_flags.dart';
 import '../../../core/domain/ist_clock.dart';
 import '../../../core/storage/app_database.dart';
 import '../../../core/theme/app_theme.dart';
@@ -23,9 +24,16 @@ class NotificationCenterSheet extends ConsumerWidget {
     final state = ref.watch(notificationsControllerProvider);
     final ctrl = ref.read(notificationsControllerProvider.notifier);
 
+    final allowedItems = FeatureFlags.HOSTEL_OUTPASS_ENABLED
+        ? state.items
+        : state.items
+            .where((i) =>
+                i.category != NotificationCategory.hostelOutpass &&
+                i.targetView != 'outpass')
+            .toList(growable: false);
     final items = state.filterUnreadOnly
-        ? state.items.where((i) => !i.isRead).toList()
-        : state.items;
+        ? allowedItems.where((i) => !i.isRead).toList()
+        : allowedItems;
 
     final todayIso = IstClock.parts().dateIso;
     final yesterdayIso = IstClock.addDaysIso(todayIso, -1);
@@ -159,7 +167,10 @@ class _NotificationTile extends ConsumerWidget {
           onTap: () {
             ctrl.markRead(item.id);
             Navigator.of(context).pop();
-            onTap(item.targetView);
+            final target = !FeatureFlags.HOSTEL_OUTPASS_ENABLED && item.targetView == 'outpass'
+                ? 'overview'
+                : item.targetView;
+            onTap(target);
           },
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,

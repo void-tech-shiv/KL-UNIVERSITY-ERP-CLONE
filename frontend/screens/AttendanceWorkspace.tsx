@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { fmt, PARTS, projection, totals, type Course, type Part } from '../lib/calculator';
 import { readERP, writeERP } from '../lib/client/erp_cache';
+import { HOSTEL_OUTPASS_ENABLED } from '../lib/feature_flags.mjs';
 import { normalizeProfileFieldValue } from '../lib/profile_helpers';
 import { fetchPaymentsHistory, PaymentsApiError } from '../lib/client/payments_api';
 import { fetchProfileOverview, ProfileApiError } from '../lib/client/profile_api';
@@ -212,6 +213,12 @@ function resolveInitialWorkspaceRoute(
   fallbackView: WorkspaceTab,
   fallbackSubView: OutpassSubView,
 ): { view: WorkspaceTab; subView: OutpassSubView } {
+  if (!HOSTEL_OUTPASS_ENABLED) {
+    return {
+      view: fallbackView === 'outpass' ? 'overview' : fallbackView,
+      subView: 'dashboard',
+    };
+  }
   if (typeof window !== 'undefined') {
     const cleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
     const matched = ROUTE_PATH_TO_OUTPASS[cleanPath];
@@ -304,6 +311,9 @@ export default function AttendanceWorkspace({
   useEffect(() => {
     setErpMemoryCacheOwner(studentId);
     clearDecodedAvatarCache();
+    if (!HOSTEL_OUTPASS_ENABLED && typeof window !== 'undefined' && window.location.pathname.startsWith('/outpass')) {
+      window.history.replaceState(null, '', '/');
+    }
     const resolved = resolveInitialWorkspaceRoute(initialView, initialOutpassSubView);
     setView(resolved.view);
     setOutpassRouteSubView(resolved.subView);
@@ -464,18 +474,20 @@ export default function AttendanceWorkspace({
 
   const navigateTo = useCallback(
     (nextView: WorkspaceTab, nextSubTab?: ProfileSubTabId) => {
+      const resolvedView: WorkspaceTab =
+        !HOSTEL_OUTPASS_ENABLED && nextView === 'outpass' ? 'overview' : nextView;
       const targetSub =
-        nextView === 'profile'
+        resolvedView === 'profile'
           ? nextSubTab || preservedSubTabsRef.current.profile || 'overview'
           : undefined;
       historyStackRef.current = pushNavHistory(historyStackRef.current, {
-        view: nextView,
+        view: resolvedView,
         ...(targetSub ? { subTab: targetSub } : {}),
       });
-      if (nextView !== view || (targetSub && targetSub !== profileSubTab)) {
+      if (resolvedView !== view || (targetSub && targetSub !== profileSubTab)) {
         triggerLightHaptic(perfMode);
       }
-      applyViewTransition(nextView, targetSub);
+      applyViewTransition(resolvedView, targetSub);
     },
     [applyViewTransition, view, profileSubTab, perfMode],
   );
@@ -936,7 +948,7 @@ export default function AttendanceWorkspace({
       refreshPayments();
       return;
     }
-    if (view === 'outpass') {
+    if (HOSTEL_OUTPASS_ENABLED && view === 'outpass') {
       setOutpassNonce((n) => n + 1);
       return;
     }
@@ -1230,7 +1242,7 @@ export default function AttendanceWorkspace({
               </div>
             )}
 
-            {visitedViews.has('outpass') && (
+            {HOSTEL_OUTPASS_ENABLED && visitedViews.has('outpass') && (
               <div className="at-view-pane" hidden={view !== 'outpass'} aria-hidden={view !== 'outpass'}>
                 <FeatureErrorBoundary
                   featureName="Hostel Outpass"
