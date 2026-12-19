@@ -40,6 +40,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
 
   int _currentIndex = 0;
   int _profileSubTab = 0;
+  int _paymentsSubTab = 0;
   bool _suppressPagePush = false;
 
   @override
@@ -87,6 +88,8 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     }
     if (kWorkspaceTabs[nextIdx].id == 'profile') {
       _profileSubTab = subTab;
+    } else if (kWorkspaceTabs[nextIdx].id == 'payments') {
+      _paymentsSubTab = subTab;
     }
     _jumpOrAnimateTo(nextIdx);
     if (mounted) {
@@ -163,9 +166,96 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       'overview' => 0,
       'timetable' => 1,
       'attendance' => 2,
-      'seating' => 3,
-      _ => 4,
+      'bunk-planner' => 3,
+      'seating' => 4,
+      _ => 5,
     };
+  }
+
+  void _openMoreSheet() {
+    final c = context.colors;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: c.cardBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'More Modules & Account',
+                  style: Theme.of(ctx).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 12),
+                _MoreTile(
+                  icon: Icons.assignment_outlined,
+                  title: 'Internal Marks',
+                  subtitle: 'Subject components & score import',
+                  badge: 'BETA',
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _navigateToTab('internals');
+                  },
+                ),
+                _MoreTile(
+                  icon: Icons.school_outlined,
+                  title: 'CGPA & Credits',
+                  subtitle: 'Cumulative performance & privacy mask',
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _navigateToTab('cgpa');
+                  },
+                ),
+                _MoreTile(
+                  icon: Icons.receipt_long_outlined,
+                  title: 'Fee Payments',
+                  subtitle: 'Verified payment history & receipts',
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _navigateToTab('payments', subTab: 0);
+                  },
+                ),
+                _MoreTile(
+                  icon: Icons.account_balance_wallet_outlined,
+                  title: 'Fee Structure',
+                  subtitle: 'Semester, hostel, transport, fines & dues',
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _navigateToTab('payments', subTab: 1);
+                  },
+                ),
+                _MoreTile(
+                  icon: Icons.person_outline_rounded,
+                  title: 'Student Profile',
+                  subtitle: 'Overview, Discipline Issues & Courses History',
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _navigateToTab('profile', subTab: 0);
+                  },
+                ),
+                _MoreTile(
+                  icon: Icons.tune_rounded,
+                  title: 'Settings',
+                  subtitle: 'Theme, 120Hz, Notifications V6 & Updates',
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _navigateToTab('settings');
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -291,7 +381,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             const InternalMarksScreen(),
             const CgpaScreen(),
             const ExamSeatingScreen(),
-            const FeePaymentsScreen(),
+            FeePaymentsScreen(initialSubTab: _paymentsSubTab),
             ProfileScreen(
               initialSubTab: _profileSubTab,
               onSubTabChanged: (sub) {
@@ -304,57 +394,168 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             const SettingsScreen(),
           ],
         ),
-        bottomNavigationBar: Container(
-          decoration: BoxDecoration(
-            color: c.cardBg,
-            border: Border(top: BorderSide(color: c.border, width: 1)),
-          ),
-          child: NavigationBar(
-            selectedIndex: _bottomNavIndexForCurrent(),
-            onDestinationSelected: (idx) {
-              switch (idx) {
-                case 0:
-                  _navigateToTab('overview');
-                case 1:
-                  _navigateToTab('timetable');
-                case 2:
-                  _navigateToTab('attendance');
-                case 3:
-                  _navigateToTab('seating');
-                default:
-                  _scaffoldKey.currentState?.openDrawer();
-              }
-            },
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.dashboard_outlined),
-                selectedIcon: Icon(Icons.dashboard_rounded),
-                label: 'Overview',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.schedule_outlined),
-                selectedIcon: Icon(Icons.schedule_rounded),
-                label: 'Timetable',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.menu_book_outlined),
-                selectedIcon: Icon(Icons.menu_book_rounded),
-                label: 'Attendance',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.event_seat_outlined),
-                selectedIcon: Icon(Icons.event_seat_rounded),
-                label: 'Seating',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.apps_rounded),
-                selectedIcon: Icon(Icons.apps_rounded),
-                label: 'More',
-              ),
-            ],
+        bottomNavigationBar: _AttendlyBottomBar(
+          selectedIndex: _bottomNavIndexForCurrent(),
+          onSelect: (idx) {
+            switch (idx) {
+              case 0:
+                _navigateToTab('overview');
+              case 1:
+                _navigateToTab('timetable');
+              case 2:
+                _navigateToTab('attendance');
+              case 3:
+                _navigateToTab('bunk-planner');
+              case 4:
+                _navigateToTab('seating');
+              default:
+                _openMoreSheet();
+            }
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _AttendlyBottomBar extends StatelessWidget {
+  const _AttendlyBottomBar({
+    required this.selectedIndex,
+    required this.onSelect,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+
+  static const _items = [
+    (icon: Icons.dashboard_outlined, activeIcon: Icons.dashboard_rounded, label: 'Overview'),
+    (icon: Icons.schedule_outlined, activeIcon: Icons.schedule_rounded, label: 'Timetable'),
+    (icon: Icons.menu_book_outlined, activeIcon: Icons.menu_book_rounded, label: 'Attendance'),
+    (icon: Icons.calculate_outlined, activeIcon: Icons.calculate_rounded, label: 'Bunk Planner'),
+    (icon: Icons.event_seat_outlined, activeIcon: Icons.event_seat_rounded, label: 'Exam Seating'),
+    (icon: Icons.grid_view_outlined, activeIcon: Icons.grid_view_rounded, label: 'More'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.cardBg,
+        border: Border(top: BorderSide(color: c.border, width: 1)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 64,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Row(
+              children: [
+                for (var i = 0; i < _items.length; i++)
+                  Expanded(
+                    flex: i == selectedIndex ? 16 : 9,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => onSelect(i),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: i == selectedIndex ? 6 : 2,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: i == selectedIndex ? c.accentSoft : Colors.transparent,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              i == selectedIndex ? _items[i].activeIcon : _items[i].icon,
+                              size: 20,
+                              color: i == selectedIndex ? c.accentDark : c.textSecondary,
+                            ),
+                            const SizedBox(height: 2),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                _items[i].label,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontSize: i == selectedIndex ? 10.5 : 9.5,
+                                  fontWeight:
+                                      i == selectedIndex ? FontWeight.w700 : FontWeight.w500,
+                                  color: i == selectedIndex
+                                      ? c.accentDark
+                                      : c.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MoreTile extends StatelessWidget {
+  const _MoreTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.badge,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final String? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return ListTile(
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      leading: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: c.accentSoft,
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Icon(icon, color: c.accentDark, size: 20),
+      ),
+      title: Row(
+        children: [
+          Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          if (badge != null) ...[
+            const SizedBox(width: 8),
+            StatusPill(
+              label: badge!,
+              backgroundColor: c.warningSoft,
+              foregroundColor: c.warning,
+            ),
+          ],
+        ],
+      ),
+      subtitle: Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: onTap,
     );
   }
 }

@@ -11,7 +11,9 @@ import 'fee_payments_controller.dart';
 import 'fee_structure_tab.dart';
 
 class FeePaymentsScreen extends ConsumerStatefulWidget {
-  const FeePaymentsScreen({super.key});
+  const FeePaymentsScreen({super.key, this.initialSubTab = 0});
+
+  final int initialSubTab;
 
   @override
   ConsumerState<FeePaymentsScreen> createState() => _FeePaymentsScreenState();
@@ -27,15 +29,34 @@ class _FeePaymentsScreenState extends ConsumerState<FeePaymentsScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 2, vsync: this);
+    _tabCtrl = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: widget.initialSubTab.clamp(0, 1),
+    );
     _tabCtrl.addListener(() {
       if (!_tabCtrl.indexIsChanging && _tabCtrl.index == 1) {
         ref.read(feePaymentsControllerProvider.notifier).loadFeeStructure();
       }
     });
-    Future.microtask(
-      () => ref.read(feePaymentsControllerProvider.notifier).loadHistory(),
-    );
+    Future.microtask(() {
+      if (widget.initialSubTab == 1) {
+        ref.read(feePaymentsControllerProvider.notifier).loadFeeStructure();
+      } else {
+        ref.read(feePaymentsControllerProvider.notifier).loadHistory();
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant FeePaymentsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialSubTab != widget.initialSubTab) {
+      final target = widget.initialSubTab.clamp(0, 1);
+      if (_tabCtrl.index != target) {
+        _tabCtrl.animateTo(target);
+      }
+    }
   }
 
   @override

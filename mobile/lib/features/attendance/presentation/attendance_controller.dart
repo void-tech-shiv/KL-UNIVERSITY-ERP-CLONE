@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/domain/ist_clock.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../settings/presentation/settings_controller.dart';
@@ -99,21 +100,29 @@ class AttendanceController extends StateNotifier<AttendanceState> {
       final prefs = _ref.read(settingsControllerProvider);
 
       var year = state.selectedYear;
-      if (year.isEmpty && prefs.currentYear.isNotEmpty && terms.years.contains(prefs.currentYear)) {
-        year = prefs.currentYear;
+      if (year.isEmpty && prefs.currentYear.isNotEmpty) {
+        final targetKey = IstClock.normalizeAcademicYearKey(prefs.currentYear);
+        year = terms.years
+                .where((y) => IstClock.normalizeAcademicYearKey(y) == targetKey)
+                .firstOrNull ??
+            '';
       }
       if (year.isEmpty && terms.years.isNotEmpty) {
-        year = terms.years.first;
+        final idx = IstClock.resolvePreferredAcademicYearIndex(terms.years);
+        year = idx >= 0 ? terms.years[idx] : terms.years.first;
       }
 
       var sem = state.selectedSemester;
-      if (sem.isEmpty &&
-          prefs.currentSemester.isNotEmpty &&
-          terms.semesters.contains(prefs.currentSemester)) {
-        sem = prefs.currentSemester;
+      if (sem.isEmpty && prefs.currentSemester.isNotEmpty) {
+        final targetSemKey = IstClock.normalizeSemesterKey(prefs.currentSemester);
+        sem = terms.semesters
+                .where((s) => IstClock.normalizeSemesterKey(s) == targetSemKey)
+                .firstOrNull ??
+            '';
       }
       if (sem.isEmpty && terms.semesters.isNotEmpty) {
-        sem = terms.semesters.first;
+        final idx = IstClock.resolvePreferredSemesterIndex(terms.semesters);
+        sem = idx >= 0 ? terms.semesters[idx] : terms.semesters.first;
       }
 
       state = state.copyWith(

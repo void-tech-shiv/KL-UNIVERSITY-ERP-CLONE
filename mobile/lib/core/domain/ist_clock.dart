@@ -194,4 +194,85 @@ class IstClock {
     if (days < 7) return '${days}d ago';
     return formatAcademicDateShort(parts(createdAtMs).dateIso);
   }
+
+  static String normalizeAcademicYearKey(String raw) {
+    final clean = raw.trim().toLowerCase();
+    final m = RegExp(r'^(\d{4})\s*[-/]\s*(\d{2}|\d{4})$').firstMatch(clean);
+    if (m == null) return clean;
+    final start = m.group(1)!;
+    final end = m.group(2)!.length == 2
+        ? '${start.substring(0, 2)}${m.group(2)!}'
+        : m.group(2)!;
+    return '$start-$end';
+  }
+
+  static String normalizeSemesterKey(String raw) {
+    final clean = raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    if (clean == 'odd' ||
+        clean == 'odd sem' ||
+        clean == 'odd semester' ||
+        clean == '1' ||
+        clean == 'i') {
+      return 'odd';
+    }
+    if (clean == 'even' ||
+        clean == 'even sem' ||
+        clean == 'even semester' ||
+        clean == '2' ||
+        clean == 'ii') {
+      return 'even';
+    }
+    if (clean == 'summer' ||
+        clean == 'summer term' ||
+        clean == 'summer sem' ||
+        clean == 'term3' ||
+        clean == 'term 3' ||
+        clean == '3' ||
+        clean == 'iii') {
+      return 'summer';
+    }
+    return clean;
+  }
+
+  static int? _parseStartYear(String label) {
+    final m = RegExp(r'(\d{4})').firstMatch(label);
+    return m != null ? int.tryParse(m.group(1)!) : null;
+  }
+
+  /// Resolves the best-matching academic year index for current IST date when
+  /// no saved student preference exists (avoids blindly picking oldest ERP option).
+  static int resolvePreferredAcademicYearIndex(List<String> labels, [int? nowMs]) {
+    if (labels.isEmpty) return -1;
+    final p = parts(nowMs);
+    final expectedStart = p.month >= 7 ? p.year : p.year - 1;
+    final exactIdx = labels.indexWhere((l) => _parseStartYear(l) == expectedStart);
+    if (exactIdx >= 0) return exactIdx;
+
+    var bestIdx = 0;
+    var bestYear = -1;
+    for (var i = 0; i < labels.length; i++) {
+      final start = _parseStartYear(labels[i]) ?? -1;
+      if (start > bestYear) {
+        bestYear = start;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  /// Resolves the best-matching semester index for current IST calendar month.
+  static int resolvePreferredSemesterIndex(List<String> labels, [int? nowMs]) {
+    if (labels.isEmpty) return -1;
+    final p = parts(nowMs);
+    final preferredKey = (p.month >= 7 || p.month == 12)
+        ? 'odd'
+        : (p.month == 6 ? 'summer' : 'even');
+    final direct = labels.indexWhere(
+      (l) => normalizeSemesterKey(l) == preferredKey,
+    );
+    if (direct >= 0) return direct;
+
+    final fallbackOdd = labels.indexWhere((l) => normalizeSemesterKey(l) == 'odd');
+    return fallbackOdd >= 0 ? fallbackOdd : 0;
+  }
 }

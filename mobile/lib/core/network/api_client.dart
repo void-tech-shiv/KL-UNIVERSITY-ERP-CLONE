@@ -41,19 +41,33 @@ class ApiException implements Exception {
   bool get isConnectivityIssue =>
       kind == ApiErrorKind.networkDnsOrOffline || kind == ApiErrorKind.timeout;
 
+  bool get isRecoverableNetworkOrServerIssue =>
+      kind == ApiErrorKind.networkDnsOrOffline ||
+      kind == ApiErrorKind.timeout ||
+      kind == ApiErrorKind.rateLimited ||
+      kind == ApiErrorKind.serverError;
+
   @override
   String toString() => 'ApiException($kind, $statusCode, $code): $message';
 }
 
 /// Centralized Dio HTTP client reusing official KLAttendly API routes.
-/// Uses an in-memory CookieJar (never persisted across app restarts/WebViews)
-/// and sends explicit `X-Attendly-Client` metadata + CSRF tokens.
+/// Persists server-issued HttpOnly session cookies inside platform-encrypted
+/// storage ([PersistCookieJar]) when provided, and sends explicit
+/// `X-Attendly-Client` metadata + CSRF tokens.
 class AttendlyApiClient {
   AttendlyApiClient({
     String? baseUrl,
     HttpClientAdapter? adapter,
+    Storage? cookieStorage,
   })  : baseUrl = (baseUrl ?? AppConfig.baseUrl).replaceAll(RegExp(r'/+$'), ''),
-        _cookieJar = CookieJar() {
+        _cookieJar = cookieStorage != null
+            ? PersistCookieJar(
+                persistSession: true,
+                ignoreExpires: false,
+                storage: cookieStorage,
+              )
+            : CookieJar() {
     _dio = Dio(
       BaseOptions(
         baseUrl: this.baseUrl,
@@ -78,9 +92,24 @@ class AttendlyApiClient {
   final CookieJar _cookieJar;
   late final Dio _dio;
   String? _csrfToken;
+  Future<void>? _initFuture;
   final math.Random _random = math.Random();
 
   String? get csrfToken => _csrfToken;
+
+  /// Ensures encrypted persisted cookies are loaded into memory before checking
+  /// or calling authenticated routes.
+  Future<void> ensureReady() async {
+    final jar = _cookieJar;
+    if (jar is PersistCookieJar) {
+      _initFuture ??= jar.forceInit();
+      try {
+        await _initFuture;
+      } catch (_) {
+        _initFuture = null;
+      }
+    }
+  }
 
   void setCsrfToken(String? token) {
     _csrfToken = (token != null && token.isNotEmpty) ? token : null;

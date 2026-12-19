@@ -208,6 +208,22 @@ class NotificationsController extends StateNotifier<NotificationsState> {
 
   void setFilterUnread(bool unreadOnly) =>
       state = state.copyWith(filterUnreadOnly: unreadOnly);
+
+  Future<bool> sendTestNotification() async {
+    final sent = await _ref
+        .read(localNotificationServiceProvider)
+        .sendTestNotification(state.prefs);
+    await addInAppAndNotify(
+      id: 'test_${DateTime.now().millisecondsSinceEpoch}',
+      category: NotificationCategory.academicUpdates,
+      title: 'Test Academic Reminder',
+      body:
+          'Smart notifications active (${state.prefs.classReminderMinutes} min class lead, IST briefing ${state.prefs.dailyBriefingTime}).',
+      targetView: 'settings',
+      fireOsNotification: false,
+    );
+    return sent;
+  }
 }
 
 final notificationsControllerProvider =

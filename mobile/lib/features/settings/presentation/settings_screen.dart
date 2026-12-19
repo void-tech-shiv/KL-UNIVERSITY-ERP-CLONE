@@ -41,6 +41,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     super.dispose();
   }
 
+  Future<String?> _pickClockTime(String currentHhMm) async {
+    final parts = currentHhMm.split(':');
+    final initial = TimeOfDay(
+      hour: parts.length == 2 ? (int.tryParse(parts[0]) ?? 7) : 7,
+      minute: parts.length == 2 ? (int.tryParse(parts[1]) ?? 30) : 30,
+    );
+    final picked = await showTimePicker(context: context, initialTime: initial);
+    if (picked == null) return null;
+    final hh = picked.hour.toString().padLeft(2, '0');
+    final mm = picked.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+
   Future<void> _launchUpdateUrl(String url) async {
     if (!AppUpdateEvaluation.isApprovedDownloadUrl(url)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -63,6 +76,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     final notifState = ref.watch(notificationsControllerProvider);
     final notifCtrl = ref.read(notificationsControllerProvider.notifier);
     final updateEval = ref.watch(updateControllerProvider);
+    final rememberLogin = ref.watch(rememberLoginProvider).valueOrNull ?? true;
 
     if (!_seeded) {
       _seeded = true;
@@ -128,6 +142,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 ),
               ),
               const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Remember Login (University ID)'),
+                subtitle: const Text(
+                  'Keep active encrypted sessions across restarts and prefill University ID only',
+                ),
+                value: rememberLogin,
+                onChanged: (v) =>
+                    ref.read(authControllerProvider.notifier).setRememberLogin(v),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Show CGPA on Launch'),
@@ -241,6 +265,61 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                         )
                     : null,
               ),
+              if (notifState.prefs.masterEnabled && notifState.prefs.classReminders) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Class reminder lead time',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final mins in const [5, 10, 15, 30])
+                            ChoiceChip(
+                              label: Text('$mins min'),
+                              selected: notifState.prefs.classReminderMinutes == mins,
+                              onSelected: (_) => notifCtrl.updatePrefs(
+                                notifState.prefs.copyWith(classReminderMinutes: mins),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Daily Morning Briefing (IST)'),
+                subtitle: Text('Scheduled daily at ${notifState.prefs.dailyBriefingTime}'),
+                value: notifState.prefs.dailyBriefing,
+                onChanged: notifState.prefs.masterEnabled
+                    ? (v) => notifCtrl.updatePrefs(
+                          notifState.prefs.copyWith(dailyBriefing: v),
+                        )
+                    : null,
+              ),
+              if (notifState.prefs.masterEnabled && notifState.prefs.dailyBriefing)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await _pickClockTime(notifState.prefs.dailyBriefingTime);
+                      if (picked != null) {
+                        await notifCtrl.updatePrefs(
+                          notifState.prefs.copyWith(dailyBriefingTime: picked),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.schedule_rounded, size: 17),
+                    label: Text('Briefing Time: ${notifState.prefs.dailyBriefingTime}'),
+                  ),
+                ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Exam Reminders & Seating Alerts'),
@@ -263,6 +342,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                title: const Text('Fee & Academic Sync Alerts'),
+                value: notifState.prefs.feeReminders,
+                onChanged: notifState.prefs.masterEnabled
+                    ? (v) => notifCtrl.updatePrefs(
+                          notifState.prefs.copyWith(
+                            feeReminders: v,
+                            academicUpdates: v,
+                          ),
+                        )
+                    : null,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Notification Sound'),
+                value: notifState.prefs.sound,
+                onChanged: notifState.prefs.masterEnabled
+                    ? (v) => notifCtrl.updatePrefs(
+                          notifState.prefs.copyWith(sound: v),
+                        )
+                    : null,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Vibration'),
+                value: notifState.prefs.vibration,
+                onChanged: notifState.prefs.masterEnabled
+                    ? (v) => notifCtrl.updatePrefs(
+                          notifState.prefs.copyWith(vibration: v),
+                        )
+                    : null,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
                 title: const Text('Lock-Screen Privacy'),
                 subtitle: const Text('Hide grades, marks, IDs, and amounts on lock screen'),
                 value: notifState.prefs.lockScreenPrivacy,
@@ -272,10 +384,69 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Quiet Hours (10:30 PM – 07:00 AM IST)'),
+                title: Text(
+                  'Quiet Hours (${notifState.prefs.quietHoursStart} – ${notifState.prefs.quietHoursEnd} IST)',
+                ),
                 value: notifState.prefs.quietHoursEnabled,
                 onChanged: (v) => notifCtrl.updatePrefs(
                   notifState.prefs.copyWith(quietHoursEnabled: v),
+                ),
+              ),
+              if (notifState.prefs.quietHoursEnabled)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await _pickClockTime(notifState.prefs.quietHoursStart);
+                          if (picked != null) {
+                            await notifCtrl.updatePrefs(
+                              notifState.prefs.copyWith(quietHoursStart: picked),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.nightlight_round, size: 16),
+                        label: Text('Start: ${notifState.prefs.quietHoursStart}'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await _pickClockTime(notifState.prefs.quietHoursEnd);
+                          if (picked != null) {
+                            await notifCtrl.updatePrefs(
+                              notifState.prefs.copyWith(quietHoursEnd: picked),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.wb_sunny_outlined, size: 16),
+                        label: Text('End: ${notifState.prefs.quietHoursEnd}'),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: notifState.prefs.masterEnabled
+                      ? () async {
+                          final ok = await notifCtrl.sendTestNotification();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? 'Test notification sent and recorded in Notification Center'
+                                    : 'Enable Android notifications in Settings to see banner alerts',
+                              ),
+                            ),
+                          );
+                        }
+                      : null,
+                  icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                  label: const Text('Send Test Notification'),
                 ),
               ),
             ],

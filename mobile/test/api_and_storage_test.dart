@@ -7,9 +7,11 @@ import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:klattendly/core/config/app_config.dart';
+import 'package:klattendly/core/domain/ist_clock.dart';
 import 'package:klattendly/core/network/api_client.dart';
 import 'package:klattendly/core/network/session_cache.dart';
 import 'package:klattendly/core/storage/app_database.dart';
+import 'package:klattendly/core/storage/encrypted_cookie_storage.dart';
 import 'package:klattendly/core/storage/offline_cipher.dart';
 import 'package:klattendly/core/storage/secure_store.dart';
 
@@ -225,6 +227,86 @@ void main() {
       expect(prefs.nickname, 'Shiv');
       expect(prefs.showCgpa, true);
       expect(prefs.offlineLockEnabled, true);
+    });
+
+    test('EncryptedCookieStorage persists HttpOnly session cookies across client instances and wipes on logout', () async {
+      final rawBackend = InMemorySecureStorageBackend();
+      final store = SecureStore(backend: rawBackend);
+      final cipher = OfflineCipher(store);
+      final cookieStorage = EncryptedCookieStorage(store, cipher);
+
+      final adapter1 = _FakeHttpAdapter((opts) async {
+        return ResponseBody.fromString(
+          jsonEncode({'ok': true}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+            'set-cookie': [
+              'attendly_private_erp=sealed-secret-cookie; Path=/api; HttpOnly; Max-Age=1200',
+            ],
+          },
+        );
+      });
+
+      final client1 = AttendlyApiClient(
+        baseUrl: 'https://klattendly.codedev.co.in',
+        adapter: adapter1,
+        cookieStorage: cookieStorage,
+      );
+      await client1.ensureReady();
+      await client1.postJson('/api/erp/login', body: {'studentId': '2400030199'});
+
+      // Simulate cold app restart with a fresh AttendlyApiClient sharing EncryptedCookieStorage
+      final adapter2 = _FakeHttpAdapter((opts) async {
+        expect(opts.headers['cookie']?.toString(), contains('attendly_private_erp=sealed-secret-cookie'));
+        return ResponseBody.fromString(
+          jsonEncode({'active': true, 'studentId': '2400030199', 'csrfToken': 'csrf-restored'}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      });
+
+      final client2 = AttendlyApiClient(
+        baseUrl: 'https://klattendly.codedev.co.in',
+        adapter: adapter2,
+        cookieStorage: EncryptedCookieStorage(store, OfflineCipher(store)),
+      );
+      await client2.ensureReady();
+      final sessionRes = await client2.getJson('/api/erp/session');
+      expect(sessionRes['active'], true);
+      expect(sessionRes['studentId'], '2400030199');
+
+      await client2.clearSession();
+      final adapter3 = _FakeHttpAdapter((opts) async {
+        expect(opts.headers['cookie']?.toString() ?? '', isEmpty);
+        return ResponseBody.fromString(
+          jsonEncode({'active': false}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      });
+      final client3 = AttendlyApiClient(
+        baseUrl: 'https://klattendly.codedev.co.in',
+        adapter: adapter3,
+        cookieStorage: EncryptedCookieStorage(store, OfflineCipher(store)),
+      );
+      await client3.ensureReady();
+      final postLogout = await client3.getJson('/api/erp/session');
+      expect(postLogout['active'], false);
+    });
+
+    test('IstClock prefers current IST academic year instead of oldest option in ERP select', () {
+      final years = ['2019-2020', '2024-2025', '2025-2026', '2026-2027'];
+      final sems = ['Odd Sem', 'Even Sem', 'Summer Term'];
+      final dec2026Ms = DateTime.utc(2026, 12, 19, 10, 0).millisecondsSinceEpoch;
+      final yrIdx = IstClock.resolvePreferredAcademicYearIndex(years, dec2026Ms);
+      final semIdx = IstClock.resolvePreferredSemesterIndex(sems, dec2026Ms);
+      expect(years[yrIdx], '2026-2027');
+      expect(sems[semIdx], 'Odd Sem');
     });
   });
 }

@@ -108,6 +108,7 @@ class EmptyStateView extends StatelessWidget {
     required this.subtitle,
     this.iconColor,
     this.iconBg,
+    this.action,
   });
 
   final IconData icon;
@@ -115,6 +116,7 @@ class EmptyStateView extends StatelessWidget {
   final String subtitle;
   final Color? iconColor;
   final Color? iconBg;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -148,6 +150,10 @@ class EmptyStateView extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodySmall,
                 textAlign: TextAlign.center,
               ),
+              if (action != null) ...[
+                const SizedBox(height: 12),
+                action!,
+              ],
             ],
           ),
         ),
