@@ -3,6 +3,8 @@ name: Cloudflare compatibility check
 on:
   push:
     branches: [main, 'android/liquid-glass']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
