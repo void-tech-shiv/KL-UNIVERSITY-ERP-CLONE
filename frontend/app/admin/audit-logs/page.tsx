@@ -15,17 +15,20 @@ type AuditRow = {
 function AuditContent({ session }: { session: AdminSessionClientState }) {
   const [logs, setLogs] = useState<AuditRow[]>([]);
 
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+
   useEffect(() => {
+    setLoadState('loading');
     void fetch('/api/admin/audit-logs', { credentials: 'same-origin', cache: 'no-store' })
-      .then((r) => r.json())
-      .then((d: { logs?: AuditRow[] }) => setLogs(d.logs || []))
-      .catch(() => {});
+      .then((r) => { if (!r.ok) throw new Error('Request failed.'); return r.json(); })
+      .then((d: { logs?: AuditRow[]; configured?: boolean }) => { if (d.configured === false) throw new Error('MongoDB unavailable.'); setLogs(d.logs || []); setLoadState('ready'); })
+      .catch(() => setLoadState('error'));
   }, [session.adminId]);
 
   return (
     <section className="at-panel">
       <h2>Administrator Audit Trail</h2>
-      {logs.length === 0 ? (
+      {loadState !== 'ready' ? (<p role="status">{loadState === 'loading' ? 'Loading…' : 'MongoDB unavailable; audit logs cannot be verified.'}</p>) : logs.length === 0 ? (
         <p>No audit log entries recorded yet.</p>
       ) : (
         <div className="at-pay-table-wrap">

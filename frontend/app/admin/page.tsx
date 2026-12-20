@@ -5,6 +5,7 @@ import { AdminShell, type AdminSessionClientState } from '../../components/admin
 
 type OverviewData = {
   configured: boolean;
+  databaseStatus?: 'connected' | 'missing_mongodb_uri' | 'missing_service_secret' | 'unavailable';
   usersCount: number;
   syncedSettingsCount: number;
   activeAdsCount: number;
@@ -32,26 +33,25 @@ function OverviewContent({ session }: { session: AdminSessionClientState }) {
     <div className="at-admin-grid">
       {!data.configured && (
         <div className="at-message" role="status">
-          Cloudflare D1 binding <code>DB</code> is not attached in this runtime. Default local
-          safe feature flags are active until migrations are applied.
+          {data.databaseStatus === 'missing_mongodb_uri' ? 'MongoDB Atlas connection secret (MONGODB_URI) is not configured.' : data.databaseStatus === 'missing_service_secret' ? 'Legacy backend service authentication is not configured.' : 'MongoDB service is unavailable. Check Atlas network access, database credentials and Worker connectivity.'} Safe fallback flags are active; cloud counters cannot be verified.
         </div>
       )}
       <div className="at-admin-stats">
         <div className="at-panel at-admin-stat">
           <span>Anonymized Users</span>
-          <strong>{data.usersCount}</strong>
+          <strong>{data.configured ? data.usersCount : '—'}</strong>
         </div>
         <div className="at-panel at-admin-stat">
           <span>Synced Settings</span>
-          <strong>{data.syncedSettingsCount}</strong>
+          <strong>{data.configured ? data.syncedSettingsCount : '—'}</strong>
         </div>
         <div className="at-panel at-admin-stat">
           <span>Active Ads</span>
-          <strong>{data.activeAdsCount}</strong>
+          <strong>{data.configured ? data.activeAdsCount : '—'}</strong>
         </div>
         <div className="at-panel at-admin-stat">
           <span>Push Consented Devices</span>
-          <strong>{data.registeredPushDevicesCount}</strong>
+          <strong>{data.configured ? data.registeredPushDevicesCount : '—'}</strong>
         </div>
       </div>
 
@@ -59,8 +59,8 @@ function OverviewContent({ session }: { session: AdminSessionClientState }) {
         <h2>Cloud Services Status</h2>
         <ul className="at-admin-kv-list">
           <li>
-            <span>Cloudflare D1 Database</span>
-            <strong>{data.configured ? 'Connected' : 'Pending binding'}</strong>
+            <span>MongoDB Atlas</span>
+            <strong>{data.configured ? 'Connected' : 'Unavailable / not configured'}</strong>
           </li>
           <li>
             <span>FCM Push Delivery</span>
@@ -84,7 +84,7 @@ export default function AdminOverviewPage() {
   return (
     <AdminShell
       title="Admin Overview"
-      subtitle="Cloudflare D1 database health, synchronized preferences, and remote toggles.">
+      subtitle="MongoDB database health, synchronized preferences, and remote toggles.">
       {(session) => <OverviewContent session={session} />}
     </AdminShell>
   );
