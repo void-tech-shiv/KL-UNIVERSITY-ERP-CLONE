@@ -25,6 +25,8 @@ export interface R2BucketLike {
 
 export interface CloudEnvBindings {
   ADS_R2?: R2BucketLike;
+  MONGODB_URI?: string;
+  MONGODB_DATABASE?: string;
   APP_ENV?: string;
   API_BACKEND_URL?: string;
   BACKEND_INTERNAL_SECRET?: string;
@@ -146,3 +148,4 @@ export declare function setMongoRepoForTest(repo: MongoV8RepositoryLike | null):
 export declare function getCloudBindings(): Promise<CloudEnvBindings>;
 export declare function getAdsBucket(): Promise<R2BucketLike | null>;
 export declare function getMongoRepository(): Promise<MongoV8RepositoryLike | null>;
+

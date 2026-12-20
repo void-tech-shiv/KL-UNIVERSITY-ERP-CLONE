@@ -14,11 +14,12 @@ const FLAG_DESCRIPTIONS: Record<FeatureFlagKey, string> = {
   internal_marks_beta: 'Internal Marks BETA visibility and status badge.',
   advertisements: 'Sponsored advertisement slots across Web and Android (Default: false).',
   admin_announcements: 'Centralized KLAttendly administrator announcements in Notification Center.',
-  cloud_settings_sync: 'Cross-device low-sensitivity student preference synchronization via D1.',
+  cloud_settings_sync: 'Cross-device low-sensitivity student preference synchronization via MongoDB.',
   maintenance_mode: 'Displays a maintenance notice banner across student clients without blocking admin access.',
 };
 
 function FeaturesContent({ session }: { session: AdminSessionClientState }) {
+  const [configured, setConfigured] = useState(false);
   const [flags, setFlags] = useState<FeatureFlagsMap | null>(null);
   const [configs, setConfigs] = useState<FeatureFlagConfigsMap | null>(null);
   const [maintenanceMsg, setMaintenanceMsg] = useState('');
@@ -33,7 +34,10 @@ function FeaturesContent({ session }: { session: AdminSessionClientState }) {
     const json = (await res.json()) as {
       flags: FeatureFlagsMap;
       configs: FeatureFlagConfigsMap;
+      configured?: boolean;
     };
+    if (!res.ok || !json.flags) throw new Error('Unable to load feature flags.');
+    setConfigured(json.configured === true);
     setFlags(json.flags);
     setConfigs(json.configs);
     if (typeof json.configs?.maintenance_mode?.message === 'string') {
@@ -42,7 +46,7 @@ function FeaturesContent({ session }: { session: AdminSessionClientState }) {
   }, []);
 
   useEffect(() => {
-    void load();
+    void load().catch(() => setError('Unable to load feature flags.'));
   }, [load]);
 
   async function toggleFlag(key: FeatureFlagKey, nextEnabled: boolean) {
@@ -70,12 +74,13 @@ function FeaturesContent({ session }: { session: AdminSessionClientState }) {
     await load();
   }
 
-  if (!flags) return <div className="at-panel">Loading feature flags…</div>;
+  if (!flags) return <div className="at-panel">{error || 'Loading feature flags…'}</div>;
 
   return (
     <div className="at-admin-grid">
       {error && <div className="at-message at-message-error">{error}</div>}
       {statusMsg && <div className="at-settings-success">{statusMsg}</div>}
+      {!configured && <div className="at-message at-message-error" role="status">MongoDB unavailable. Showing safe fallback flags; changes are disabled.</div>}
       <section className="at-panel">
         <h2>Remote Feature Toggles</h2>
         <div className="at-admin-flag-list">
@@ -98,6 +103,7 @@ function FeaturesContent({ session }: { session: AdminSessionClientState }) {
                 </div>
                 <button
                   type="button"
+                  disabled={!configured}
                   role="switch"
                   aria-checked={enabled}
                   className={'at-settings-toggle ' + (enabled ? 'enabled' : '')}
@@ -117,7 +123,7 @@ export default function AdminFeaturesPage() {
   return (
     <AdminShell
       title="Feature Management"
-      subtitle="Control web, mobile, and server-enforced features dynamically via D1.">
+      subtitle="Control web, mobile, and server-enforced features dynamically via MongoDB.">
       {(session) => <FeaturesContent session={session} />}
     </AdminShell>
   );
