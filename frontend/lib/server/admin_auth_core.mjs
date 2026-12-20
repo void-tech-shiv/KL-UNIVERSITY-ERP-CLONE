@@ -67,11 +67,13 @@ export function verifyTotpCode(adminId, secretBase32, suppliedCode, nowMs = Date
 export function hashAdminPassword(password, saltHex) {
   const salt = saltHex || randomBytes(16).toString('hex');
   const derived = scryptSync(password, salt, 32).toString('hex');
-  return `scrypt$${salt}$${derived}`;
+  return `scrypt:${salt}:${derived}`;
 }
 
 export function verifyAdminPassword(password, storedHash) {
-  const parts = String(storedHash || '').split('$');
+  const raw = String(storedHash || '');
+  const sep = raw.startsWith('scrypt:') ? ':' : '$';
+  const parts = raw.split(sep);
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   const [, salt, expectedHex] = parts;
   if (!salt || !/^[a-f0-9]{64}$/i.test(expectedHex)) return false;

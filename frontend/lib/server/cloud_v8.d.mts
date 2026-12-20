@@ -10,7 +10,7 @@ import type {
   FeatureFlagsMap,
   TargetPlatform,
 } from '../cloud_v8_core.mjs';
-import type { D1DatabaseLike } from './cloudflare_db.mjs';
+import type { MongoV8RepositoryLike } from './mongodb_backend.mjs';
 
 export declare class CloudConfigUnavailableError extends Error {
   status: number;
@@ -68,10 +68,6 @@ export type AuditLogRecord = {
 
 export declare function resetCloudV8CachesForTest(): void;
 export declare function deriveOpaqueUserId(studentId: string): Promise<string>;
-export declare function ensureUserRecord(
-  db: D1DatabaseLike,
-  studentId: string,
-): Promise<{ userId: string; accountStatus: string }>;
 export declare function getEffectiveFeatureFlags(options?: { forceRefresh?: boolean }): Promise<{
   flags: FeatureFlagsMap;
   configs: FeatureFlagConfigsMap;
@@ -176,7 +172,10 @@ export declare function queueAnalyticsDelta(
 ): void;
 export declare function flushAnalyticsIfDue(force?: boolean): Promise<void>;
 export declare function writeAdminAuditLog(
-  db: D1DatabaseLike,
+  entry: { adminId: string; action: string; resourceType: string; resourceId: string },
+): Promise<void>;
+export declare function writeAdminAuditLog(
+  repo: MongoV8RepositoryLike,
   entry: { adminId: string; action: string; resourceType: string; resourceId: string },
 ): Promise<void>;
 export declare function getAdminOverviewSnapshot(): Promise<{

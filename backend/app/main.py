@@ -1,4 +1,5 @@
 """Safe local demo API. Live ERP credential collection is strictly disabled."""
+from contextlib import asynccontextmanager
 import os
 from urllib.parse import urlsplit
 
@@ -7,7 +8,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .calculator import CalculationRequest, calculate
 from .demo_sessions import DemoSessions, DemoRateLimited, DemoCapacityReached
+from .mongo_client import close_mongo_client, ping_mongodb
 from .profile_service import get_profile_courses, get_profile_discipline, get_profile_overview
+from .v8_router import router as v8_router
 
 DEV_ORIGINS = {
     "http://localhost:3000", "http://127.0.0.1:3000",
@@ -22,9 +25,16 @@ APP_ORIGINS = {
 COOKIE_NAME = "attendly_demo_session"
 COOKIE_MAX_AGE = 3600
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    yield
+    close_mongo_client()
+
+
 app = FastAPI(
     title="KL LTPS Attendance API", version="0.2.0",
     docs_url="/api/docs", openapi_url="/api/openapi.json",
+    lifespan=_lifespan,
 )
 app.add_middleware(
     CORSMiddleware,
@@ -34,6 +44,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-Attendly-CSRF", "X-Attendly-Demo"],
 )
 app.state.demo_sessions = DemoSessions(ttl_seconds=COOKIE_MAX_AGE)
+app.include_router(v8_router)
 
 # These are intentionally fictitious demonstration records.
 SAMPLE_COURSES = [
@@ -48,7 +59,7 @@ SAMPLE_COURSES = [
 @app.middleware("http")
 async def prevent_sensitive_response_caching(request: Request, call_next):
     result = await call_next(request)
-    if request.url.path.startswith(("/api/demo/", "/api/auth/", "/api/attendance", "/api/profile")):
+    if request.url.path.startswith(("/api/demo/", "/api/auth/", "/api/attendance", "/api/profile", "/internal/v8/")):
         result.headers["Cache-Control"] = "no-store"
         result.headers["Pragma"] = "no-cache"
         result.headers["X-Content-Type-Options"] = "nosniff"
@@ -82,7 +93,7 @@ def demo_data() -> dict:
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "database": ping_mongodb()}
 
 
 @app.get("/api/integration/status")
