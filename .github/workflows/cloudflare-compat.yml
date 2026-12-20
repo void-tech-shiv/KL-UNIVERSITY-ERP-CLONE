@@ -24,5 +24,7 @@ jobs:
         run: npx --yes vinext check
       - name: Initialize Cloudflare adapter without replacing Next.js
         run: npx --yes vinext init --platform=cloudflare --name attendly-cloudflare-preview --cdn-cache=none --data-cache=none --image-optimization=none
+      - name: Apply V8 Worker configuration
+        run: node scripts/prepare-cloudflare-config.mjs
       - name: Build Cloudflare Worker bundle
         run: npm run build:vinext
