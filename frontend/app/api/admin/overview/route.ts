@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
     {
       ...overview,
       databaseEngine: 'mongodb',
-      databaseStatus: overview.configured ? 'connected' : !String(bindings.API_BACKEND_URL || '').trim() ? 'missing_backend_url' : String(bindings.BACKEND_INTERNAL_SECRET || '').trim().length < 16 ? 'missing_service_secret' : 'unavailable',
+      databaseStatus: overview.configured ? 'connected' : String(bindings.MONGODB_URI || '').trim() ? 'unavailable' : !String(bindings.API_BACKEND_URL || '').trim() ? 'missing_mongodb_uri' : String(bindings.BACKEND_INTERNAL_SECRET || '').trim().length < 16 ? 'missing_service_secret' : 'unavailable',
       featureFlags: flagsRes.flags,
       fcmConfigured,
       pushDeliveryStatus: fcmConfigured ? 'ready' : 'pending_configuration',
