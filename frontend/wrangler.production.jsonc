@@ -7,14 +7,6 @@
     "APP_ENV": "production",
     "ERP_PRIVATE_TEST_ENABLED": "1"
   },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "klattendly-db-production",
-      "database_id": "REPLACE_WITH_PRODUCTION_D1_DATABASE_ID",
-      "migrations_dir": "migrations"
-    }
-  ],
   "r2_buckets": [
     {
       "binding": "ADS_R2",

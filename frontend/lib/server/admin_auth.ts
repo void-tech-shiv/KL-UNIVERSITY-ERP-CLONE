@@ -6,7 +6,7 @@ import {
 } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
-import { getCloudBindings, getCloudDb } from './cloudflare_db.mjs';
+import { getCloudBindings, getMongoRepository } from './mongodb_backend.mjs';
 import { writeAdminAuditLog } from './cloud_v8.mjs';
 import {
   checkAdminRateLimit,
@@ -53,7 +53,10 @@ async function getConfiguredAdminAccounts(): Promise<AdminAccountConfig[] | null
   const raw = (bindings.ADMIN_ACCOUNTS_JSON || process.env.ADMIN_ACCOUNTS_JSON || '').trim();
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw);
+    const decoded = raw.startsWith('base64:')
+      ? Buffer.from(raw.slice(7).trim(), 'base64').toString('utf8')
+      : raw;
+    const parsed = JSON.parse(decoded);
     if (!Array.isArray(parsed) || parsed.length === 0) return null;
     const valid: AdminAccountConfig[] = [];
     for (const item of parsed) {
@@ -65,7 +68,7 @@ async function getConfiguredAdminAccounts(): Promise<AdminAccountConfig[] | null
         typeof item.totpSecret === 'string' &&
         item.id.trim() &&
         item.email.trim() &&
-        item.passwordHash.startsWith('scrypt$') &&
+        (item.passwordHash.startsWith('scrypt:') || item.passwordHash.startsWith('scrypt$')) &&
         item.totpSecret.trim().length >= 16
       ) {
         valid.push({
@@ -258,9 +261,9 @@ export async function verifyAdminMfaStep(
   };
   await setAdminSessionCookie(active);
 
-  const db = await getCloudDb();
-  if (db) {
-    await writeAdminAuditLog(db, {
+  const repo = await getMongoRepository();
+  if (repo) {
+    await writeAdminAuditLog(repo, {
       adminId: account.id,
       action: 'ADMIN_MFA_LOGIN',
       resourceType: 'admin_session',

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAdsBucket } from '../../../../../lib/server/cloudflare_db.mjs';
+import { getAdsBucket } from '../../../../../lib/server/mongodb_backend.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

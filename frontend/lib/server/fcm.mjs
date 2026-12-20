@@ -1,5 +1,5 @@
 import { createSign } from 'node:crypto';
-import { getCloudBindings, getCloudDb } from './cloudflare_db.mjs';
+import { getCloudBindings, getMongoRepository } from './mongodb_backend.mjs';
 
 async function readFcmConfig() {
   const bindings = await getCloudBindings();
@@ -71,18 +71,12 @@ export async function dispatchAnnouncementPushIfConfigured(input) {
   if (input.targetPlatform === 'web') {
     return { configured: true, deliveryStatus: 'skipped_no_tokens', targetCount: 0, sentCount: 0, failedCount: 0 };
   }
-  const db = await getCloudDb();
-  if (!db) {
+  const repo = await getMongoRepository();
+  if (!repo) {
     return { configured: true, deliveryStatus: 'pending_configuration', targetCount: 0, sentCount: 0, failedCount: 0 };
   }
 
-  const rows = await db
-    .prepare("SELECT push_token, platform FROM devices WHERE push_consent = 1 AND push_token <> ''")
-    .bind('android')
-    .all();
-  const tokens = Array.from(
-    new Set(rows.results.filter((r) => r.platform === 'android' && r.push_token).map((r) => r.push_token)),
-  );
+  const tokens = await repo.listAndroidPushTokens();
   if (tokens.length === 0) {
     return { configured: true, deliveryStatus: 'skipped_no_tokens', targetCount: 0, sentCount: 0, failedCount: 0 };
   }

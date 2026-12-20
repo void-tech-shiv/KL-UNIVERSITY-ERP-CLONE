@@ -10,10 +10,11 @@ import {
   validateAdImageBytes,
 } from '../lib/cloud_v8_core.mjs';
 import {
-  InMemoryD1Database,
+  InMemoryMongoRepository,
   InMemoryR2Bucket,
   setCloudBindingsForTest,
-} from '../lib/server/cloudflare_db.mjs';
+  setMongoRepoForTest,
+} from '../lib/server/mongodb_backend.mjs';
 import {
   createAdminNotification,
   createAdvertisement,
@@ -50,28 +51,30 @@ import { dispatchAnnouncementPushIfConfigured } from '../lib/server/fcm.mjs';
 const TEST_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 function setupMockCloud() {
-  const db = new InMemoryD1Database(true);
+  const repo = new InMemoryMongoRepository(true);
   const r2 = new InMemoryR2Bucket();
   resetCloudV8CachesForTest();
   resetAdminAuthGuardsForTest();
+  setMongoRepoForTest(repo);
   setCloudBindingsForTest({
-    DB: db,
     ADS_R2: r2,
     APP_ENV: 'staging',
     ERP_SESSION_SECRET: TEST_SECRET,
     ADMIN_SESSION_SECRET: TEST_SECRET,
   });
-  return { db, r2 };
+  return { repo, r2 };
 }
 
-test('SQL migration & rollback define all 9 tables, constraints, indexes, and initial flags', () => {
-  const upSql = readFileSync(new URL('../migrations/0001_v8_initial.sql', import.meta.url), 'utf8');
-  const downSql = readFileSync(
-    new URL('../migrations/rollback/0001_v8_initial.down.sql', import.meta.url),
-    'utf8',
-  );
+test('Wrangler configs use R2 only (D1 removed) and V8 MongoDB schema matches collections', () => {
+  const stagingCfg = readFileSync(new URL('../wrangler.staging.jsonc', import.meta.url), 'utf8');
+  const prodCfg = readFileSync(new URL('../wrangler.production.jsonc', import.meta.url), 'utf8');
+  assert.doesNotMatch(stagingCfg, /d1_databases/);
+  assert.doesNotMatch(prodCfg, /d1_databases/);
+  assert.match(stagingCfg, /ADS_R2/);
+  assert.match(prodCfg, /ADS_R2/);
 
-  for (const table of [
+  const schemaPy = readFileSync(new URL('../../backend/app/mongo_schema.py', import.meta.url), 'utf8');
+  for (const col of [
     'users',
     'student_settings',
     'advertisements',
@@ -82,18 +85,14 @@ test('SQL migration & rollback define all 9 tables, constraints, indexes, and in
     'daily_analytics',
     'admin_audit_logs',
   ]) {
-    assert.match(upSql, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`));
-    assert.match(downSql, new RegExp(`DROP TABLE IF EXISTS ${table};`));
+    assert.match(schemaPy, new RegExp(`"${col}"`));
   }
-  // Never store ERP passwords, cookies, marks, or fee balances in table columns
-  const ddlOnly = upSql.replace(/--.*$/gm, '');
-  assert.doesNotMatch(ddlOnly, /\b(erp_password|password_hash|erp_cookie|marks_obtained|due_payment|receipt_no)\b/i);
-  assert.match(upSql, /\('hostel_outpass', 0,/);
-  assert.match(upSql, /\('advertisements', 0,/);
+  assert.match(schemaPy, /\("hostel_outpass", False,/);
+  assert.match(schemaPy, /\("advertisements", False,/);
 });
 
 test('Cloud settings sync enforces account isolation, versioned conflict resolution, reset, and deletion', async () => {
-  const { db } = setupMockCloud();
+  const { repo } = setupMockCloud();
 
   // Derived user identifier never contains plaintext student ID
   const opaqueA = await deriveOpaqueUserId('2400030199');
@@ -158,9 +157,10 @@ test('Cloud settings sync enforces account isolation, versioned conflict resolut
   const afterDel = await getStudentCloudSettings('2400030199');
   assert.equal(afterDel.exists, false);
 
-  // Check D1 user table stored zero plaintext IDs
-  const usersRows = db.tables.get('users') || [];
+  // Check MongoDB users collection stored zero plaintext IDs
+  const usersRows = repo.collections.users || [];
   assert.equal(JSON.stringify(usersRows).includes('2400030199'), false);
+  setMongoRepoForTest(null);
   setCloudBindingsForTest(null);
 });
 
@@ -363,11 +363,13 @@ test('Centralized announcements, cross-device read sync, device push isolation, 
   const audit = await listAdminAuditLogs(1, 50);
   assert.ok(audit.logs.length >= 3);
 
+  setMongoRepoForTest(null);
   setCloudBindingsForTest(null);
 });
 
-test('Safe feature flag defaults hold when D1 is unavailable and staging benchmark measures throughput cleanly', async () => {
-  // Without D1 configured, safe local defaults preserve hostel_outpass = false & advertisements = false
+test('Safe feature flag defaults hold when MongoDB is unavailable and staging benchmark measures throughput cleanly', async () => {
+  // Without MongoDB backend configured, safe local defaults preserve hostel_outpass = false & advertisements = false
+  setMongoRepoForTest(null);
   setCloudBindingsForTest({ APP_ENV: 'staging' });
   resetCloudV8CachesForTest();
   const unconfiguredFlags = await getEffectiveFeatureFlags({ forceRefresh: true });
@@ -375,8 +377,8 @@ test('Safe feature flag defaults hold when D1 is unavailable and staging benchma
   assert.deepEqual(unconfiguredFlags.flags, DEFAULT_FEATURE_FLAGS);
   assert.equal(unconfiguredFlags.flags.hostel_outpass, false);
 
-  // Controlled staging benchmark with 3,000 simulated read/write operations against mocked D1
-  const { db } = setupMockCloud();
+  // Controlled staging benchmark with 3,000 simulated read/write operations against mocked MongoDB repo
+  const { repo } = setupMockCloud();
   await updateFeatureFlag({ key: 'advertisements', enabled: true, adminId: 'bench-admin' });
   await createAdvertisement(
     {
@@ -390,11 +392,16 @@ test('Safe feature flag defaults hold when D1 is unavailable and staging benchma
     'bench-admin',
   );
 
-  const origPrepare = db.prepare.bind(db);
   let dbQueries = 0;
-  db.prepare = (sql) => {
+  const origFlags = repo.getFeatureFlags.bind(repo);
+  const origAds = repo.listPublicAds.bind(repo);
+  repo.getFeatureFlags = async () => {
     dbQueries += 1;
-    return origPrepare(sql);
+    return origFlags();
+  };
+  repo.listPublicAds = async (opts) => {
+    dbQueries += 1;
+    return origAds(opts);
   };
 
   const samples = [];
@@ -422,10 +429,10 @@ test('Safe feature flag defaults hold when D1 is unavailable and staging benchma
   const overview = await getAdminOverviewSnapshot();
 
   console.log(
-    `[v8-staging-bench] reqs=${totalRequests} elapsedMs=${elapsedMs.toFixed(2)} rps=${rps} p50=${p50.toFixed(4)}ms p95=${p95.toFixed(4)}ms p99=${p99.toFixed(4)}ms dbQueries=${dbQueries}`,
+    `[v8.1-edge-bench] reqs=${totalRequests} elapsedMs=${elapsedMs.toFixed(2)} rps=${rps} p50=${p50.toFixed(4)}ms p95=${p95.toFixed(4)}ms p99=${p99.toFixed(4)}ms dbQueries=${dbQueries}`,
   );
 
-  assert.ok(dbQueries < 30, `Expected aggressive cache reuse (<30 DB queries for 3000 reqs), saw ${dbQueries}`);
+  assert.ok(dbQueries < 30, `Expected aggressive cache reuse (<30 Mongo queries for 3000 reqs), saw ${dbQueries}`);
   assert.ok(p95 < 5, `Expected sub-5ms cached p95 latency, saw ${p95.toFixed(3)}ms`);
   assert.equal(overview.analytics[0].advertisementImpressions, 300);
 
@@ -440,5 +447,6 @@ test('Safe feature flag defaults hold when D1 is unavailable and staging benchma
   assert.equal(safeSettings.attendanceTarget, 99);
   assert.equal(safeSettings.theme, 'system');
 
+  setMongoRepoForTest(null);
   setCloudBindingsForTest(null);
 });

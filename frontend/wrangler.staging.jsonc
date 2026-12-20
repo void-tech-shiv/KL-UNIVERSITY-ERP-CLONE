@@ -8,14 +8,6 @@
     "ERP_PRIVATE_TEST_ENABLED": "1",
     "CLOUD_ALLOW_LOCAL_HTTP_ADS": "0"
   },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "klattendly-db-staging",
-      "database_id": "REPLACE_WITH_STAGING_D1_DATABASE_ID",
-      "migrations_dir": "migrations"
-    }
-  ],
   "r2_buckets": [
     {
       "binding": "ADS_R2",
