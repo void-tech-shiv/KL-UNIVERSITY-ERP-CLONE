@@ -5,7 +5,7 @@ import { AdminShell, type AdminSessionClientState } from '../../components/admin
 
 type OverviewData = {
   configured: boolean;
-  databaseStatus?: 'connected' | 'missing_backend_url' | 'missing_service_secret' | 'unavailable';
+  databaseStatus?: 'connected' | 'missing_mongodb_uri' | 'missing_service_secret' | 'unavailable';
   usersCount: number;
   syncedSettingsCount: number;
   activeAdsCount: number;
@@ -33,7 +33,7 @@ function OverviewContent({ session }: { session: AdminSessionClientState }) {
     <div className="at-admin-grid">
       {!data.configured && (
         <div className="at-message" role="status">
-          {data.databaseStatus === 'missing_backend_url' ? 'MongoDB FastAPI service URL (API_BACKEND_URL) is not configured.' : data.databaseStatus === 'missing_service_secret' ? 'Backend service authentication is not configured.' : 'MongoDB service is unavailable. Check backend health, service authentication and database connectivity.'} Safe fallback flags are active; cloud counters cannot be verified.
+          {data.databaseStatus === 'missing_mongodb_uri' ? 'MongoDB Atlas connection secret (MONGODB_URI) is not configured.' : data.databaseStatus === 'missing_service_secret' ? 'Legacy backend service authentication is not configured.' : 'MongoDB service is unavailable. Check Atlas network access, database credentials and Worker connectivity.'} Safe fallback flags are active; cloud counters cannot be verified.
         </div>
       )}
       <div className="at-admin-stats">
@@ -59,7 +59,7 @@ function OverviewContent({ session }: { session: AdminSessionClientState }) {
         <h2>Cloud Services Status</h2>
         <ul className="at-admin-kv-list">
           <li>
-            <span>MongoDB Atlas (FastAPI)</span>
+            <span>MongoDB Atlas</span>
             <strong>{data.configured ? 'Connected' : 'Unavailable / not configured'}</strong>
           </li>
           <li>
