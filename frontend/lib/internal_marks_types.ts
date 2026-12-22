@@ -42,8 +42,10 @@ export type AssessmentDetailView = {
   weightageRaw?: string | null;
   remarks?: string | null;
   questions: AssessmentQuestionMark[];
+  isProvisional?: boolean;
   metadata?: Array<{ label: string; value: string }>;
   statusMessage?: string | null;
+  errorCode?: string | null;
 };
 
 export type EvaluationComponent = {
@@ -53,6 +55,7 @@ export type EvaluationComponent = {
   courseOutcome?: string | null;
   obtainedMarks: number | null;
   maximumMarks: number | null;
+  isProvisional?: boolean;
   weightage?: number | null;
   weightageRaw?: string | null;
   remarks?: string | null;
@@ -61,6 +64,7 @@ export type EvaluationComponent = {
   hasDetailLink?: boolean;
   detailToken?: string | null;
   detailStatus?: AssessmentComponentDetailStatus;
+  detailErrorCode?: string | null;
   detail?: AssessmentDetailView | null;
 };
 
@@ -112,12 +116,29 @@ export type CourseMarksMetrics = {
   publishedCount: number;
   unpublishedCount: number;
   unavailableCount?: number;
+  provisionalCount?: number;
+  visibleScoresCount?: number;
   scoredCount: number;
   obtainedTotal: number | null;
   maximumTotal: number | null;
   percentage: number | null;
   hasMissingMaxMarks: boolean;
   isFullyPublished: boolean;
+};
+
+export type InternalMarksDiagnostics = {
+  coursesDiscovered: number;
+  componentsDiscovered: number;
+  clickableTriggersFound: number;
+  validLinksExtracted: number;
+  rejectedLinksCount: number;
+  tokensGenerated: number;
+  requestedYear?: string;
+  requestedSemester?: string;
+  returnedYear?: string;
+  returnedSemester?: string;
+  semesterMismatch?: boolean;
+  reasonCodes: string[];
 };
 
 export type InternalMarksResponse = {
@@ -133,6 +154,7 @@ export type InternalMarksResponse = {
   hasPublicationStatuses: boolean;
   courses: InternalMarksCourse[];
   summary: InternalMarksSummary;
+  diagnostics?: InternalMarksDiagnostics;
 };
 
 export type InternalMarksFilterState = {

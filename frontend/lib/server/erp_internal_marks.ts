@@ -115,7 +115,7 @@ export function safeInternalMarksDetailPathFromUrl(rawUrl: string): string | nul
       return null;
     }
     const path = `${parsed.pathname}${parsed.search}`;
-    return path.length <= 600 ? path : null;
+    return path.length <= 2048 ? path : null;
   } catch {
     return null;
   }
@@ -178,7 +178,7 @@ export function openInternalMarksDetailToken(
   path: string;
 } | null {
   const key = detailSecret(secretHexOverride);
-  if (!key || !token || token.length < 30 || token.length > 2400) return null;
+  if (!key || !token || token.length < 30 || token.length > 4096) return null;
   try {
     const bytes = Buffer.from(token, 'base64url');
     if (bytes.length < 30) return null;
@@ -400,35 +400,54 @@ function extractInlineModalId(
   return null;
 }
 
+type InternalParserStats = {
+  clickableTriggersFound: number;
+  validLinksExtracted: number;
+  rejectedLinksCount: number;
+  tokensGenerated: number;
+  missingLinkCount: number;
+};
+
 function discoverComponentDetailPath(
   $: ReturnType<typeof load>,
   node: ReturnType<ReturnType<typeof load>>,
-): string | null {
+): { path: string | null; hadTrigger: boolean; rejected: boolean } {
+  const closestTrigger = node.closest('a, button, .crudjax3, .showModalButton, [data-url], [data-href], [data-remote], [onclick]');
   const candidates = [
+    ...(closestTrigger.length > 0 ? [closestTrigger] : []),
     node,
     ...node
-      .find('a, button, .showModalButton, [data-url], [data-href], [data-remote], [value], [onclick]')
+      .find('a, button, .crudjax3, .showModalButton, [data-url], [data-href], [data-remote], [value], [onclick]')
       .toArray()
       .map((el) => $(el)),
   ];
+  let hadTrigger = false;
+  let sawCandidateUrl = false;
   for (const el of candidates) {
+    if (el.is('a, button, .crudjax3, .showModalButton, [data-url], [data-href], [data-remote], [onclick]')) {
+      hadTrigger = true;
+    }
     for (const attr of ['href', 'data-url', 'data-href', 'data-link', 'data-remote', 'value']) {
       const raw = el.attr(attr);
       if (raw) {
+        hadTrigger = true;
+        sawCandidateUrl = true;
         const safe = safeInternalMarksDetailPathFromUrl(raw);
-        if (safe) return safe;
+        if (safe) return { path: safe, hadTrigger: true, rejected: false };
       }
     }
     const onclick = el.attr('onclick') || '';
     if (onclick) {
-      const match = onclick.match(/['"]((?:https:\/\/newerp\.kluniversity\.in)?\/index\.php\?[^'"]{6,450})['"]/i);
+      hadTrigger = true;
+      const match = onclick.match(/['"]((?:https:\/\/newerp\.kluniversity\.in)?\/index\.php\?[^'"]{6,1800})['"]/i);
       if (match && match[1]) {
+        sawCandidateUrl = true;
         const safe = safeInternalMarksDetailPathFromUrl(match[1]);
-        if (safe) return safe;
+        if (safe) return { path: safe, hadTrigger: true, rejected: false };
       }
     }
   }
-  return null;
+  return { path: null, hadTrigger, rejected: sawCandidateUrl };
 }
 
 function attachComponentDetailTrigger(
@@ -441,6 +460,7 @@ function attachComponentDetailTrigger(
     courseName: string;
     academicYear: string;
     semester: string;
+    stats?: InternalParserStats;
   },
 ): EvaluationComponent {
   // 1. Check inline modal already embedded in the parent HTML document (zero extra HTTP calls).
@@ -456,6 +476,10 @@ function attachComponentDetailTrigger(
         semester: meta.semester,
       });
       if (parsed.matched && parsed.detail) {
+        if (meta.stats) {
+          meta.stats.clickableTriggersFound += 1;
+          meta.stats.validLinksExtracted += 1;
+        }
         return mergeComponentWithDetail(
           { ...comp, hasDetailLink: false, detailToken: null },
           parsed.detail,
@@ -464,9 +488,14 @@ function attachComponentDetailTrigger(
     }
   }
 
-  // 2. Check explicit first-party ERP link discovered directly inside this component node.
-  const detailPath = discoverComponentDetailPath($, triggerNode);
-  if (detailPath) {
+  // 2. Check explicit first-party ERP link discovered directly inside or wrapping this component node.
+  const discovered = discoverComponentDetailPath($, triggerNode);
+  if (meta.stats) {
+    if (discovered.hadTrigger) meta.stats.clickableTriggersFound += 1;
+    if (discovered.rejected) meta.stats.rejectedLinksCount += 1;
+  }
+  if (discovered.path) {
+    if (meta.stats) meta.stats.validLinksExtracted += 1;
     const token = sealInternalMarksDetailToken({
       studentId: meta.studentId,
       courseCode: meta.courseCode,
@@ -474,8 +503,9 @@ function attachComponentDetailTrigger(
       componentName: comp.componentName,
       academicYear: meta.academicYear,
       semester: meta.semester,
-      path: detailPath,
+      path: discovered.path,
     });
+    if (token && meta.stats) meta.stats.tokensGenerated += 1;
     return {
       ...comp,
       hasDetailLink: Boolean(token),
@@ -484,6 +514,9 @@ function attachComponentDetailTrigger(
     };
   }
 
+  if (meta.stats && comp.obtainedMarks === null) {
+    meta.stats.missingLinkCount += 1;
+  }
   return {
     ...comp,
     hasDetailLink: false,
@@ -501,6 +534,7 @@ function extractInlineComponents(
     courseName: string;
     academicYear: string;
     semester: string;
+    stats?: InternalParserStats;
   },
 ): EvaluationComponent[] {
   // Prefer nested tables inside the cell when available.
@@ -569,7 +603,16 @@ function extractInlineComponents(
   const listNodes = cell
     .find('li, a, button, .badge, .label, .chip, .at-comp-item, div, p')
     .toArray()
-    .filter((node) => $(node).children('li, a, button, .badge, .label, div, p').length === 0)
+    .filter((node) => {
+      const el = $(node);
+      if (!el.is('a, button') && el.parents('a, button').length > 0) {
+        return false;
+      }
+      if (el.is('a, button')) {
+        return el.find('a, button').length === 0;
+      }
+      return el.children('li, a, button, .badge, .label, div, p').length === 0;
+    })
     .filter((node) => Boolean(cleanMarksText($(node).text())));
 
   if (listNodes.length > 0) {
@@ -712,6 +755,13 @@ export function parseInternalMarksHtml(
   let lastCourse: InternalMarksCourse | null = null;
   let incomplete = false;
   let hasPublicationStatuses = false;
+  const stats: InternalParserStats = {
+    clickableTriggersFound: 0,
+    validLinksExtracted: 0,
+    rejectedLinksCount: 0,
+    tokensGenerated: 0,
+    missingLinkCount: 0,
+  };
 
   const isExpandedMode = col('componentName') >= 0 || col('assessmentName') >= 0;
 
@@ -778,6 +828,7 @@ export function parseInternalMarksHtml(
               courseName: lastCourse.courseName,
               academicYear: lastCourse.academicYear,
               semester: lastCourse.semester,
+              stats,
             },
           ),
         );
@@ -827,6 +878,7 @@ export function parseInternalMarksHtml(
           courseName: course.courseName,
           academicYear: course.academicYear,
           semester: course.semester,
+          stats,
         },
       );
       for (const comp of parsedComps) {
@@ -877,6 +929,7 @@ export function parseInternalMarksHtml(
               courseName: course.courseName,
               academicYear: course.academicYear,
               semester: course.semester,
+              stats,
             },
           ),
         );
@@ -899,19 +952,49 @@ export function parseInternalMarksHtml(
     ? 'not_published'
     : deriveReportState(courses, { confirmedEmpty: false, incomplete });
 
+  const resolvedAcademicYear = defaultYear || availableYears[0] || '';
+  const resolvedSemester = defaultSem || availableSemesters[0] || '';
+  const componentsDiscovered = courses.reduce((sum, c) => sum + c.evaluationComponents.length, 0);
+  const reasonCodes: string[] = [];
+  if (stats.missingLinkCount > 0) reasonCodes.push('IM_LINK_NOT_FOUND');
+  if (stats.rejectedLinksCount > 0) reasonCodes.push('IM_LINK_REJECTED');
+  if (stats.validLinksExtracted > stats.tokensGenerated) reasonCodes.push('IM_TOKEN_GENERATION_FAILED');
+  if (explicitNotPublished) reasonCodes.push('IM_MARKS_NOT_PUBLISHED');
+
   return {
     source: 'erp',
     upstreamVerified: true,
     reportState,
     incomplete,
-    academicYear: defaultYear || availableYears[0] || '',
-    semester: defaultSem || availableSemesters[0] || '',
+    academicYear: resolvedAcademicYear,
+    semester: resolvedSemester,
     availableYears,
     availableSemesters,
     availableComponents,
     hasPublicationStatuses: hasPublicationStatuses || courses.some((c) => c.evaluationComponents.length > 0),
     courses,
     summary: computeInternalMarksSummary(courses),
+    ...(process.env.NODE_ENV !== 'production'
+      ? {
+          diagnostics: {
+            coursesDiscovered: courses.length,
+            componentsDiscovered,
+            clickableTriggersFound: stats.clickableTriggersFound,
+            validLinksExtracted: stats.validLinksExtracted,
+            rejectedLinksCount: stats.rejectedLinksCount,
+            tokensGenerated: stats.tokensGenerated,
+            requestedYear: defaultYear || undefined,
+            requestedSemester: defaultSem || undefined,
+            returnedYear: availableYears[0] || resolvedAcademicYear || undefined,
+            returnedSemester: availableSemesters[0] || resolvedSemester || undefined,
+            semesterMismatch: Boolean(
+              (defaultYear && availableYears.length > 0 && !availableYears.includes(defaultYear)) ||
+                (defaultSem && availableSemesters.length > 0 && !availableSemesters.includes(defaultSem)),
+            ),
+            reasonCodes,
+          },
+        }
+      : {}),
   };
 }
 

@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   computeCourseMarksMetrics,
   computeInternalMarksSummary,
+  createDetailQueueCoordinator,
   deriveReportState,
   filterInternalMarksCourses,
   formatWeightageLabel,
@@ -511,10 +512,14 @@ test('V1.2 distinguishes unpublished marks vs unavailable detail structures and 
   assert.match(detailRouteSrc, /FORBIDDEN_PARAMS/);
   assert.match(detailRouteSrc, /openInternalMarksDetailToken/);
 
-  // V1.3 UI check: CourseMarksCard shows Component Name and obtained/max marks (or Marks unavailable) only
+  // V1.3 + UI status check: CourseMarksCard shows Component Name, obtained/max marks, and clean status indicators
   const cardSrc = readFileSync(new URL('../components/marks/CourseMarksCard.tsx', import.meta.url), 'utf8');
   const screenSrc = readFileSync(new URL('../screens/InternalMarksScreen.tsx', import.meta.url), 'utf8');
-  assert.match(cardSrc, /Marks unavailable/);
+  assert.match(cardSrc, /Check for Marks/);
+  assert.match(cardSrc, /Awaiting Update/);
+  assert.match(cardSrc, /Not Published Yet/);
+  assert.match(cardSrc, /scores shown/);
+  assert.doesNotMatch(cardSrc, /Unable to retrieve marks|HelpCircle/);
   assert.doesNotMatch(cardSrc, /QuestionBreakdownTable|courseOutcome|at-marks-co-badge|at-marks-weight-badge|at-marks-remarks-box|at-marks-detail-drawer/);
   assert.doesNotMatch(screenSrc, /numerical internal marks have not yet been published/);
   assert.match(screenSrc, /Evaluation components are available\. Live numerical marks integration is currently under development\./);
@@ -667,12 +672,21 @@ test('V9 supports live examsection QP-wise & CO-wise detail routes, ERP -1/A pen
         </div>
       </div>
     `;
-    const qpPending = parseAssessmentDetailHtml(liveQpPendingHtml, STUDENT_ID, {
+    const qpNonDescriptivePending = parseAssessmentDetailHtml(liveQpPendingHtml, STUDENT_ID, {
+      componentName: 'In-Term Practical Examination',
+    });
+    assert.equal(qpNonDescriptivePending.detailState, 'pending');
+    assert.equal(qpNonDescriptivePending.obtainedMarks, null);
+    assert.equal(qpNonDescriptivePending.isProvisional, false);
+    assert.equal(qpNonDescriptivePending.questions.length, 3);
+
+    const qpDescriptiveProvisional = parseAssessmentDetailHtml(liveQpPendingHtml, STUDENT_ID, {
       componentName: 'Mid-Term Examination (Descriptive)',
     });
-    assert.equal(qpPending.detailState, 'pending');
-    assert.equal(qpPending.obtainedMarks, null);
-    assert.equal(qpPending.questions.length, 3);
+    assert.equal(qpDescriptiveProvisional.detailState, 'available');
+    assert.equal(qpDescriptiveProvisional.obtainedMarks, 15);
+    assert.equal(qpDescriptiveProvisional.maximumMarks, null);
+    assert.equal(qpDescriptiveProvisional.isProvisional, true);
 
     // Live ERP CO-wise published marks
     const liveCoHtml = `
@@ -727,4 +741,345 @@ test('V9 supports live examsection QP-wise & CO-wise detail routes, ERP -1/A pen
   } finally {
     delete process.env.ERP_SESSION_SECRET;
   }
+});
+
+test('V9.1 accepts 700-char live ERP .crudjax3 URLs, nested anchor triggers, spaced QP headers, and completes 7-component queue without cancellation', async () => {
+  const testSecret = 'c'.repeat(64);
+  process.env.ERP_SESSION_SECRET = testSecret;
+  try {
+    // 1. Real ERP .crudjax3 links are ~666-720 chars due to encrypted id=... tokens
+    const longEncryptedToken = 'X'.repeat(600);
+    const liveLongHref = `/index.php?r=examsection%2Fexamstudentcourseinternalsummativeqpwisemarksinfo%2Findex_student_marks&id=${longEncryptedToken}`;
+    assert.ok(liveLongHref.length >= 680);
+    const acceptedPath = safeInternalMarksDetailPathFromUrl(liveLongHref);
+    assert.equal(acceptedPath, liveLongHref);
+    const sealed = sealInternalMarksDetailToken({
+      studentId: STUDENT_ID,
+      courseCode: '25CS2103E',
+      courseName: 'DATA STRUCTURES AND ALGORITHMS - 3',
+      componentName: 'Mid-Term Examination (Descriptive)',
+      academicYear: '2026-2027',
+      semester: 'Odd Sem',
+      path: acceptedPath,
+    });
+    assert.ok(sealed && sealed.length > 100);
+    assert.equal(openInternalMarksDetailToken(sealed, STUDENT_ID)?.path, liveLongHref);
+
+    // 2. Parent HTML with nested inline spans inside <a> and 7 evaluation components separated by <br>
+    const longPath2 = `/index.php?r=examsection%2Fexamstudentcourseinternalformativecowisemarksinfo%2Findex_student_marks&id=${'Y'.repeat(580)}`;
+    const sevenCompHtml = `
+      <html><body>
+        <table>
+          <thead><tr><th>#</th><th>Academic Year</th><th>Semester</th><th>Course Code</th><th>course Name</th><th>Evaluation Components</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>1</td><td>2026-2027</td><td>Odd Sem</td><td>25CS2103E</td><td>DATA STRUCTURES AND ALGORITHMS - 3</td>
+              <td>
+                <br><a class="crudjax3" href="${liveLongHref}"><span class="badge">In-Term Practical Examination</span></a>
+                <br><a class="crudjax3" href="${liveLongHref}">Mid-Term Examination (Descriptive)</a>
+                <br><a class="crudjax3" href="${liveLongHref}">MOOCs Evaluation (Certificate + Test)</a>
+                <br><a class="crudjax3" href="${longPath2}">Global Challenges - Participation</a>
+                <br><a class="crudjax3" href="${longPath2}">Active Learning Engagement (In-Class)</a>
+                <br><a class="crudjax3" href="${longPath2}">Practical Continuous Evaluation</a>
+                <br><a class="crudjax3" href="${longPath2}">Project Continuous Evaluation</a>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </body></html>
+    `;
+    const parsedReport = parseInternalMarksHtml(sevenCompHtml, STUDENT_ID, {
+      academicYear: '2026-2027',
+      semester: 'Even Sem',
+    });
+    assert.equal(parsedReport.courses[0].evaluationComponents.length, 7);
+    for (const comp of parsedReport.courses[0].evaluationComponents) {
+      assert.equal(comp.hasDetailLink, true);
+      assert.ok(comp.detailToken);
+    }
+    assert.equal(parsedReport.diagnostics?.coursesDiscovered, 1);
+    assert.equal(parsedReport.diagnostics?.componentsDiscovered, 7);
+    assert.equal(parsedReport.diagnostics?.validLinksExtracted, 7);
+    assert.equal(parsedReport.diagnostics?.rejectedLinksCount, 0);
+    assert.equal(parsedReport.diagnostics?.tokensGenerated, 7);
+    assert.equal(parsedReport.diagnostics?.semesterMismatch, true);
+
+    // 3. Spaced Summative headers ("1 A", "1 B", "2 C") + genuine zero mark (0 / 45)
+    const spacedQpHtml = `
+      <div class="exam-student-course-internal-summative-qp-wise-marks-info-index">
+        <div id="w0" class="mh-65">
+          <table class="table table-striped table-bordered">
+            <thead>
+              <tr class="CustomTableClass1">
+                <th>Sno</th><th>Coursecode</th><th>Coursedesc</th><th>Remarks</th><th>Student Uniid</th>
+                <th>1 A</th><th>1 B</th><th>2 C</th>
+                <th>Max Marks</th><th>Weight</th><th>Total Marks</th><th>Weighted Marks</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-key="1">
+                <td>1</td><td>25CS2103E</td><td>DATA STRUCTURES AND ALGORITHMS - 3</td><td></td><td>${STUDENT_ID}</td>
+                <td>0</td><td>0</td><td>0</td>
+                <td>45</td><td>15</td><td>0</td><td>0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    const zeroDetail = parseAssessmentDetailHtml(spacedQpHtml, STUDENT_ID, {
+      componentName: 'Mid-Term Examination (Descriptive)',
+    });
+    assert.equal(zeroDetail.detailState, 'available');
+    assert.equal(zeroDetail.obtainedMarks, 0);
+    assert.equal(zeroDetail.maximumMarks, 45);
+    assert.equal(zeroDetail.questions.length, 3);
+
+    // 4. Detail queue coordinator completes ALL 7 components even when each completion triggers state mutation + re-enqueue
+    let stateReport = parsedReport;
+    const completedIds = [];
+    const coordinator = createDetailQueueCoordinator({
+      concurrency: 2,
+      fetchItem: async (item) => {
+        await new Promise((r) => setTimeout(r, 12));
+        completedIds.push(item.component.id);
+        stateReport = {
+          ...stateReport,
+          courses: stateReport.courses.map((c) => ({
+            ...c,
+            evaluationComponents: c.evaluationComponents.map((comp) =>
+              comp.id === item.component.id
+                ? mergeComponentWithDetail(comp, zeroDetail)
+                : comp,
+            ),
+          })),
+        };
+        // Simulate React re-effect enqueueing pending items on state change
+        coordinator.enqueue(
+          stateReport.courses[0].evaluationComponents
+            .filter((comp) => comp.detailStatus === 'not_loaded')
+            .map((comp) => ({ courseId: stateReport.courses[0].id, component: comp })),
+        );
+        return true;
+      },
+    });
+
+    coordinator.enqueue(
+      stateReport.courses[0].evaluationComponents.map((comp) => ({
+        courseId: stateReport.courses[0].id,
+        component: comp,
+      })),
+    );
+
+    const deadline = Date.now() + 2000;
+    while (coordinator.getStats().completed < 7 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const finalStats = coordinator.getStats();
+    assert.equal(finalStats.started, 7);
+    assert.equal(finalStats.completed, 7);
+    assert.equal(finalStats.failed, 0);
+    assert.equal(completedIds.length, 7);
+    assert.equal(stateReport.courses[0].evaluationComponents.filter((c) => c.obtainedMarks === 0).length, 7);
+  } finally {
+    delete process.env.ERP_SESSION_SECRET;
+  }
+});
+
+test('Mid-Term Examination (Descriptive) calculates provisional question-wise sum strictly for missing official totals and excludes from overall percentage', () => {
+  // 1. Screenshot regression dataset (27 questions summing to 28) with Max Marks=-1, Weight=-1, Total Marks=A, Weighted Marks=A
+  const screenshotMarks = [
+    0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1,
+    2, 2, 2, 1, 3, 3, 1, 1, 1, 1, 1, 1,
+    1, 1, 1,
+  ];
+  const qHeaders = [
+    '3 C', '1 A', '1 B', '2 A', '1 C', '2 B', '2 C', '3 A', '3 B', '4 A', '4 B', '4 C',
+    '5 A', '5 B', '5 C', '6 A', '6 B', '6 C', '7 A', '7 B', '7 C', '8 A', '8 B', '8 C',
+    '9 A', '9 B', '9 C',
+  ];
+  const screenshotHtml = `
+    <div class="exam-student-course-internal-summative-qp-wise-marks-info-index">
+      <div id="w0" class="mh-65">
+        <table class="table table-striped table-bordered">
+          <thead>
+            <tr class="CustomTableClass1">
+              <th>Sno</th><th>Coursecode</th><th>Coursedesc</th><th>Remarks</th><th>Student Uniid</th>
+              ${qHeaders.map((h) => `<th>${h}</th>`).join('')}
+              <th>Max Marks</th><th>Weight</th><th>Total Marks</th><th>Weighted Marks</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr data-key="1">
+              <td>1</td><td>25CS2201E</td><td>Artificial Intelligence</td><td></td><td>${STUDENT_ID}</td>
+              ${screenshotMarks.map((m) => `<td>${m}</td>`).join('')}
+              <td>-1</td><td>-1</td><td>A</td><td>A</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+  const descriptiveDetail = parseAssessmentDetailHtml(screenshotHtml, STUDENT_ID, {
+    componentName: 'Mid-Term Examination (Descriptive)',
+  });
+  assert.equal(descriptiveDetail.detailState, 'available');
+  assert.equal(descriptiveDetail.isProvisional, true);
+  assert.equal(descriptiveDetail.obtainedMarks, 28);
+  assert.equal(descriptiveDetail.maximumMarks, null);
+  assert.equal(descriptiveDetail.questions.length, 27);
+
+  // Non-descriptive components (Objective, Practical, Quiz, etc.) MUST remain pending with no fallback sum
+  for (const otherName of [
+    'Mid-Term Examination (Objective)',
+    'In-Term Practical Examination',
+    'Home Assignment and Textbook',
+    'Quiz',
+    'Project Continuous Evaluation',
+  ]) {
+    const otherRes = parseAssessmentDetailHtml(screenshotHtml, STUDENT_ID, {
+      componentName: otherName,
+    });
+    assert.equal(otherRes.detailState, 'pending');
+    assert.equal(otherRes.obtainedMarks, null);
+    assert.equal(otherRes.isProvisional, false);
+  }
+
+  // 2. Preserve decimals, zeros, and ignore A/-1/-2/null/empty on descriptive questions
+  const mixedDescriptiveHtml = `
+    <table>
+      <thead>
+        <tr>
+          <th>Sno</th><th>Student Uniid</th><th>1 A</th><th>1 B</th><th>1 C</th><th>2 A</th><th>2 B</th><th>2 C</th>
+          <th>Max Marks</th><th>Total Marks</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1</td><td>${STUDENT_ID}</td><td>0</td><td>2.5</td><td>A</td><td>-1</td><td>-2</td><td></td>
+          <td>-1</td><td>-1</td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+  const mixedRes = parseAssessmentDetailHtml(mixedDescriptiveHtml, STUDENT_ID, {
+    componentName: 'Mid-Term Examination (Descriptive)',
+  });
+  assert.equal(mixedRes.isProvisional, true);
+  assert.equal(mixedRes.obtainedMarks, 2.5);
+  assert.equal(mixedRes.maximumMarks, null);
+
+  // 3. When neither official Total Marks nor any individual question marks exist -> Pending
+  const allMissingHtml = `
+    <table>
+      <thead>
+        <tr>
+          <th>Sno</th><th>Student Uniid</th><th>1 A</th><th>1 B</th><th>1 C</th>
+          <th>Max Marks</th><th>Total Marks</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1</td><td>${STUDENT_ID}</td><td>A</td><td>-1</td><td></td>
+          <td>-1</td><td>A</td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+  const pendingRes = parseAssessmentDetailHtml(allMissingHtml, STUDENT_ID, {
+    componentName: 'Mid-Term Examination (Descriptive)',
+  });
+  assert.equal(pendingRes.detailState, 'pending');
+  assert.equal(pendingRes.obtainedMarks, null);
+  assert.equal(pendingRes.isProvisional, false);
+
+  // 4. Official Total Marks without Max Marks -> official non-provisional obtainedMarks only
+  const officialNoMaxHtml = `
+    <table>
+      <thead><tr><th>Sno</th><th>Student Uniid</th><th>1 A</th><th>Max Marks</th><th>Total Marks</th></tr></thead>
+      <tbody><tr><td>1</td><td>${STUDENT_ID}</td><td>10</td><td>-1</td><td>28</td></tr></tbody>
+    </table>
+  `;
+  const officialNoMaxRes = parseAssessmentDetailHtml(officialNoMaxHtml, STUDENT_ID, {
+    componentName: 'Mid-Term Examination (Descriptive)',
+  });
+  assert.equal(officialNoMaxRes.detailState, 'available');
+  assert.equal(officialNoMaxRes.isProvisional, false);
+  assert.equal(officialNoMaxRes.obtainedMarks, 28);
+  assert.equal(officialNoMaxRes.maximumMarks, null);
+
+  // 5. Merging provisional replaces Pending, excludes from overall %, and replaces cleanly when official totals publish
+  const baseComp = {
+    id: 'c-mid',
+    componentName: 'Mid-Term Examination (Descriptive)',
+    obtainedMarks: null,
+    maximumMarks: null,
+    publicationStatus: 'unavailable',
+  };
+  const mergedProvisional = mergeComponentWithDetail(baseComp, descriptiveDetail);
+  assert.equal(mergedProvisional.obtainedMarks, 28);
+  assert.equal(mergedProvisional.maximumMarks, null);
+  assert.equal(mergedProvisional.isProvisional, true);
+
+  const summaryWithProvisional = computeInternalMarksSummary([
+    {
+      id: 'course-1',
+      courseCode: '25CS2201E',
+      courseName: 'Artificial Intelligence',
+      academicYear: '2026-2027',
+      semester: 'Even Sem',
+      evaluationComponents: [
+        mergedProvisional,
+        {
+          id: 'c-prac',
+          componentName: 'In-Term Practical Examination',
+          obtainedMarks: 40,
+          maximumMarks: 50,
+          publicationStatus: 'published',
+        },
+      ],
+    },
+  ]);
+  assert.equal(summaryWithProvisional.publishedAssessments, 1);
+  assert.equal(summaryWithProvisional.obtainedTotal, 40);
+  assert.equal(summaryWithProvisional.maximumTotal, 50);
+  assert.equal(summaryWithProvisional.overallPercentage, 80);
+
+  const metricsWithProvisional = computeCourseMarksMetrics({
+    id: 'course-1',
+    courseCode: '25CS2201E',
+    courseName: 'Artificial Intelligence',
+    academicYear: '2026-2027',
+    semester: 'Even Sem',
+    evaluationComponents: [
+      mergedProvisional,
+      {
+        id: 'c-other',
+        componentName: 'In-Term Practical Examination',
+        obtainedMarks: null,
+        maximumMarks: null,
+        publicationStatus: 'unavailable',
+      },
+    ],
+  });
+  assert.equal(metricsWithProvisional.totalComponents, 2);
+  assert.equal(metricsWithProvisional.visibleScoresCount, 1);
+  assert.equal(metricsWithProvisional.publishedCount, 0);
+  assert.equal(metricsWithProvisional.percentage, null);
+
+  const officialFullDetail = {
+    ...descriptiveDetail,
+    isProvisional: false,
+    obtainedMarks: 38,
+    maximumMarks: 45,
+  };
+  const mergedOfficial = mergeComponentWithDetail(mergedProvisional, officialFullDetail);
+  assert.equal(mergedOfficial.isProvisional, false);
+  assert.equal(mergedOfficial.obtainedMarks, 38);
+  assert.equal(mergedOfficial.maximumMarks, 45);
+  assert.equal(mergedOfficial.publicationStatus, 'published');
+
+  // Verify CourseMarksCard hides "/", progress bars, Pending/Published pills on provisional rows
+  const cardSrc = readFileSync(new URL('../components/marks/CourseMarksCard.tsx', import.meta.url), 'utf8');
+  assert.match(cardSrc, /isProvisional/);
 });

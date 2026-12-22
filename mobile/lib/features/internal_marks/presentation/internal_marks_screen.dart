@@ -262,12 +262,66 @@ class _InternalMarksCourseCard extends StatefulWidget {
 class _InternalMarksCourseCardState extends State<_InternalMarksCourseCard> {
   bool _expanded = false;
 
-  String _formatScore(double v) =>
-      v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
+  String _formatScore(double v) => v == v.roundToDouble()
+      ? v.toInt().toString()
+      : v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+
+  Widget _buildGlassPill({
+    required Color tintColor,
+    required Color textColor,
+    required IconData icon,
+    required String label,
+    VoidCallback? onTap,
+  }) {
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: tintColor.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: tintColor.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: textColor),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return pill;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: pill,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final totalCount = widget.course.components.length;
+    var visibleScoresCount = 0;
+    for (final comp in widget.course.components) {
+      final detail = comp.detailToken != null
+          ? widget.detailsByToken[comp.detailToken!]
+          : null;
+      if ((detail?.obtainedMarks ?? comp.obtainedMarks) != null) {
+        visibleScoresCount += 1;
+      }
+    }
+    final headerMeta = totalCount == 0
+        ? '${widget.course.courseCode} • No Components'
+        : visibleScoresCount > 0
+            ? '${widget.course.courseCode} • $visibleScoresCount of $totalCount scores shown'
+            : '${widget.course.courseCode} • $totalCount ${totalCount == 1 ? 'Component' : 'Components'}';
 
     return AttendlyCard(
       padding: EdgeInsets.zero,
@@ -297,7 +351,7 @@ class _InternalMarksCourseCardState extends State<_InternalMarksCourseCard> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${widget.course.courseCode} • ${widget.course.components.length} components',
+                          headerMeta,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -323,16 +377,21 @@ class _InternalMarksCourseCardState extends State<_InternalMarksCourseCard> {
                           widget.loadingTokens.contains(comp.detailToken!);
                       final isFailed = comp.detailToken != null &&
                           widget.failedTokens.contains(comp.detailToken!);
-                      final obtained = comp.obtainedMarks ?? detail?.obtainedMarks;
-                      final maximum = comp.maximumMarks ?? detail?.maximumMarks;
+                      final hasOfficialFromDetail = detail != null &&
+                          detail.obtainedMarks != null &&
+                          !detail.isProvisional;
+                      final isProvisional = !hasOfficialFromDetail &&
+                          (detail?.isProvisional == true || comp.isProvisional);
+                      final obtained = detail?.obtainedMarks ?? comp.obtainedMarks;
+                      final maximum = isProvisional
+                          ? null
+                          : (detail?.maximumMarks ?? comp.maximumMarks);
                       final detailState = detail?.detailState ?? '';
-                      final statusLabel = detailState == 'pending' ||
-                              comp.publicationStatus == 'pending'
-                          ? 'Pending'
-                          : detailState == 'not_published' ||
-                                  comp.publicationStatus == 'unpublished'
-                              ? 'Not published'
-                              : 'Marks unavailable';
+                      final isExplicitPending = detailState == 'pending' ||
+                          (!isFailed && comp.publicationStatus == 'pending');
+                      final isExplicitUnpublished =
+                          detailState == 'not_published' ||
+                              (!isFailed && comp.publicationStatus == 'unpublished');
 
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -349,14 +408,15 @@ class _InternalMarksCourseCardState extends State<_InternalMarksCourseCard> {
                             ),
                             const SizedBox(width: 8),
                             if (isLoading)
-                              const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                              _buildGlassPill(
+                                tintColor: c.textSecondary,
+                                textColor: c.textSecondary,
+                                icon: Icons.refresh_rounded,
+                                label: 'Checking marks…',
                               )
                             else if (obtained != null)
                               Text(
-                                maximum != null
+                                !isProvisional && maximum != null && maximum > 0
                                     ? '${_formatScore(obtained)} / ${_formatScore(maximum)}'
                                     : _formatScore(obtained),
                                 style: TextStyle(
@@ -365,41 +425,27 @@ class _InternalMarksCourseCardState extends State<_InternalMarksCourseCard> {
                                   color: c.accentDark,
                                 ),
                               )
-                            else if (isFailed)
-                              InkWell(
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: () => widget.onRetryComponent(comp),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.refresh_rounded,
-                                          size: 14, color: c.warning),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        'Retry',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: c.warning,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                            else if (isExplicitPending)
+                              _buildGlassPill(
+                                tintColor: c.warning,
+                                textColor: c.warning,
+                                icon: Icons.schedule_rounded,
+                                label: 'Awaiting Update',
+                              )
+                            else if (isExplicitUnpublished)
+                              _buildGlassPill(
+                                tintColor: c.warning,
+                                textColor: c.warning,
+                                icon: Icons.schedule_rounded,
+                                label: 'Not Published Yet',
                               )
                             else
-                              Text(
-                                statusLabel,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.textSecondary,
-                                ),
+                              _buildGlassPill(
+                                tintColor: c.textSecondary,
+                                textColor: c.textSecondary,
+                                icon: Icons.refresh_rounded,
+                                label: 'Check for Marks',
+                                onTap: () => widget.onRetryComponent(comp),
                               ),
                           ],
                         ),

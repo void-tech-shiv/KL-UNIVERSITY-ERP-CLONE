@@ -2057,7 +2057,7 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
 .at-marks-course-metrics { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .at-marks-course-metrics small { font-size: 12px; color: var(--text-secondary); }
 .at-marks-pct { font-size: 17px; font-weight: 800; }
-.at-marks-status-summary { font-size: 12.5px; font-weight: 700; color: var(--accent); }
+.at-marks-status-summary { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
 .at-marks-course-progress { height: 4px; background: var(--border-subtle); width: 100%; overflow: hidden; }
 .at-marks-course-body { padding: 0 18px 16px; border-top: 1px solid var(--border-subtle); }
 .at-marks-comp-list { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
@@ -2083,30 +2083,54 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
 .at-marks-num { font-size: 14.5px; font-weight: 800; color: var(--text-primary); }
 .at-marks-max { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
 .at-marks-status-pill {
-  display: inline-flex; align-items: center; gap: 4px;
-  font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 8px;
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; font-weight: 600; border-radius: 999px; padding: 3px 9px;
+  border: 1px solid transparent;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
-.at-marks-status-pill.is-published, .at-marks-status-pill.is-good { background: var(--success-soft); color: var(--success); }
-.at-marks-status-pill.is-mid { background: var(--warning-soft); color: var(--warning); }
-.at-marks-status-pill.is-low { background: var(--danger-soft); color: var(--danger); }
-.at-marks-status-pill.is-unpublished { background: var(--warning-soft); color: var(--warning); }
-.at-marks-status-pill.is-unavailable { background: var(--border-subtle); color: var(--text-secondary); }
+.at-marks-status-pill.is-published, .at-marks-status-pill.is-good {
+  background: var(--success-soft);
+  border-color: rgba(16, 185, 129, 0.22);
+  color: var(--success);
+}
+.at-marks-status-pill.is-mid,
+.at-marks-status-pill.is-awaiting,
+.at-marks-status-pill.is-unpublished {
+  background: rgba(245, 158, 11, 0.10);
+  border-color: rgba(245, 158, 11, 0.24);
+  color: var(--warning);
+}
+.at-marks-status-pill.is-slate,
+.at-marks-status-pill.is-unavailable {
+  background: rgba(100, 125, 137, 0.10);
+  border-color: rgba(100, 125, 137, 0.22);
+  color: var(--text-secondary);
+}
 .at-marks-status-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.at-marks-check-btn,
 .at-marks-retry-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  border: 1px solid var(--border);
-  background: var(--card-subtle);
-  color: var(--accent-dark);
+  gap: 5px;
+  border: 1px solid rgba(100, 125, 137, 0.24);
+  background: rgba(100, 125, 137, 0.09);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--text-secondary);
   border-radius: 999px;
-  padding: 2px 8px;
+  padding: 3px 10px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
-.at-marks-retry-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+.at-marks-check-btn:hover,
+.at-marks-retry-btn:hover {
+  border-color: rgba(57, 141, 165, 0.42);
+  background: rgba(57, 141, 165, 0.12);
+  color: var(--text-primary);
+}
 .at-marks-empty-comp { font-size: 13px; color: var(--text-secondary); padding-top: 12px; }
 .at-marks-state-card { display: flex; flex-direction: column; gap: 12px; }
 .at-marks-state-head { display: flex; align-items: flex-start; gap: 11px; color: var(--danger); }
@@ -2114,6 +2138,23 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color:
 .at-marks-state-head p { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
 .at-marks-state-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .at-marks-skeletons { display: flex; flex-direction: column; gap: 14px; }
+.at-marks-dev-diag {
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--border);
+  background: var(--card-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.at-marks-dev-diag strong { color: var(--text-primary); }
+.at-marks-dev-diag-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
 .at-view-pane[hidden] { display: none !important; }
 .at-swipe-enter-next {
   animation: at-slide-from-right 200ms cubic-bezier(0.22, 0.8, 0.2, 1);

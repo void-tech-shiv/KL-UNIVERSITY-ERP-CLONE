@@ -1528,8 +1528,8 @@ export default function AttendanceWorkspace({
                   <InternalMarksScreen
                     key={studentId}
                     studentId={studentId}
-                    preferredYear={activePreferences.currentYear}
-                    preferredSemester={activePreferences.currentSemester}
+                    preferredYear={activePreferences.currentYear || year}
+                    preferredSemester={activePreferences.currentSemester || semester}
                     refreshTrigger={internalMarksNonce}
                   />
                 </FeatureErrorBoundary>

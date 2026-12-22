@@ -1,7 +1,7 @@
 'use client';
 
 import { memo } from 'react';
-import { CheckCircle2, Clock3, ChevronDown, HelpCircle, RefreshCw } from 'lucide-react';
+import { CheckCircle2, Clock3, ChevronDown, RefreshCw } from 'lucide-react';
 import { computeCourseMarksMetrics } from '../../lib/internal_marks_helpers';
 import type {
   EvaluationComponent,
@@ -26,39 +26,68 @@ function ComponentRow({
   onRetryComponent?: (courseId: string, component: EvaluationComponent) => void;
 }) {
   const hasObtained = component.obtainedMarks !== null;
-  const hasMax = component.maximumMarks !== null && component.maximumMarks > 0;
+  const isProvisional = Boolean(component.isProvisional) && hasObtained;
+  const hasMax =
+    !isProvisional &&
+    component.maximumMarks !== null &&
+    component.maximumMarks > 0;
   const pct =
-    hasObtained && hasMax
+    !isProvisional && hasObtained && hasMax
       ? Math.min(100, Math.max(0, (component.obtainedMarks! / component.maximumMarks!) * 100))
       : null;
 
-  const isPublished = component.publicationStatus === 'published' || hasObtained;
-  const isExplicitUnpublished =
+  const isPublished =
+    !isProvisional && (component.publicationStatus === 'published' || hasObtained);
+  const isExplicitPending =
+    !isProvisional &&
     !isPublished &&
-    (component.publicationStatus === 'unpublished' || component.publicationStatus === 'pending');
+    (component.publicationStatus === 'pending' || component.detail?.detailState === 'pending');
+  const isExplicitUnpublished =
+    !isProvisional &&
+    !isPublished &&
+    !isExplicitPending &&
+    (component.publicationStatus === 'unpublished' || component.detail?.detailState === 'not_published');
+  const isSessionExpired =
+    !isPublished &&
+    !isExplicitPending &&
+    !isExplicitUnpublished &&
+    (component.detailErrorCode === 'UPSTREAM_LOGIN' || component.detailErrorCode === '401');
+  const isRetrieveFailed =
+    !isPublished &&
+    !isExplicitPending &&
+    !isExplicitUnpublished &&
+    !isSessionExpired &&
+    component.detailStatus === 'unavailable' &&
+    Boolean(component.detailErrorCode);
 
-  const toneClass = isPublished
-    ? pct === null
+  const internalStatus = isProvisional
+    ? 'provisional'
+    : isPublished
+      ? 'published'
+      : isExplicitPending
+        ? 'awaiting_update'
+        : isExplicitUnpublished
+          ? 'not_published_yet'
+          : isSessionExpired
+            ? 'session_expired'
+            : isRetrieveFailed
+              ? 'retrieval_error'
+              : 'unavailable';
+
+  const barToneClass =
+    pct === null
       ? 'is-published'
       : pct >= 75
         ? 'is-good'
         : pct >= 50
           ? 'is-mid'
-          : 'is-low'
-    : isExplicitUnpublished
-      ? 'is-unpublished'
-      : 'is-unavailable';
-
-  const statusText = isPublished
-    ? component.rawStatus || 'Published'
-    : isExplicitUnpublished
-      ? component.publicationStatus === 'pending'
-        ? 'Pending'
-        : component.rawStatus || 'Not published'
-      : 'Marks unavailable';
+          : 'is-low';
 
   return (
-    <div className="at-marks-comp-row at-marks-comp-wrap">
+    <div
+      className="at-marks-comp-row at-marks-comp-wrap"
+      data-internal-status={internalStatus}
+      data-error-code={component.detailErrorCode || undefined}>
       <div className="at-marks-comp-main">
         <div className="at-marks-comp-title-row">
           <strong>{component.componentName}</strong>
@@ -70,7 +99,7 @@ function ComponentRow({
         {pct !== null && (
           <div className="at-marks-comp-bar" aria-hidden="true">
             <span
-              className={'at-marks-comp-bar-fill ' + toneClass}
+              className={'at-marks-comp-bar-fill ' + barToneClass}
               style={{ width: marksHidden ? '0%' : `${pct}%` }}
             />
           </div>
@@ -79,49 +108,56 @@ function ComponentRow({
 
       <div className="at-marks-comp-score">
         {detailLoading && !hasObtained ? (
-          <span className="at-marks-status-pill is-unavailable">
+          <span className="at-marks-status-pill is-slate">
             <RefreshCw size={12} className="at-spin-icon" aria-hidden="true" />
-            Loading marks…
+            Checking marks…
           </span>
         ) : hasObtained ? (
-          <>
+          isProvisional ? (
             <strong className="at-marks-num">
               {marksHidden ? '••' : formatMarkNumber(component.obtainedMarks!)}
-              {hasMax && (
-                <span className="at-marks-max">
-                  {' / '}
-                  {marksHidden ? '••' : formatMarkNumber(component.maximumMarks!)}
-                </span>
-              )}
             </strong>
-            <span className={'at-marks-status-pill ' + toneClass}>
-              <CheckCircle2 size={12} aria-hidden="true" />
-              {statusText}
-            </span>
-          </>
+          ) : (
+            <>
+              <strong className="at-marks-num">
+                {marksHidden ? '••' : formatMarkNumber(component.obtainedMarks!)}
+                {hasMax && (
+                  <span className="at-marks-max">
+                    {' / '}
+                    {marksHidden ? '••' : formatMarkNumber(component.maximumMarks!)}
+                  </span>
+                )}
+              </strong>
+              <span className="at-marks-status-pill is-published">
+                <CheckCircle2 size={12} aria-hidden="true" />
+                {component.rawStatus || 'Published'}
+              </span>
+            </>
+          )
+        ) : isExplicitPending ? (
+          <span className="at-marks-status-pill is-awaiting">
+            <Clock3 size={12} aria-hidden="true" />
+            Awaiting Update
+          </span>
+        ) : isExplicitUnpublished ? (
+          <span className="at-marks-status-pill is-unpublished">
+            <Clock3 size={12} aria-hidden="true" />
+            Not Published Yet
+          </span>
+        ) : onRetryComponent ? (
+          <button
+            type="button"
+            className="at-marks-check-btn"
+            aria-label={`Check for Marks for ${component.componentName}`}
+            onClick={() => onRetryComponent(courseId, component)}>
+            <RefreshCw size={12} aria-hidden="true" />
+            Check for Marks
+          </button>
         ) : (
-          <div className="at-marks-status-actions">
-            <span className={'at-marks-status-pill ' + toneClass}>
-              {isExplicitUnpublished ? (
-                <Clock3 size={12} aria-hidden="true" />
-              ) : (
-                <HelpCircle size={12} aria-hidden="true" />
-              )}
-              {statusText}
-            </span>
-            {!isExplicitUnpublished &&
-              onRetryComponent &&
-              (component.hasDetailLink || component.detailStatus === 'unavailable') && (
-                <button
-                  type="button"
-                  className="at-marks-retry-btn"
-                  aria-label={`Retry ${component.componentName}`}
-                  onClick={() => onRetryComponent(courseId, component)}>
-                  <RefreshCw size={11} aria-hidden="true" />
-                  Retry
-                </button>
-              )}
-          </div>
+          <span className="at-marks-status-pill is-slate">
+            <RefreshCw size={12} aria-hidden="true" />
+            Check for Marks
+          </span>
         )}
       </div>
     </div>
@@ -160,14 +196,14 @@ export const CourseMarksCard = memo(function CourseMarksCard({
           ? 'warning'
           : 'danger';
 
-  const headerStatusText =
-    metrics.publishedCount > 0
-      ? `${metrics.publishedCount}/${metrics.totalComponents} available`
-      : metrics.totalComponents === 0
-        ? 'No components'
-        : metrics.unpublishedCount > 0 && (metrics.unavailableCount ?? 0) === 0
-          ? `${metrics.totalComponents} component${metrics.totalComponents === 1 ? '' : 's'} · Not published`
-          : `${metrics.totalComponents} component${metrics.totalComponents === 1 ? '' : 's'} · Marks unavailable`;
+  const totalCount = metrics.totalComponents;
+  const visibleScoresCount = metrics.visibleScoresCount ?? metrics.scoredCount;
+  const scoreSummaryText =
+    totalCount === 0
+      ? 'No Components'
+      : visibleScoresCount > 0
+        ? `${visibleScoresCount} of ${totalCount} scores shown`
+        : `${totalCount} ${totalCount === 1 ? 'Component' : 'Components'}`;
 
   return (
     <article className={'at-panel at-marks-course-card ' + (expanded ? 'is-expanded' : '')}>
@@ -190,19 +226,21 @@ export const CourseMarksCard = memo(function CourseMarksCard({
         <div className="at-marks-course-right">
           <div className="at-marks-course-metrics">
             {pctLabel !== null ? (
-              <strong className={'at-marks-pct at-text-' + progressTone}>
-                {pctLabel}
-              </strong>
+              <>
+                <strong className={'at-marks-pct at-text-' + progressTone}>
+                  {pctLabel}
+                </strong>
+                <small>
+                  {metrics.obtainedTotal !== null && metrics.maximumTotal !== null
+                    ? marksHidden
+                      ? `•• / •• · ${scoreSummaryText}`
+                      : `${formatMarkNumber(metrics.obtainedTotal)} / ${formatMarkNumber(metrics.maximumTotal)} total · ${scoreSummaryText}`
+                    : scoreSummaryText}
+                </small>
+              </>
             ) : (
-              <span className="at-marks-status-summary">{headerStatusText}</span>
+              <span className="at-marks-status-summary">{scoreSummaryText}</span>
             )}
-            <small>
-              {metrics.obtainedTotal !== null && metrics.maximumTotal !== null
-                ? marksHidden
-                  ? '•• / ••'
-                  : `${formatMarkNumber(metrics.obtainedTotal)} / ${formatMarkNumber(metrics.maximumTotal)} total`
-                : `${metrics.publishedCount}/${metrics.totalComponents} available`}
-            </small>
           </div>
           <span className={'at-subj-chevron ' + (expanded ? 'is-open' : '')} aria-hidden="true">
             <ChevronDown size={17} />
