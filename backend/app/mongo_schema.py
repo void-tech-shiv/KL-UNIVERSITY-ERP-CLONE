@@ -21,7 +21,9 @@ COLLECTIONS: tuple[str, ...] = (
 
 INITIAL_FEATURE_FLAGS: tuple[tuple[str, bool, dict[str, Any]], ...] = (
     ("hostel_outpass", False, {"reason": "Temporarily disabled"}),
+    ("attendance_register", True, {}),
     ("internal_marks_beta", True, {"badge": "BETA"}),
+    ("course_handouts", True, {}),
     ("advertisements", False, {"maxPerPlacement": 1}),
     ("admin_announcements", True, {}),
     ("cloud_settings_sync", True, {"debounceMs": 700}),

@@ -4,7 +4,9 @@ export const V8_VERSION = '1.2.0-beta';
 
 export const FEATURE_FLAG_KEYS = [
   'hostel_outpass',
+  'attendance_register',
   'internal_marks_beta',
+  'course_handouts',
   'advertisements',
   'admin_announcements',
   'cloud_settings_sync',
@@ -13,7 +15,9 @@ export const FEATURE_FLAG_KEYS = [
 
 export const DEFAULT_FEATURE_FLAGS = {
   hostel_outpass: HOSTEL_OUTPASS_ENABLED,
+  attendance_register: true,
   internal_marks_beta: true,
+  course_handouts: true,
   advertisements: false,
   admin_announcements: true,
   cloud_settings_sync: true,
@@ -22,7 +26,9 @@ export const DEFAULT_FEATURE_FLAGS = {
 
 export const DEFAULT_FEATURE_FLAG_CONFIGS = {
   hostel_outpass: { reason: 'Temporarily disabled' },
+  attendance_register: {},
   internal_marks_beta: { badge: 'BETA' },
+  course_handouts: {},
   advertisements: { maxPerPlacement: 1 },
   admin_announcements: {},
   cloud_settings_sync: { debounceMs: 700 },

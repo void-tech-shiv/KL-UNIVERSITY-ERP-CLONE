@@ -513,7 +513,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   final next = await ref.read(pushTokenServiceProvider).syncDeviceRegistration(
                         studentId: session.activeStudentId,
                         pushConsent: v,
-                        appVersion: '1.2.0-beta',
+                        appVersion: '1.3.0-beta',
                       );
                   ref.read(pushStatusProvider.notifier).state = next;
                 },

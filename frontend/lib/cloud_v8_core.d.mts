@@ -1,6 +1,8 @@
 export type FeatureFlagKey =
   | 'hostel_outpass'
+  | 'attendance_register'
   | 'internal_marks_beta'
+  | 'course_handouts'
   | 'advertisements'
   | 'admin_announcements'
   | 'cloud_settings_sync'
