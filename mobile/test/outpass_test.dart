@@ -334,6 +334,41 @@ void main() {
       expect(deduped.duplicatesRemoved, 1);
     });
 
+    test('runtime outpass tab appends without shifting existing routes', () {
+      final history = NavHistoryStack(tabs: kAllWorkspaceTabs);
+      history.push(const NavHistoryEntry(tabId: 'outpass', subTab: 2));
+      expect(history.current.tabId, 'outpass');
+      expect(history.current.subTab, 2);
+      expect(history.pop().current.tabId, 'overview');
+      for (final t in kWorkspaceTabs) {
+        expect(NavHistoryStack.indexOfTab(t.id, tabs: kAllWorkspaceTabs),
+            NavHistoryStack.indexOfTab(t.id));
+      }
+    });
+
+    test('home requests omit meals and server-managed fields', () {
+      const request = OutpassSubmissionRequest(
+        appliedDateIso: '2027-05-10',
+        returnDateIso: '2027-05-11',
+        outTime: '23:30',
+        inTime: '00:00',
+        reason: 'Family visit',
+        meals: OutpassMealPreferences(),
+        submissionKey: 'demo_key_1',
+      );
+      expect(request.toJson()['category'], 'multiday');
+      expect(request.toJson()['returnDateIso'], '2027-05-11');
+      expect(request.toJson().containsKey('meals'), isFalse);
+      expect(request.toJson().containsKey('approvalStatus'), isFalse);
+      final caps = OutpassCapabilities.fromJson({
+        'directMultiDaySubmissionVerified': true,
+        'returnTimes': ['12:30', '16:30'],
+      });
+      expect(caps.directSubmissionVerified, isFalse);
+      expect(caps.directMultiDaySubmissionVerified, isTrue);
+      expect(caps.returnTimes, ['12:30', '16:30']);
+    });
+
     test('kWorkspaceTabs & NotificationEngine respect HOSTEL_OUTPASS_ENABLED cleanly', () {
       expect(FeatureFlags.HOSTEL_OUTPASS_ENABLED, false);
       expect(
@@ -454,7 +489,7 @@ void main() {
             'source': 'erp',
             'upstreamVerified': true,
             'checkedAtMs': DateTime.now().millisecondsSinceEpoch,
-            'targetDateIso': futureIso,
+            'targetDateIso': opts.queryParameters['date'],
             'upstreamFormAvailable': true,
             'ineligibleHostel': false,
             'upstreamMessage': null,

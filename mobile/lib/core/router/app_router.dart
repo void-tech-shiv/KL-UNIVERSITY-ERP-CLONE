@@ -12,6 +12,9 @@ import '../../features/workspace/presentation/workspace_shell.dart';
 
 class _RouterRefreshNotifier extends ChangeNotifier {
   _RouterRefreshNotifier(this.ref) {
+    ref.listen<RemoteFeatureFlags>(remoteFeatureFlagsProvider, (_, _) {
+      notifyListeners();
+    });
     ref.listen<AuthSession>(authControllerProvider, (_, _) {
       notifyListeners();
     });
@@ -41,13 +44,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (loc == '/splash' || loc == '/login' || loc == '/') {
         return '/app/overview';
       }
-      if (!FeatureFlags.HOSTEL_OUTPASS_ENABLED &&
+      final flags = ref.read(remoteFeatureFlagsProvider);
+      if (!flags.hostelOutpass &&
           (loc == '/outpass' ||
               loc.startsWith('/outpass/') ||
               loc == '/app/outpass')) {
         return '/app/overview';
       }
-      final flags = ref.read(remoteFeatureFlagsProvider);
       if ((!flags.courseHandouts && loc == '/app/handouts') ||
           (!flags.internalMarksBeta && loc == '/app/internals')) {
         return '/app/overview';

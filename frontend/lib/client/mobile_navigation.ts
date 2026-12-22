@@ -13,11 +13,12 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
-  MAIN_WORKSPACE_TABS,
+  ALL_MAIN_WORKSPACE_TABS,
   type MainWorkspaceTabId,
 } from './mobile_navigation_core.mjs';
 
 export {
+  ALL_MAIN_WORKSPACE_TABS,
   ANDROID_EDGE_GUARD_PX,
   DOUBLE_BACK_EXIT_WINDOW_MS,
   MAIN_WORKSPACE_TABS,
@@ -141,7 +142,7 @@ const NAV_METADATA: Record<
   },
 };
 
-export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = MAIN_WORKSPACE_TABS.map(
+export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = ALL_MAIN_WORKSPACE_TABS.map(
   (id) => ({
     id,
     ...NAV_METADATA[id],

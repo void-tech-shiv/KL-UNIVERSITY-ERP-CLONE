@@ -30,7 +30,7 @@ export const ANDROID_EDGE_GUARD_PX = 24;
 export const DOUBLE_BACK_EXIT_WINDOW_MS = 2000;
 
 export function normalizeNavEntry(entry) {
-  const view = MAIN_WORKSPACE_TABS.includes(entry?.view) ? entry.view : 'overview';
+  const view = ALL_MAIN_WORKSPACE_TABS.includes(entry?.view) ? entry.view : 'overview';
   if (view === 'profile') {
     const allowed = NESTED_SUBTABS.profile;
     const subTab = allowed.includes(entry?.subTab) ? entry.subTab : allowed[0];

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Course } from '../calculator';
-import { HOSTEL_OUTPASS_ENABLED } from '../feature_flags.mjs';
 import type { MainWorkspaceTabId } from './mobile_navigation';
 import {
   buildClassReminderTriggers,
@@ -126,6 +125,7 @@ export function clearAccountNotificationState(studentId: string): void {
 }
 
 export function useSmartNotifications({
+  outpassEnabled = false,
   studentId,
   greetingName,
   target = 75,
@@ -163,6 +163,7 @@ export function useSmartNotifications({
   timetableLoadedAtMs?: number;
   seating: ReadonlyArray<Record<string, unknown>> | null;
   csrfToken?: string;
+  outpassEnabled?: boolean;
   adminAnnouncementsEnabled?: boolean;
   externalPrefs?: Partial<NotificationPreferences> | null;
   onNavigate: (tab: MainWorkspaceTabId) => void;
@@ -516,7 +517,7 @@ export function useSmartNotifications({
   const recordSyncSnapshot = useCallback(
     (domain: 'cgpa' | 'seating' | 'timetable' | 'internals' | 'fees' | 'outpass', payloadSummary: Record<string, unknown>) => {
       if (domain === 'outpass') {
-        if (!HOSTEL_OUTPASS_ENABLED) return;
+        if (!outpassEnabled) return;
         const records = Array.isArray(payloadSummary.records)
           ? (payloadSummary.records as ReadonlyArray<Record<string, unknown>>)
           : [];
@@ -543,7 +544,7 @@ export function useSmartNotifications({
         enqueueNotifications(diffAlerts);
       }
     },
-    [meta.baselines, meta.outpassSnapshot, enqueueNotifications],
+    [outpassEnabled, meta.baselines, meta.outpassSnapshot, enqueueNotifications],
   );
 
   const checkAppUpdate = useCallback(async () => {
@@ -700,13 +701,13 @@ export function useSmartNotifications({
 
   const visibleNotifications = useMemo(
     () =>
-      HOSTEL_OUTPASS_ENABLED
+      outpassEnabled
         ? notifications
         : notifications.filter(
             (n) =>
               n.category !== NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS && n.targetView !== 'outpass',
           ),
-    [notifications],
+    [notifications, outpassEnabled],
   );
 
   const unreadCount = useMemo(

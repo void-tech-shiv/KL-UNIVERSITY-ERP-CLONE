@@ -32,6 +32,7 @@ export {
   filterAndSortOutpassRequests,
   createOutpassSubmissionKey,
   buildHourlyOutpassSubmissionPayload,
+  buildOutpassSubmissionPayload,
 } from './outpass_helpers_core.mjs';
 
 export type {

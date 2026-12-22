@@ -27,7 +27,7 @@ class WorkspaceTabMeta {
   final String? badge;
 }
 
-const List<WorkspaceTabMeta> kWorkspaceTabs = [
+const List<WorkspaceTabMeta> _baseTabs = [
   WorkspaceTabMeta(id: 'overview', label: 'Overview', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'timetable', label: 'Timetable', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'attendance', label: 'Attendance', group: WorkspaceGroup.main),
@@ -41,15 +41,21 @@ const List<WorkspaceTabMeta> kWorkspaceTabs = [
   WorkspaceTabMeta(id: 'cgpa', label: 'CGPA', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'seating', label: 'Exam Seating', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'payments', label: 'Fee Payments', group: WorkspaceGroup.financial),
-  if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
-    WorkspaceTabMeta(
-      id: 'outpass',
-      label: 'Hostel Outpass',
-      group: WorkspaceGroup.hostelServices,
-    ),
   WorkspaceTabMeta(id: 'profile', label: 'Profile', group: WorkspaceGroup.account),
   WorkspaceTabMeta(id: 'settings', label: 'Settings', group: WorkspaceGroup.account),
 ];
+
+// Append the optional page so an asynchronous flag refresh can never change
+// the page index of Profile, Settings or any other permanent destination.
+const List<WorkspaceTabMeta> kAllWorkspaceTabs = [
+  ..._baseTabs,
+  WorkspaceTabMeta(
+    id: 'outpass',
+    label: 'Hostel Outpass',
+    group: WorkspaceGroup.hostelServices,
+  ),
+];
+const kWorkspaceTabs = FeatureFlags.HOSTEL_OUTPASS_ENABLED ? kAllWorkspaceTabs : _baseTabs;
 
 @immutable
 class NavHistoryEntry {
@@ -74,23 +80,24 @@ class NavHistoryEntry {
 
 /// Chronological navigation history stack supporting hardware back button & swipe navigation.
 class NavHistoryStack {
-  NavHistoryStack({this.maxEntries = 60})
+  NavHistoryStack({this.maxEntries = 60, this.tabs = kWorkspaceTabs})
       : _entries = [const NavHistoryEntry(tabId: 'overview')];
 
   final int maxEntries;
+  final List<WorkspaceTabMeta> tabs;
   final List<NavHistoryEntry> _entries;
 
   List<NavHistoryEntry> get entries => List.unmodifiable(_entries);
   NavHistoryEntry get current => _entries.last;
 
-  static int indexOfTab(String tabId) {
-    final idx = kWorkspaceTabs.indexWhere((t) => t.id == tabId);
+  static int indexOfTab(String tabId, {List<WorkspaceTabMeta> tabs = kWorkspaceTabs}) {
+    final idx = tabs.indexWhere((t) => t.id == tabId);
     return idx >= 0 ? idx : 0;
   }
 
   void push(NavHistoryEntry next) {
     final normalized = NavHistoryEntry(
-      tabId: kWorkspaceTabs.any((t) => t.id == next.tabId) ? next.tabId : 'overview',
+      tabId: tabs.any((t) => t.id == next.tabId) ? next.tabId : 'overview',
       subTab: next.tabId == 'profile'
           ? next.subTab.clamp(0, 2)
           : (next.tabId == 'payments'

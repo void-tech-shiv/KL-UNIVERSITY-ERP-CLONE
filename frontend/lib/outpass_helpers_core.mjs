@@ -300,7 +300,7 @@ export function normalizeOutpassApprovalStatus(rawApprovalStatus, rawCancellatio
       tone: 'danger',
     };
   }
-  if (lower === 'approved' || /\bapproved\b/i.test(lower) || lower === 'accept' || lower === 'accepted') {
+  if (/^(?:approved(?: by (?:the )?warden)?|accepted|accept)$/.test(lower)) {
     if (cancelRaw && /\bcancel(?:led|ed)?\b/i.test(cancelRaw) && !/\bnot\s+cancel/i.test(cancelRaw)) {
       return {
         status: 'cancelled',
@@ -406,7 +406,9 @@ export function validateHourlyOutpassDraft(draft, nowMs = Date.now()) {
   const outMins = parseClockTimeMinutes(draft?.outTime);
   if (outMins === null) {
     errors.outTime = 'Select a valid departure time.';
-  } else if (dateIso === todayIso && outMins < getAcademicDateParts(nowMs).totalMinutes) {
+  } else if (outMins % 30) {
+    errors.outTime = 'Choose a half-hour departure slot.';
+  } else if (dateIso === todayIso && outMins <= getAcademicDateParts(nowMs).totalMinutes) {
     errors.outTime = 'Departure time for today must be in the future (IST).';
   }
 
@@ -415,6 +417,8 @@ export function validateHourlyOutpassDraft(draft, nowMs = Date.now()) {
     errors.inTime = NO_VALID_RETURN_TIME_MESSAGE;
   } else if (inMins === null) {
     errors.inTime = 'Select a valid return time.';
+  } else if (inMins % 30) {
+    errors.inTime = 'Choose a half-hour return slot.';
   } else if (outMins !== null && inMins <= outMins) {
     errors.inTime = 'Return time must be at least 30 minutes after Out Time.';
   } else if (outMins !== null && inMins < outMins + 30) {
@@ -456,7 +460,7 @@ export function validateMultiDayOutpassDraft(draft, nowMs = Date.now()) {
 
   if (depMins === null) {
     errors.departureTime = 'Select a valid departure time.';
-  } else if (depIso === todayIso && depMins < getAcademicDateParts(nowMs).totalMinutes) {
+  } else if (depIso === todayIso && depMins <= getAcademicDateParts(nowMs).totalMinutes) {
     errors.departureTime = 'Departure time for today must be in the future (IST).';
   }
 
@@ -475,8 +479,10 @@ export function validateMultiDayOutpassDraft(draft, nowMs = Date.now()) {
 
   let durationMinutes = null;
   if (depMs !== null && retMs !== null) {
-    if (retMs <= depMs) {
-      errors.returnTime = 'Return date and time must be after departure date and time.';
+    if (depMins % 30 || retMins % 30) {
+      errors.returnTime = 'Choose half-hour time slots.';
+    } else if (retMs - depMs < 30 * 60_000) {
+      errors.returnTime = 'Return must be at least 30 minutes after departure.';
     } else {
       durationMinutes = Math.round((retMs - depMs) / 60_000);
     }
@@ -774,5 +780,35 @@ export function buildHourlyOutpassSubmissionPayload(input, nowMs = Date.now()) {
       meals,
       submissionKey,
     },
+  };
+}
+
+// Same wire format on Web and Flutter. Normalize only known student inputs.
+// The multi-day request has date-times and a reason, never meal or approval fields.
+export function buildOutpassSubmissionPayload(input, nowMs = Date.now()) {
+  const invalid = message => ({ ok: false, message, errors: { request: message } });
+  if (!input || typeof input.reason !== 'string' ||
+      ![undefined, 'hourly', 'multiday'].includes(input.category) ||
+      ![input.outTime, input.inTime].every(v => typeof v === 'string' && /^(?:[01]\d|2[0-3]):(?:00|30)$/.test(v)) ||
+      !input.appliedDateIso || parseOutpassDateIso(input.appliedDateIso) !== input.appliedDateIso ||
+      typeof input.submissionKey !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(input.submissionKey)) {
+    return invalid('Review the dates, half-hour slots and reason before submitting.');
+  }
+  if (input.category !== 'multiday') return buildHourlyOutpassSubmissionPayload(input, nowMs);
+
+  const { appliedDateIso, returnDateIso, outTime, inTime, submissionKey } = input;
+  if (!returnDateIso || parseOutpassDateIso(returnDateIso) !== returnDateIso) {
+    return invalid('Choose a valid return date.');
+  }
+  const reason = cleanOutpassText(input.reason);
+  const check = validateMultiDayOutpassDraft({
+    departureDateIso: appliedDateIso, departureTime: outTime, returnDateIso, returnTime: inTime, reason,
+  }, nowMs);
+  if (!check.valid) return invalid(Object.values(check.errors)[0]);
+  return {
+    ok: true,
+    payload: { category: 'multiday', appliedDateIso, returnDateIso, outTime, inTime, reason, submissionKey },
+    durationLabel: check.durationLabel,
+    durationMinutes: check.durationMinutes,
   };
 }

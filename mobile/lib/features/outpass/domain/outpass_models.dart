@@ -85,6 +85,8 @@ class OutpassCapabilities {
     this.applyHoursUrl = kErpOutpassHourlyUrl,
     this.applyDaysPortalUrl = kErpOutpassListUrl,
     this.directSubmissionVerified = false,
+    this.departureTimes,
+    this.returnTimes,
     this.directMultiDaySubmissionVerified = false,
     this.directCancellationVerified = false,
     this.directDetailsEndpointVerified = false,
@@ -93,6 +95,8 @@ class OutpassCapabilities {
   final String applyHoursUrl;
   final String applyDaysPortalUrl;
   final bool directSubmissionVerified;
+  final List<String>? departureTimes;
+  final List<String>? returnTimes;
   final bool directMultiDaySubmissionVerified;
   final bool directCancellationVerified;
   final bool directDetailsEndpointVerified;
@@ -103,6 +107,8 @@ class OutpassCapabilities {
       applyHoursUrl: json['applyHoursUrl']?.toString() ?? kErpOutpassHourlyUrl,
       applyDaysPortalUrl:
           json['applyDaysPortalUrl']?.toString() ?? kErpOutpassListUrl,
+      departureTimes: (json['departureTimes'] as List?)?.whereType<String>().toList(),
+      returnTimes: (json['returnTimes'] as List?)?.whereType<String>().toList(),
       directSubmissionVerified: json['directSubmissionVerified'] == true,
       directMultiDaySubmissionVerified:
           json['directMultiDaySubmissionVerified'] == true,
@@ -121,6 +127,7 @@ class OutpassSubmissionRequest {
     required this.reason,
     required this.meals,
     required this.submissionKey,
+    this.returnDateIso,
   });
 
   final String appliedDateIso;
@@ -129,14 +136,16 @@ class OutpassSubmissionRequest {
   final String reason;
   final OutpassMealPreferences meals;
   final String submissionKey;
+  final String? returnDateIso;
 
   Map<String, dynamic> toJson() => {
-        'category': 'hourly',
+        'category': returnDateIso == null ? 'hourly' : 'multiday',
+        if (returnDateIso != null) 'returnDateIso': returnDateIso,
         'appliedDateIso': appliedDateIso,
         'outTime': outTime,
         'inTime': inTime,
         'reason': reason,
-        'meals': {
+        if (returnDateIso == null) 'meals': {
           'breakfast': meals.breakfast.apiValue,
           'lunch': meals.lunch.apiValue,
           'snack': meals.snack.apiValue,

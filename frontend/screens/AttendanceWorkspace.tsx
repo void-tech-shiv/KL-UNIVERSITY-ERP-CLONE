@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { fmt, PARTS, projection, totals, type Course, type Part } from '../lib/calculator';
 import { readERP, writeERP } from '../lib/client/erp_cache';
-import { HOSTEL_OUTPASS_ENABLED } from '../lib/feature_flags.mjs';
+import { OutpassEnabledContext } from '../lib/client/outpass_context';
 import {
   DEFAULT_FEATURE_FLAGS,
   sanitizeCloudNotificationPrefs,
@@ -48,7 +48,7 @@ import { normalizeProfileFieldValue } from '../lib/profile_helpers';
 import { fetchPaymentsHistory, PaymentsApiError } from '../lib/client/payments_api';
 import { fetchProfileOverview, ProfileApiError } from '../lib/client/profile_api';
 import {
-  MAIN_WORKSPACE_TABS,
+  ALL_MAIN_WORKSPACE_TABS,
   WORKSPACE_NAV_GROUPS,
   WORKSPACE_NAV_ITEMS,
   createInitialNavHistory,
@@ -244,12 +244,6 @@ function resolveInitialWorkspaceRoute(
   fallbackView: WorkspaceTab,
   fallbackSubView: OutpassSubView,
 ): { view: WorkspaceTab; subView: OutpassSubView } {
-  if (!HOSTEL_OUTPASS_ENABLED) {
-    return {
-      view: fallbackView === 'outpass' ? 'overview' : fallbackView,
-      subView: 'dashboard',
-    };
-  }
   if (typeof window !== 'undefined') {
     const cleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
     const matched = ROUTE_PATH_TO_OUTPASS[cleanPath];
@@ -303,6 +297,7 @@ export default function AttendanceWorkspace({
   const { mode, setMode, perfMode } = useTheme();
   const maxKeepAliveViews = perfMode === 'battery' ? 3 : perfMode === 'high' ? 6 : 5;
 
+  const [flagsReady, setFlagsReady] = useState(false);
   const [cloudFlags, setCloudFlags] = useState<FeatureFlagsMap>(() => ({ ...DEFAULT_FEATURE_FLAGS }));
   const [maintenanceMessage, setMaintenanceMessage] = useState('');
   const [publicAds, setPublicAds] = useState<PublicAdItem[]>([]);
@@ -394,9 +389,6 @@ export default function AttendanceWorkspace({
   useEffect(() => {
     setErpMemoryCacheOwner(studentId);
     clearDecodedAvatarCache();
-    if (!HOSTEL_OUTPASS_ENABLED && typeof window !== 'undefined' && window.location.pathname.startsWith('/outpass')) {
-      window.history.replaceState(null, '', '/');
-    }
     const resolved = resolveInitialWorkspaceRoute(initialView, initialOutpassSubView);
     setView(resolved.view);
     setOutpassRouteSubView(resolved.subView);
@@ -560,16 +552,24 @@ export default function AttendanceWorkspace({
     [view, profileSubTab, maxKeepAliveViews, readCurrentScrollOffset, restoreScrollOffset],
   );
 
+  const outpassEnabled = cloudFlags.hostel_outpass === true;
+  useEffect(() => {
+    if (!flagsReady || outpassEnabled || view !== 'outpass') return;
+    if (window.location.pathname.startsWith('/outpass')) window.history.replaceState(null, '', '/');
+    historyStackRef.current = createInitialNavHistory();
+    applyViewTransition('overview');
+  }, [flagsReady, view, outpassEnabled, applyViewTransition]);
+
   const hiddenWorkspaceTabs = useMemo<WorkspaceTab[]>(() => {
     const hidden: WorkspaceTab[] = [];
-    if (!(HOSTEL_OUTPASS_ENABLED || cloudFlags.hostel_outpass)) hidden.push('outpass');
+    if (!outpassEnabled) hidden.push('outpass');
     if (!cloudFlags.course_handouts) hidden.push('handouts');
     if (!cloudFlags.internal_marks_beta) hidden.push('internals');
     return hidden;
-  }, [cloudFlags.hostel_outpass, cloudFlags.course_handouts, cloudFlags.internal_marks_beta]);
+  }, [outpassEnabled, cloudFlags.course_handouts, cloudFlags.internal_marks_beta]);
 
   const enabledWorkspaceTabs = useMemo(
-    () => MAIN_WORKSPACE_TABS.filter((id) => !hiddenWorkspaceTabs.includes(id)),
+    () => ALL_MAIN_WORKSPACE_TABS.filter((id) => !hiddenWorkspaceTabs.includes(id)),
     [hiddenWorkspaceTabs],
   );
 
@@ -732,6 +732,7 @@ export default function AttendanceWorkspace({
     void fetchPublicFeatureFlags().then((res) => {
       if (cancelled) return;
       setCloudFlags(res.flags);
+      setFlagsReady(true);
       setMaintenanceMessage(res.maintenanceMessage);
       if (res.flags.advertisements) {
         void fetchPublicWebAds().then((ads) => {
@@ -1391,6 +1392,7 @@ export default function AttendanceWorkspace({
   const sidebarDisplayName = activePreferences.nickname || profileFullName || 'Student';
   const greetingName = activePreferences.nickname || profileFullName || 'Student';
   const smartNotifs = useSmartNotifications({
+    outpassEnabled,
     studentId,
     greetingName: greetingName === 'Student' ? '' : greetingName,
     target,
@@ -1449,7 +1451,7 @@ export default function AttendanceWorkspace({
       refreshPayments();
       return;
     }
-    if (HOSTEL_OUTPASS_ENABLED && view === 'outpass') {
+    if (outpassEnabled && view === 'outpass') {
       setOutpassNonce((n) => n + 1);
       return;
     }
@@ -1462,13 +1464,14 @@ export default function AttendanceWorkspace({
     } else {
       void loadTerms(undefined, true);
     }
-  }, [refreshProfile, refreshPayments, view, terms, year, semester, syncAttendance, loadTerms]);
+  }, [refreshProfile, refreshPayments, outpassEnabled, view, terms, year, semester, syncAttendance, loadTerms]);
 
   const handleRefreshTerms = useCallback(() => {
     void loadTerms(undefined, true);
   }, [loadTerms]);
 
   return (
+    <OutpassEnabledContext.Provider value={outpassEnabled}>
     <div className="at-app">
       <div className={'at-sidebar-shell ' + (sidebarCollapsed ? 'is-collapsed' : '')}>
         <aside className="at-sidebar">
@@ -1837,13 +1840,14 @@ export default function AttendanceWorkspace({
               </div>
             )}
 
-            {HOSTEL_OUTPASS_ENABLED && visitedViews.has('outpass') && (
+            {outpassEnabled && visitedViews.has('outpass') && (
               <div className="at-view-pane" hidden={view !== 'outpass'} aria-hidden={view !== 'outpass'}>
                 <FeatureErrorBoundary
                   featureName="Hostel Outpass"
                   resetKey={`${studentId}:${outpassNonce}`}>
                   <OutpassScreen
                     key={studentId}
+                    online={connectivityMode === 'online'}
                     studentId={studentId}
                     csrfToken={csrfToken}
                     refreshNonce={outpassNonce}
@@ -2220,5 +2224,6 @@ export default function AttendanceWorkspace({
         />
       )}
     </div>
+    </OutpassEnabledContext.Provider>
   );
 }

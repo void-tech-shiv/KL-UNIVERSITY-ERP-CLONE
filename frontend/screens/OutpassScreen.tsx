@@ -31,7 +31,7 @@ import {
   submitHourlyOutpassRequest,
 } from '../lib/client/outpass_api';
 import {
-  buildHourlyOutpassSubmissionPayload,
+  buildOutpassSubmissionPayload,
   classifyOutpassSchedule,
   computeOutpassSummary,
   createOutpassSubmissionKey,
@@ -49,14 +49,12 @@ import {
   getAvailableDepartureSlots,
   getAvailableReturnSlots,
   mergeOutpassPages,
-  resolveReturnTimeAfterOutChange,
   validateHourlyOutpassDraft,
   validateMultiDayOutpassDraft,
   type HourlyOutpassDraft,
   type MealPreferenceValue,
   type MultiDayOutpassDraft,
   type OutpassApprovalStatus,
-  type OutpassCapabilities,
   type OutpassCategory,
   type OutpassEligibilityApiResponse,
   type OutpassMealPreferences,
@@ -100,11 +98,13 @@ function schedulePillClass(status: string): string {
 }
 
 export default function OutpassScreen({
+  online = true,
   studentId,
   csrfToken = '',
   refreshNonce = 0,
   initialSubView = 'dashboard',
 }: {
+  online?: boolean;
   studentId: string;
   csrfToken?: string;
   refreshNonce?: number;
@@ -112,7 +112,7 @@ export default function OutpassScreen({
 }) {
   const [subView, setSubView] = useState<OutpassSubView>(initialSubView);
   const [records, setRecords] = useState<OutpassRequest[]>([]);
-  const [capabilities, setCapabilities] = useState<OutpassCapabilities | null>(null);
+  const [portalOnly, setPortalOnly] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<OutpassRequest | null>(null);
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -180,19 +180,26 @@ export default function OutpassScreen({
   }, [initialSubView]);
 
   const navigateSubView = useCallback((next: OutpassSubView, req?: OutpassRequest | null) => {
+    if (submittingRef.current) return;
     if (req !== undefined) setSelectedRequest(req);
     setReviewMode(null);
     setConfirmSubmitOpen(false);
     setSubmitError('');
     setSubmitUncertain(false);
-    if (next !== 'apply-hours') setSubmissionSuccess(null);
+    setSubmissionSuccess(null);
     setShowErrors(false);
     setSubView(next);
   }, []);
 
+  const activeDateForCheck =
+    subView === 'apply-days' ? multiDraft.departureDateIso : subView === 'apply-hours' ? hourlyDraft.appliedDateIso || todayIso : todayIso;
+  const activeEndDateForCheck = subView === 'apply-days' ? multiDraft.returnDateIso : activeDateForCheck;
+
   const syncPageOneAndEligibility = useCallback(
-    async ({ force = false, targetDate }: { force?: boolean; targetDate?: string } = {}) => {
+    async ({ force = false }: { force?: boolean } = {}) => {
       abortHistoryRef.current?.abort();
+      abortEligRef.current?.abort();
+      setEligibilityLoading(true);
       const ctrl = new AbortController();
       abortHistoryRef.current = ctrl;
 
@@ -214,7 +221,6 @@ export default function OutpassScreen({
         setHasNextPage(res.hasNextPage);
         setNextPage(res.nextPage);
         setExceededMaxPages(res.exceededMaxPages);
-        if (res.capabilities) setCapabilities(res.capabilities);
 
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
@@ -234,7 +240,8 @@ export default function OutpassScreen({
         if (!ctrl.signal.aborted) setLoadingInitial(false);
       }
 
-      const checkDate = targetDate || hourlyDraft.appliedDateIso || todayIso;
+      if (ctrl.signal.aborted) return;
+      const checkDate = activeDateForCheck;
       abortEligRef.current?.abort();
       const eligCtrl = new AbortController();
       abortEligRef.current = eligCtrl;
@@ -247,7 +254,7 @@ export default function OutpassScreen({
         });
         if (eligCtrl.signal.aborted) return;
         setEligibilityResp(elig);
-        if (elig.capabilities) setCapabilities(elig.capabilities);
+        setPortalOnly(false);
       } catch (err) {
         if (eligCtrl.signal.aborted) return;
         setEligibilityError(
@@ -260,7 +267,7 @@ export default function OutpassScreen({
         if (!eligCtrl.signal.aborted) setEligibilityLoading(false);
       }
     },
-    [hourlyDraft.appliedDateIso, todayIso],
+    [activeDateForCheck],
   );
 
   // Lazy load on mount or student switch, and abort cleanly on unmount
@@ -281,8 +288,8 @@ export default function OutpassScreen({
       setSubmitError('');
       setSubmitUncertain(false);
       setConfirmSubmitOpen(false);
-      void syncPageOneAndEligibility({ force: false });
     }
+    void syncPageOneAndEligibility({ force: false });
     return () => {
       abortHistoryRef.current?.abort();
       abortEligRef.current?.abort();
@@ -303,8 +310,7 @@ export default function OutpassScreen({
     if (typeof document === 'undefined') return;
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
-        const dateNow = getAcademicDateParts(Date.now()).dateIso;
-        void syncPageOneAndEligibility({ force: true, targetDate: dateNow });
+        void syncPageOneAndEligibility({ force: true });
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -340,13 +346,8 @@ export default function OutpassScreen({
     return merged.records;
   }, [records, eligibilityResp]);
 
-  const activeDateForCheck =
-    subView === 'apply-days' ? multiDraft.departureDateIso : hourlyDraft.appliedDateIso || todayIso;
-  const activeEndDateForCheck =
-    subView === 'apply-days' ? multiDraft.returnDateIso : hourlyDraft.appliedDateIso || todayIso;
-
   const dailyEligibility = useMemo(() => {
-    if (eligibilityError || !eligibilityResp) {
+    if (eligibilityLoading || eligibilityError || !eligibilityResp || eligibilityResp.targetDateIso !== activeDateForCheck) {
       return evaluateDailyOutpassEligibility({
         targetDateIso: activeDateForCheck,
         targetEndDateIso: activeEndDateForCheck,
@@ -364,6 +365,7 @@ export default function OutpassScreen({
       upstreamBlockedMessage: eligibilityResp.upstreamMessage,
     });
   }, [
+    eligibilityLoading,
     eligibilityError,
     eligibilityResp,
     activeDateForCheck,
@@ -394,19 +396,19 @@ export default function OutpassScreen({
     [records, statusFilter, categoryFilter, searchQuery, dateFrom, dateTo, sortBy],
   );
 
-  // Hourly slot options
-  const departureSlots = useMemo(
-    () => getAvailableDepartureSlots(hourlyDraft.appliedDateIso, Date.now()),
-    [hourlyDraft.appliedDateIso],
-  );
-  const selectedOutMins = useMemo(
-    () => parseClockTimeMinutes(hourlyDraft.outTime),
-    [hourlyDraft.outTime],
-  );
-  const returnSlots = useMemo(
-    () => (selectedOutMins !== null ? getAvailableReturnSlots(selectedOutMins) : []),
-    [selectedOutMins],
-  );
+  // Intersect ERP options with the half-hour rules. Without a verified form,
+  // the local slot list can only be used to review a draft for the portal.
+  const capabilities = eligibilityResp?.targetDateIso === activeDateForCheck
+    ? eligibilityResp.capabilities : undefined;
+  const { totalMinutes } = getAcademicDateParts(nowMs);
+  const departureSlots = getAvailableDepartureSlots(hourlyDraft.appliedDateIso, nowMs)
+    .filter(slot => (hourlyDraft.appliedDateIso !== todayIso || slot.minutes > totalMinutes) &&
+      (!capabilities?.departureTimes || capabilities.departureTimes.includes(slot.value24)));
+  const selectedOutMins = parseClockTimeMinutes(hourlyDraft.outTime);
+  const returnSlots = (selectedOutMins === null ? [] : getAvailableReturnSlots(selectedOutMins))
+    .filter(slot => !capabilities?.returnTimes || capabilities.returnTimes.includes(slot.value24));
+  const selectedSlotsValid = departureSlots.some(s => s.value24 === hourlyDraft.outTime) &&
+    returnSlots.some(s => s.value24 === hourlyDraft.inTime);
   const hourlyValidation = useMemo(
     () => validateHourlyOutpassDraft(hourlyDraft, Date.now()),
     [hourlyDraft],
@@ -425,17 +427,23 @@ export default function OutpassScreen({
     }, 900);
   }, []);
 
-  const directSubmissionVerified = Boolean(
-    capabilities?.directSubmissionVerified ?? eligibilityResp?.capabilities?.directSubmissionVerified,
-  );
+  const isHome = reviewMode === 'multiday';
+  const directSubmissionVerified = !portalOnly && eligibilityResp?.upstreamFormAvailable &&
+    (isHome ? capabilities?.directMultiDaySubmissionVerified : capabilities?.directSubmissionVerified);
+  const canSend = online && dailyEligibility.canApply && !submitting && !submitUncertain &&
+    (isHome ? multiValidation.valid : hourlyValidation.valid && selectedSlotsValid);
 
-  const handleConfirmAndSubmit = useCallback(async () => {
-    if (submittingRef.current || submitting) return;
-    const key = submissionKey || createOutpassSubmissionKey();
-    const built = buildHourlyOutpassSubmissionPayload(
-      { ...hourlyDraft, submissionKey: key },
-      Date.now(),
-    );
+  const handleConfirmAndSubmit = async () => {
+    if (submittingRef.current || !confirmSubmitOpen || !reviewMode || !canSend || !directSubmissionVerified) return;
+    const built = buildOutpassSubmissionPayload(isHome ? {
+      category: 'multiday',
+      appliedDateIso: multiDraft.departureDateIso,
+      returnDateIso: multiDraft.returnDateIso,
+      outTime: multiDraft.departureTime,
+      inTime: multiDraft.returnTime,
+      reason: multiDraft.reason,
+      submissionKey,
+    } : { ...hourlyDraft, submissionKey }, Date.now());
     if (!built.ok) {
       setShowErrors(true);
       setConfirmSubmitOpen(false);
@@ -463,18 +471,19 @@ export default function OutpassScreen({
       setConfirmSubmitOpen(false);
       setReviewMode(null);
       setSubmissionSuccess(result);
-      setHourlyDraft((prev) => ({
-        ...prev,
-        outTime: '',
-        inTime: '',
-        reason: '',
-      }));
-      void syncPageOneAndEligibility({ force: true, targetDate: built.payload.appliedDateIso });
+      if (isHome) {
+        setMultiDraft(prev => ({ ...prev, reason: '' }));
+        setSubView('history');
+      } else {
+        setHourlyDraft(prev => ({ ...prev, outTime: '', inTime: '', reason: '' }));
+      }
+      void syncPageOneAndEligibility({ force: true });
     } catch (err) {
       setConfirmSubmitOpen(false);
       if (err instanceof OutpassApiError) {
         setSubmitError(err.message);
         setSubmitUncertain(Boolean(err.uncertain));
+        if (err.fallbackUrl && !err.uncertain) setPortalOnly(true);
       } else {
         setSubmitError(err instanceof Error ? err.message : 'Unable to submit outpass request.');
       }
@@ -482,10 +491,64 @@ export default function OutpassScreen({
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [csrfToken, hourlyDraft, submissionKey, submitting, syncPageOneAndEligibility]);
+  };
+
+  const slotChanged = !isHome && hourlyDraft.inTime && !selectedSlotsValid && !eligibilityLoading;
+  const reviewActions = (
+    <>
+      {slotChanged && <p role="alert">Choose updated times before you continue.</p>}
+      {submitError && <div className="at-message at-message-error" role="alert">{submitError}</div>}
+      {submitUncertain ? (
+        <button type="button" className="at-btn at-btn-outline" onClick={() => {
+          navigateSubView('history');
+          void syncPageOneAndEligibility({ force: true });
+        }}>Check request history</button>
+      ) : (
+        <>
+          <p className="at-outpass-muted">
+            {directSubmissionVerified
+              ? 'Your warden must approve the request before you leave.'
+              : 'Finish the application on KL ERP. Your draft has not been sent.'}
+          </p>
+          <div className="at-outpass-cta-row">
+            <button type="button" className="at-btn at-btn-ghost" disabled={submitting}
+              onClick={() => { setSubmitError(''); setReviewMode(null); setConfirmSubmitOpen(false); }}>
+              Edit request
+            </button>
+            {directSubmissionVerified ? !confirmSubmitOpen && (
+              <button type="button" className="at-btn at-btn-primary" disabled={!canSend}
+                onClick={() => {
+                  setSubmissionKey(createOutpassSubmissionKey());
+                  setSubmitError('');
+                  setConfirmSubmitOpen(true);
+                }}>Submit request</button>
+            ) : (
+              <button type="button" className="at-btn at-btn-primary" disabled={!canSend}
+                onClick={() => openOfficialErpPortal(isHome ? ERP_OUTPASS_LIST_URL : ERP_OUTPASS_HOURLY_URL)}>
+                Continue to KL ERP <ExternalLink size={15} />
+              </button>
+            )}
+          </div>
+          {confirmSubmitOpen && directSubmissionVerified && (
+            <div className="at-outpass-review-box" role="group" aria-label="Confirm outpass submission">
+              <h4>{OUTPASS_SUBMIT_CONFIRM_PROMPT}</h4>
+              <div className="at-outpass-cta-row">
+                <button type="button" className="at-btn at-btn-ghost" disabled={submitting}
+                  onClick={() => setConfirmSubmitOpen(false)}>Cancel</button>
+                <button type="button" className="at-btn at-btn-primary" disabled={!canSend}
+                  onClick={() => void handleConfirmAndSubmit()}>
+                  {submitting ? 'Submitting…' : 'Confirm & submit'}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
 
   const renderEligibilityBanner = () => {
-    if (eligibilityLoading && !eligibilityResp) {
+    if (eligibilityLoading) {
       return (
         <div className="at-cache-notice" role="status">
           <Clock3 size={16} /> Verifying daily hostel outpass eligibility…
@@ -514,7 +577,8 @@ export default function OutpassScreen({
         <div className="at-outpass-limit-banner" role="alert">
           <AlertTriangle size={18} />
           <div style={{ flex: 1 }}>
-            <strong>Daily Limit Reached</strong>
+            <strong>{dailyEligibility.status === 'ineligible' ? 'Hostel residents only' :
+              dailyEligibility.status === 'blocked_existing' ? 'Daily limit reached' : 'Application unavailable'}</strong>
             <p>{dailyEligibility.message}</p>
             {dailyEligibility.blockingRequest && (
               <div className="at-outpass-limit-meta">
@@ -566,16 +630,24 @@ export default function OutpassScreen({
         </div>
       </div>
 
+      {subView === 'history' && submissionSuccess && (
+        <p className="at-cache-notice" role="status">{submissionSuccess.message}</p>
+      )}
+      {!online && <p className="at-cache-notice" role="status">Reconnect to verify eligibility and apply.</p>}
+      {eligibilityResp?.ineligibleHostel && (
+        <p className="at-cache-notice" role="status">Outing requests are available to eligible hostel residents.</p>
+      )}
       {/* Sub-navigation bar */}
       <div className="at-profile-tabs" role="tablist" aria-label="Hostel outpass sections">
         {(
           [
             ['dashboard', 'Overview', DoorOpen],
-            ['apply-hours', 'Apply (Hours)', Clock3],
-            ['apply-days', 'Apply (Days)', CalendarDays],
+            ['apply-hours', 'Local outing', Clock3],
+            ['apply-days', 'Home outing', CalendarDays],
             ['history', 'Request History', History],
           ] as const
         ).map(([id, label, Icon]) => {
+          if (eligibilityResp?.ineligibleHostel && id.startsWith('apply-')) return null;
           const active = subView === id || (subView === 'details' && id === 'history');
           return (
             <button
@@ -720,14 +792,16 @@ export default function OutpassScreen({
               <button
                 type="button"
                 className="at-btn at-btn-primary"
+                disabled={eligibilityResp?.ineligibleHostel === true}
                 onClick={() => navigateSubView('apply-hours')}>
-                <Clock3 size={16} /> Apply Outpass for Hours
+                <Clock3 size={16} /> Local outing (hours)
               </button>
               <button
                 type="button"
                 className="at-btn at-btn-outline"
+                disabled={eligibilityResp?.ineligibleHostel === true}
                 onClick={() => navigateSubView('apply-days')}>
-                <CalendarDays size={16} /> Apply Outpass for Days
+                <CalendarDays size={16} /> Home outing (days)
               </button>
               <button
                 type="button"
@@ -741,12 +815,12 @@ export default function OutpassScreen({
       )}
 
       {/* ==================== HOURLY FORM ==================== */}
-      {subView === 'apply-hours' && (
+      {subView === 'apply-hours' && !eligibilityResp?.ineligibleHostel && (
         <section className="at-panel at-outpass-form-panel">
           <div className="at-panel-head">
             <div>
-              <h2>Apply Outpass for Hours</h2>
-              <p>Draft and verify timing &amp; meal preferences in Asia/Kolkata before opening KL ERP.</p>
+              <h2>Local outing (hours)</h2>
+              <p>Choose times in IST and select the meals you need.</p>
             </div>
           </div>
 
@@ -804,23 +878,6 @@ export default function OutpassScreen({
           ) : reviewMode === 'hourly' ? (
             <div className="at-outpass-review-box">
               <h3>Review Hourly Outpass Request</h3>
-              {submitError && (
-                <div className="at-message at-message-error" role="alert" style={{ marginBottom: 12 }}>
-                  <AlertTriangle size={16} />
-                  <div style={{ flex: 1 }}>
-                    <div>{submitError}</div>
-                    {submitUncertain && (
-                      <button
-                        type="button"
-                        className="at-btn at-btn-ghost"
-                        style={{ marginTop: 6 }}
-                        onClick={() => navigateSubView('history')}>
-                        Check Request History
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
               <dl className="at-outpass-review-dl">
                 <div>
                   <dt>Applied Date</dt>
@@ -851,76 +908,7 @@ export default function OutpassScreen({
                   </dd>
                 </div>
               </dl>
-              <div className="at-cache-notice">
-                <Info size={16} />{' '}
-                {directSubmissionVerified
-                  ? 'Submitting sends a permission request using your authenticated student session. Warden approval is required before exit.'
-                  : 'Authorized direct write submission contract is currently unavailable. Continuing opens the official KL ERP form in a new tab.'}
-              </div>
-              <div className="at-outpass-cta-row">
-                <button
-                  type="button"
-                  className="at-btn at-btn-ghost"
-                  disabled={submitting}
-                  onClick={() => {
-                    setSubmitError('');
-                    setSubmitUncertain(false);
-                    setReviewMode(null);
-                  }}>
-                  Edit Request
-                </button>
-                {directSubmissionVerified ? (
-                  <button
-                    type="button"
-                    className="at-btn at-btn-primary"
-                    disabled={!dailyEligibility.canApply || !hourlyValidation.valid || submitting}
-                    onClick={() => {
-                      setSubmissionKey(createOutpassSubmissionKey());
-                      setSubmitError('');
-                      setConfirmSubmitOpen(true);
-                    }}>
-                    {submitting ? 'Submitting Request…' : 'Submit Outpass Request'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="at-btn at-btn-primary"
-                    disabled={!dailyEligibility.canApply || !hourlyValidation.valid}
-                    onClick={() => openOfficialErpPortal(ERP_OUTPASS_HOURLY_URL)}>
-                    Continue to Official ERP <ExternalLink size={15} />
-                  </button>
-                )}
-              </div>
-
-              {confirmSubmitOpen && (
-                <div
-                  className="at-outpass-review-box"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label="Confirm outpass submission"
-                  style={{ marginTop: 14, borderWidth: 2 }}>
-                  <h4 style={{ marginTop: 0 }}>{OUTPASS_SUBMIT_CONFIRM_PROMPT}</h4>
-                  <p className="at-outpass-muted" style={{ marginTop: 0 }}>
-                    Only a permission request is submitted. Official approval remains with the hostel warden.
-                  </p>
-                  <div className="at-outpass-cta-row">
-                    <button
-                      type="button"
-                      className="at-btn at-btn-ghost"
-                      disabled={submitting}
-                      onClick={() => setConfirmSubmitOpen(false)}>
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="at-btn at-btn-primary"
-                      disabled={submitting}
-                      onClick={() => void handleConfirmAndSubmit()}>
-                      {submitting ? 'Submitting…' : 'Confirm & Submit'}
-                    </button>
-                  </div>
-                </div>
-              )}
+              {reviewActions}
             </div>
           ) : (
             <div className="at-outpass-form-grid">
@@ -939,7 +927,6 @@ export default function OutpassScreen({
                       outTime: '',
                       inTime: '',
                     }));
-                    void syncPageOneAndEligibility({ force: false, targetDate: nextDate });
                   }}
                 />
                 {showErrors && hourlyValidation.errors.appliedDateIso && (
@@ -957,7 +944,7 @@ export default function OutpassScreen({
                     setHourlyDraft((prev) => ({
                       ...prev,
                       outTime: nextOut,
-                      inTime: resolveReturnTimeAfterOutChange(nextOut, prev.inTime),
+                      inTime: '',
                     }));
                   }}>
                   <option value="">Select departure time</option>
@@ -1078,7 +1065,7 @@ export default function OutpassScreen({
                     disabled={!dailyEligibility.canApply}
                     onClick={() => {
                       setShowErrors(true);
-                      if (hourlyValidation.valid && dailyEligibility.canApply) {
+                      if (hourlyValidation.valid && selectedSlotsValid && dailyEligibility.canApply) {
                         setSubmitError('');
                         setSubmitUncertain(false);
                         setConfirmSubmitOpen(false);
@@ -1095,18 +1082,15 @@ export default function OutpassScreen({
       )}
 
       {/* ==================== MULTI-DAY FORM ==================== */}
-      {subView === 'apply-days' && (
+      {subView === 'apply-days' && !eligibilityResp?.ineligibleHostel && (
         <section className="at-panel at-outpass-form-panel">
           <div className="at-panel-head">
             <div>
-              <h2>Apply Outpass for Days</h2>
-              <p>Multi-day outing calculator and review. Live submission opens the official ERP portal.</p>
+              <h2>Home outing (days)</h2>
+              <p>Choose your departure and return dates and times in IST.</p>
             </div>
           </div>
 
-          <div className="at-cache-notice">
-            <Info size={16} /> Multi-day ERP form endpoint details are not yet verified; prepare and verify your dates here, then continue directly on official KL ERP.
-          </div>
 
           {renderEligibilityBanner()}
 
@@ -1137,21 +1121,7 @@ export default function OutpassScreen({
                   <dd>{multiDraft.reason}</dd>
                 </div>
               </dl>
-              <div className="at-outpass-cta-row">
-                <button
-                  type="button"
-                  className="at-btn at-btn-ghost"
-                  onClick={() => setReviewMode(null)}>
-                  Edit Request
-                </button>
-                <button
-                  type="button"
-                  className="at-btn at-btn-primary"
-                  disabled={!dailyEligibility.canApply || !multiValidation.valid}
-                  onClick={() => openOfficialErpPortal(ERP_OUTPASS_LIST_URL)}>
-                  Continue to Official ERP <ExternalLink size={15} />
-                </button>
-              </div>
+              {reviewActions}
             </div>
           ) : (
             <div className="at-outpass-form-grid">
@@ -1169,7 +1139,6 @@ export default function OutpassScreen({
                       departureDateIso: dep,
                       returnDateIso: prev.returnDateIso < dep ? dep : prev.returnDateIso,
                     }));
-                    void syncPageOneAndEligibility({ force: false, targetDate: dep });
                   }}
                 />
                 {showErrors && multiValidation.errors.departureDateIso && (
@@ -1585,7 +1554,7 @@ export default function OutpassScreen({
               </dl>
 
               <div className="at-cache-notice">
-                <Info size={16} /> Student cancellation &amp; QR gate-pass endpoints are not verified in ERP; status shown reflects official ERP records only.
+                <Info size={16} /> Check KL ERP for the latest gate pass and cancellation options.
               </div>
             </div>
           )}

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/config/feature_flags.dart';
+import '../../cloud_sync/presentation/cloud_v8_providers.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_avatar.dart';
@@ -366,7 +366,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                         )
                     : null,
               ),
-              if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
+              if (ref.watch(remoteFeatureFlagsProvider).hostelOutpass)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Hostel Outpass Alerts'),

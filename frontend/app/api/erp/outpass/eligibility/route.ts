@@ -1,3 +1,4 @@
+import { readOutpassOptions } from '../../../../../lib/server/outpass_form.mjs';
 import { NextRequest, NextResponse } from 'next/server';
 import { clearERPState, failFromCatch, setERPState, upstream } from '../../../../../lib/server/erp';
 import {
@@ -12,7 +13,6 @@ import { authorizeProfileRequest } from '../../../../../lib/server/erp_profile_a
 import { parseOutpassDateIso } from '../../../../../lib/outpass_helpers_core.mjs';
 import { getAcademicDateParts } from '../../../../../lib/scheduling_engine.mjs';
 import { classifyERPTransportError } from '../../../../../lib/server/erp_transport';
-import { HOSTEL_OUTPASS_ENABLED } from '../../../../../lib/feature_flags.mjs';
 import { isFeatureFlagEnabled } from '../../../../../lib/server/cloud_v8.mjs';
 import type { OutpassEligibilityApiResponse } from '../../../../../lib/outpass_types';
 
@@ -33,7 +33,7 @@ function eligibilityError(message: string, code: string, status = 502) {
 }
 
 export async function GET(request: NextRequest) {
-  if (!HOSTEL_OUTPASS_ENABLED && !(await isFeatureFlagEnabled('hostel_outpass'))) {
+  if (!(await isFeatureFlagEnabled('hostel_outpass'))) {
     return eligibilityError('Hostel Outpass is temporarily disabled.', 'HOSTEL_OUTPASS_DISABLED', 503);
   }
   const auth = await authorizeProfileRequest(request);
@@ -66,7 +66,8 @@ export async function GET(request: NextRequest) {
     const parsedList = parseOutpassHistoryPageHtml(listHtml, state.studentId, 1);
 
     // 2. Read-only GET on confirmed hourly form to check hosteller eligibility/alerts without submitting
-    let upstreamFormAvailable = true;
+    const capabilities = getOutpassCapabilities();
+    let upstreamFormAvailable = false;
     let ineligibleHostel = false;
     let upstreamMessage: string | null = null;
 
@@ -85,6 +86,9 @@ export async function GET(request: NextRequest) {
       upstreamFormAvailable = parsedForm.upstreamFormAvailable;
       ineligibleHostel = parsedForm.ineligibleHostel;
       upstreamMessage = parsedForm.upstreamMessage;
+      if (upstreamFormAvailable && !ineligibleHostel && !upstreamMessage) {
+        Object.assign(capabilities, readOutpassOptions(formHtml, state.studentId));
+      }
     } else {
       await setERPState(state);
       return eligibilityError(
@@ -105,7 +109,7 @@ export async function GET(request: NextRequest) {
       upstreamMessage,
       recentRecords: parsedList.records,
       paginationTotalItems: parsedList.totalItems,
-      capabilities: getOutpassCapabilities(),
+      capabilities,
     };
 
     return NextResponse.json(body, { status: 200, headers: OUTPASS_HEADERS });
