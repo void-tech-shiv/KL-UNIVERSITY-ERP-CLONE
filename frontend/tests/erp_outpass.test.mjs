@@ -11,6 +11,7 @@ import {
   createOutpassSubmissionKey,
   DAILY_OUTPASS_LIMIT_MESSAGE,
   evaluateDailyOutpassEligibility,
+  evaluateOutpassOverviewStatus,
   filterAndSortOutpassRequests,
   findCurrentlyValidApprovedOutpass,
   formatOutpassDateTime24h,
@@ -18,6 +19,7 @@ import {
   generateThirtyMinuteSlots,
   getAvailableDepartureSlots,
   getAvailableReturnSlots,
+  getRecentOutpassRequests,
   mergeOutpassPages,
   normalizeOutpassApprovalStatus,
   NO_VALID_RETURN_TIME_MESSAGE,
@@ -1008,4 +1010,78 @@ test('admin switch can enable and revoke the default-off module without a rebuil
     setMongoRepoForTest(null);
     resetCloudV8CachesForTest();
   }
+});
+
+test('Overview status card, recent 5 requests, and auto-pagination UI invariants hold', () => {
+  const nowMs = Date.UTC(2026, 11, 20, 7, 30); // 13:00 IST on 2026-12-20
+  const activeReq = {
+    requestId: 'OP-ACT',
+    outingDate: '2026-12-20',
+    outingDateIso: '2026-12-20',
+    outTime: '12:00',
+    inTime: '16:00',
+    outingCategory: 'hourly',
+    approvalStatus: 'approved',
+    approvalLabel: 'Approved',
+    reason: 'Bank visit',
+    outTimestampMs: Date.UTC(2026, 11, 20, 6, 30),
+    inTimestampMs: Date.UTC(2026, 11, 20, 10, 30),
+  };
+  const upcomingReq = {
+    ...activeReq,
+    requestId: 'OP-UP',
+    outTime: '17:00',
+    inTime: '20:00',
+    outTimestampMs: Date.UTC(2026, 11, 20, 11, 30),
+    inTimestampMs: Date.UTC(2026, 11, 20, 14, 30),
+  };
+  const pendingReq = {
+    ...activeReq,
+    requestId: 'OP-PEND',
+    approvalStatus: 'pending',
+    approvalLabel: 'Pending',
+  };
+
+  assert.equal(
+    evaluateOutpassOverviewStatus({ requests: [activeReq, upcomingReq], nowMs }).kind,
+    'active',
+  );
+  assert.equal(
+    evaluateOutpassOverviewStatus({ requests: [upcomingReq], nowMs }).kind,
+    'upcoming',
+  );
+  assert.equal(
+    evaluateOutpassOverviewStatus({ requests: [pendingReq], nowMs }).kind,
+    'pending',
+  );
+  assert.equal(
+    evaluateOutpassOverviewStatus({
+      requests: [],
+      eligibility: { status: 'eligible' },
+      nowMs,
+    }).eligibilityBadge?.label,
+    'Local outing eligible today',
+  );
+  assert.equal(
+    evaluateOutpassOverviewStatus({ requests: [], historyAvailable: false, nowMs }).kind,
+    'unavailable',
+  );
+
+  const many = Array.from({ length: 7 }, (_, i) => ({
+    ...activeReq,
+    requestId: `OP-${i}`,
+    outTimestampMs: nowMs + i * 60_000,
+  }));
+  const recent = getRecentOutpassRequests(many, 5);
+  assert.equal(recent.length, 5);
+  assert.equal(recent[0].requestId, 'OP-6');
+  assert.equal(recent[4].requestId, 'OP-2');
+
+  const screenSrc = readFileSync(new URL('../screens/OutpassScreen.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(screenSrc, /No active approved outpass is valid at this exact time/);
+  assert.doesNotMatch(screenSrc, /Showing summary counters for/);
+  assert.doesNotMatch(screenSrc, /Outpass Actions/);
+  assert.match(screenSrc, /fetchAllOutpassHistoryPages/);
+  assert.match(screenSrc, /Recent Outpass History/);
+  assert.match(screenSrc, /View All/);
 });

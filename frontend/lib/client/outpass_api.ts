@@ -2,9 +2,11 @@ import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from './cache_policy';
 import { fetchPublicFeatureFlags } from './cloud_sync';
 import { fetchWithErpCache, invalidateErpMemoryPrefix } from './erp_memory_cache';
 import { dashboardFetch } from './sessionExpiry';
+import { mergeOutpassPages } from '../outpass_helpers_core.mjs';
 import type {
   OutpassEligibilityApiResponse,
   OutpassHistoryPageResponse,
+  OutpassRequest,
   OutpassSubmissionRequest,
   OutpassSubmissionResult,
 } from '../outpass_types';
@@ -159,6 +161,101 @@ export async function fetchOutpassHistoryPage(
       signal: options.signal,
     },
   );
+}
+
+export type OutpassAllPagesProgress = {
+  records: OutpassRequest[];
+  currentPage: number;
+  totalPages: number;
+  totalItems: number;
+  exceededMaxPages: boolean;
+  partialError: string | null;
+  done: boolean;
+};
+
+/**
+ * Automatically fetches all available outpass history pages (up to configured maxPages)
+ * using bounded concurrency (2 concurrent page requests) and session-scoped caching.
+ * Preserves already-verified pages if any background page fails.
+ */
+export async function fetchAllOutpassHistoryPages(options: {
+  signal?: AbortSignal;
+  forceRefresh?: boolean;
+  concurrency?: number;
+  onProgress?: (progress: OutpassAllPagesProgress) => void;
+} = {}): Promise<OutpassAllPagesProgress> {
+  const page1 = await fetchOutpassHistoryPage(1, {
+    signal: options.signal,
+    forceRefresh: options.forceRefresh,
+  });
+  let mergedRecords = mergeOutpassPages([], page1.records).records;
+  const maxTargetPages = Math.max(1, Math.min(page1.totalPages || 1, page1.maxPages || 10));
+  const initialProgress: OutpassAllPagesProgress = {
+    records: mergedRecords,
+    currentPage: page1.currentPage,
+    totalPages: page1.totalPages,
+    totalItems: page1.totalItems,
+    exceededMaxPages: page1.exceededMaxPages,
+    partialError: null,
+    done: maxTargetPages <= 1 && !page1.hasNextPage,
+  };
+  options.onProgress?.(initialProgress);
+
+  if (options.signal?.aborted || initialProgress.done) {
+    return initialProgress;
+  }
+
+  const remainingPages: number[] = [];
+  for (let p = 2; p <= maxTargetPages; p += 1) {
+    remainingPages.push(p);
+  }
+  const concurrency = Math.max(1, Math.min(2, options.concurrency ?? 2));
+  let lastPage = page1.currentPage;
+  let partialError: string | null = null;
+  let failedCount = 0;
+
+  for (let i = 0; i < remainingPages.length; i += concurrency) {
+    if (options.signal?.aborted) break;
+    const batch = remainingPages.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(
+      batch.map((p) => fetchOutpassHistoryPage(p, { signal: options.signal })),
+    );
+    if (options.signal?.aborted) break;
+
+    for (const res of settled) {
+      if (res.status === 'fulfilled') {
+        mergedRecords = mergeOutpassPages(mergedRecords, res.value.records).records;
+        lastPage = Math.max(lastPage, res.value.currentPage);
+      } else {
+        failedCount += 1;
+        partialError =
+          res.reason instanceof Error
+            ? res.reason.message
+            : 'Some outpass history pages could not be refreshed.';
+      }
+    }
+
+    const doneNow = i + concurrency >= remainingPages.length;
+    options.onProgress?.({
+      records: mergedRecords,
+      currentPage: lastPage,
+      totalPages: page1.totalPages,
+      totalItems: page1.totalItems,
+      exceededMaxPages: page1.exceededMaxPages,
+      partialError: failedCount > 0 ? partialError : null,
+      done: doneNow,
+    });
+  }
+
+  return {
+    records: mergedRecords,
+    currentPage: lastPage,
+    totalPages: page1.totalPages,
+    totalItems: page1.totalItems,
+    exceededMaxPages: page1.exceededMaxPages,
+    partialError: failedCount > 0 ? partialError : null,
+    done: true,
+  };
 }
 
 export async function fetchOutpassEligibility(

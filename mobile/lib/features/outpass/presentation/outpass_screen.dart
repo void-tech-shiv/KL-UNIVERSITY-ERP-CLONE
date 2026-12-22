@@ -541,133 +541,292 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
 
     final summary = state.summary;
     final activePass = OutpassEngine.findCurrentlyValidApproved(state.records);
+    final upcomingPass = activePass == null
+        ? OutpassEngine.findNextUpcomingApproved(state.records)
+        : null;
+    final recentList = OutpassEngine.recentRequests(state.records, limit: 5);
+    final pendingLatest = recentList
+        .where((r) => r.approvalStatus == OutpassApprovalStatus.pending)
+        .firstOrNull;
     final denseText = MediaQuery.textScalerOf(context).scale(1) > 1.2;
+    final historyAvailable = state.historyError == null || state.records.isNotEmpty;
+    final elig = state.dailyEligibility;
+
+    Widget statusCard;
+    if (!historyAvailable) {
+      statusCard = AttendlyCard(
+        color: c.dangerSoft,
+        borderColor: c.danger.withValues(alpha: 0.35),
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline_rounded, size: 18, color: c.danger),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Status temporarily unavailable. Pull to refresh or retry.',
+                style: TextStyle(fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+      );
+    } else if (activePass != null) {
+      statusCard = AttendlyCard(
+        color: c.mint,
+        borderColor: c.mintInk.withValues(alpha: 0.4),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            StatusPill(
+              label: 'Active Approved Outpass',
+              backgroundColor: c.cardBg,
+              foregroundColor: c.mintInk,
+              icon: Icons.verified_user_outlined,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${activePass.outingCategory.label} Outing • ${activePass.outingDate}',
+              style: TextStyle(fontWeight: FontWeight.w700, color: c.mintInk),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Out: ${OutpassEngine.formatTime24h(activePass.outTime).isNotEmpty ? OutpassEngine.formatTime24h(activePass.outTime) : '—'}  |  In: ${OutpassEngine.formatTime24h(activePass.inTime).isNotEmpty ? OutpassEngine.formatTime24h(activePass.inTime) : '—'}',
+              style: TextStyle(fontSize: 12.5, color: c.mintInk),
+            ),
+            const SizedBox(height: 6),
+            Text(activePass.reason, style: TextStyle(color: c.mintInk)),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () =>
+                  _switchSubView(OutpassSubView.details, request: activePass),
+              child: const Text('View Details'),
+            ),
+          ],
+        ),
+      );
+    } else if (upcomingPass != null) {
+      statusCard = AttendlyCard(
+        color: c.sky,
+        borderColor: c.accent.withValues(alpha: 0.35),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            StatusPill(
+              label: 'Upcoming Approved Outpass',
+              backgroundColor: c.cardBg,
+              foregroundColor: c.skyInk,
+              icon: Icons.event_available_rounded,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${upcomingPass.outingCategory.label} Outing • ${upcomingPass.outingDate}',
+              style: TextStyle(fontWeight: FontWeight.w700, color: c.skyInk),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Out: ${OutpassEngine.formatTime24h(upcomingPass.outTime).isNotEmpty ? OutpassEngine.formatTime24h(upcomingPass.outTime) : '—'}  |  In: ${OutpassEngine.formatTime24h(upcomingPass.inTime).isNotEmpty ? OutpassEngine.formatTime24h(upcomingPass.inTime) : '—'}',
+              style: TextStyle(fontSize: 12.5, color: c.skyInk),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () =>
+                  _switchSubView(OutpassSubView.details, request: upcomingPass),
+              child: const Text('View Details'),
+            ),
+          ],
+        ),
+      );
+    } else if (pendingLatest != null) {
+      statusCard = AttendlyCard(
+        color: c.warningSoft,
+        borderColor: c.warning.withValues(alpha: 0.35),
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Icon(Icons.hourglass_top_rounded, size: 18, color: c.warning),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Pending Warden Approval',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  Text(
+                    '${pendingLatest.outingCategory.label} Outing • ${pendingLatest.outingDate}',
+                    style: TextStyle(fontSize: 12.5, color: c.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: () =>
+                  _switchSubView(OutpassSubView.details, request: pendingLatest),
+              child: const Text('Details'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      statusCard = AttendlyCard(
+        color: c.cardSubtle,
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Icon(Icons.shield_outlined, size: 18, color: c.textSecondary),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'No active outpass',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (elig.kind == OutpassEligibilityStateKind.eligible)
+              StatusPill(
+                label: 'Eligible today',
+                backgroundColor: c.mint,
+                foregroundColor: c.mintInk,
+              ),
+          ],
+        ),
+      );
+    }
+
+    final statsBusy = state.loadingInitial || state.loadingMore;
 
     return [
-      if (activePass != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: AttendlyCard(
-            color: c.mint,
-            borderColor: c.mintInk.withValues(alpha: 0.4),
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                StatusPill(
-                  label: 'Currently Valid Approved Outpass',
-                  backgroundColor: c.cardBg,
-                  foregroundColor: c.mintInk,
-                  icon: Icons.verified_user_outlined,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '${activePass.outingCategory.label} Outing • ${activePass.outingDate}',
-                  style: TextStyle(fontWeight: FontWeight.w700, color: c.mintInk),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Out: ${OutpassEngine.formatTime24h(activePass.outTime).isNotEmpty ? OutpassEngine.formatTime24h(activePass.outTime) : '—'}  |  In: ${OutpassEngine.formatTime24h(activePass.inTime).isNotEmpty ? OutpassEngine.formatTime24h(activePass.inTime) : '—'}',
-                  style: TextStyle(fontSize: 12.5, color: c.mintInk),
-                ),
-                const SizedBox(height: 6),
-                Text(activePass.reason, style: TextStyle(color: c.mintInk)),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: () =>
-                      _switchSubView(OutpassSubView.details, request: activePass),
-                  child: const Text('View Details'),
-                ),
-              ],
-            ),
-          ),
-        )
-      else
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: AttendlyCard(
-            color: c.cardSubtle,
-            padding: const EdgeInsets.all(12),
-            child: const Row(
-              children: [
-                Icon(Icons.shield_outlined, size: 18),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'No active approved outpass is valid right now (Asia/Kolkata).',
-                    style: TextStyle(fontSize: 12.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      if (summary.isPartial)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: AttendlyCard(
-            color: c.sky,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  'Counters reflect ${summary.totalLoaded} of ${summary.totalKnown} loaded requests.',
-                  style: TextStyle(fontSize: 12, color: c.skyInk),
-                ),
-                if (state.hasNextPage)
-                  TextButton(
-                    onPressed: state.loadingMore ? null : () => ctrl.loadNextPage(),
-                    child: Text(state.loadingMore
-                        ? 'Loading...'
-                        : 'Load Page ${state.nextPage}'),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      GridView.count(
-        crossAxisCount: 2,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        childAspectRatio: denseText ? 1.25 : 1.75,
-        children: [
-          _SummaryTile('Total Requests', '${summary.totalKnown}', c.sky, c.skyInk),
-          _SummaryTile('Approved', '${summary.approved}', c.mint, c.mintInk),
-          _SummaryTile('Pending', '${summary.pending}', c.warningSoft, c.warning),
-          _SummaryTile('Rejected', '${summary.rejected}', c.dangerSoft, c.danger),
-          _SummaryTile('Cancelled', '${summary.cancelled}', c.cardSubtle, c.textSecondary),
-        ],
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: statusCard,
       ),
+      if (state.historyError == null || state.records.isNotEmpty) ...[
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          childAspectRatio: denseText ? 1.25 : 1.75,
+          children: [
+            _SummaryTile(
+              'Total Requests',
+              statsBusy ? '…' : '${summary.totalKnown}',
+              c.sky,
+              c.skyInk,
+            ),
+            _SummaryTile(
+              'Approved',
+              statsBusy ? '…' : '${summary.approved}',
+              c.mint,
+              c.mintInk,
+            ),
+            _SummaryTile(
+              'Pending',
+              statsBusy ? '…' : '${summary.pending}',
+              c.warningSoft,
+              c.warning,
+            ),
+            _SummaryTile(
+              'Rejected',
+              statsBusy ? '…' : '${summary.rejected}',
+              c.dangerSoft,
+              c.danger,
+            ),
+            _SummaryTile(
+              'Cancelled',
+              statsBusy ? '…' : '${summary.cancelled}',
+              c.cardSubtle,
+              c.textSecondary,
+            ),
+          ],
+        ),
+        if (state.partialPageError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Showing verified records from loaded pages; some additional pages could not be refreshed.',
+              style: TextStyle(fontSize: 12, color: c.textSecondary),
+            ),
+          ),
+      ],
       const SizedBox(height: 12),
       AttendlyCard(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Quick Actions', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 10),
-            FilledButton.icon(
-              onPressed: () => _switchSubView(OutpassSubView.applyHours),
-              icon: const Icon(Icons.schedule_rounded, size: 18),
-              label: const Text('Apply Outpass for Hours'),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Recent Outpass History',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _switchSubView(OutpassSubView.history),
+                  child: const Text('View All'),
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => _switchSubView(OutpassSubView.applyDays),
-              icon: const Icon(Icons.date_range_rounded, size: 18),
-              label: const Text('Apply Outpass for Days'),
-            ),
-            const SizedBox(height: 8),
-            TextButton.icon(
-              onPressed: () => _switchSubView(OutpassSubView.history),
-              icon: const Icon(Icons.history_rounded, size: 18),
-              label: const Text('View Request History'),
-            ),
+            const SizedBox(height: 6),
+            if (recentList.isEmpty)
+              Text(
+                historyAvailable
+                    ? 'No outpass requests yet.'
+                    : 'Unable to load recent requests.',
+                style: TextStyle(fontSize: 13, color: c.textSecondary),
+              )
+            else
+              for (final req in recentList)
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => _switchSubView(OutpassSubView.details, request: req),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${req.outingCategory.label} • ${req.outingDate}',
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                '${OutpassEngine.formatTime24h(req.outTime).isNotEmpty ? OutpassEngine.formatTime24h(req.outTime) : '—'} → ${OutpassEngine.formatTime24h(req.inTime).isNotEmpty ? OutpassEngine.formatTime24h(req.inTime) : '—'} · ${req.reason}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        StatusPill(
+                          label: req.approvalLabel,
+                          backgroundColor: _approvalColors(c, req.approvalStatus).bg,
+                          foregroundColor: _approvalColors(c, req.approvalStatus).fg,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
           ],
         ),
       ),

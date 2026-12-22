@@ -346,6 +346,15 @@ class OutpassController extends StateNotifier<OutpassState> {
       await _ref
           .read(notificationsControllerProvider.notifier)
           .syncOutpassRequests(page.records);
+
+      if (page.hasNextPage && page.totalPages > 1 && !page.exceededMaxPages) {
+        await _fetchRemainingPages(
+          totalPages: page.totalPages,
+          maxPages: page.maxPages,
+          forceRefresh: forceRefresh,
+          token: token,
+        );
+      }
     } catch (e) {
       if (!mounted || token.isCancelled || _historyToken != token) return;
       if (e is ApiException && e.kind == ApiErrorKind.cancelled) return;
@@ -355,6 +364,70 @@ class OutpassController extends StateNotifier<OutpassState> {
       if (!mounted) return;
       state = state.copyWith(loadingInitial: false, historyError: e);
     }
+  }
+
+  Future<void> _fetchRemainingPages({
+    required int totalPages,
+    required int maxPages,
+    required bool forceRefresh,
+    required CancelToken token,
+  }) async {
+    final repo = _ref.read(outpassRepositoryProvider);
+    final limit = totalPages < maxPages ? totalPages : maxPages;
+    if (limit < 2) return;
+
+    state = state.copyWith(loadingMore: true, clearPartialPageError: true);
+    var currentRecords = state.records;
+    var lastPage = state.currentPage;
+    String? partialErr;
+
+    for (var p = 2; p <= limit; p += 2) {
+      if (!mounted || token.isCancelled || _historyToken != token) return;
+      final batch = <int>[p, if (p + 1 <= limit) p + 1];
+      final results = await Future.wait(
+        batch.map((pageNum) async {
+          try {
+            final res = await repo.fetchHistoryPage(
+              page: pageNum,
+              forceRefresh: forceRefresh,
+              cancelToken: token,
+            );
+            return (ok: true, page: res.value, error: null);
+          } catch (e) {
+            return (ok: false, page: null, error: e);
+          }
+        }),
+      );
+      if (!mounted || token.isCancelled || _historyToken != token) return;
+
+      for (final item in results) {
+        if (item.ok && item.page != null) {
+          currentRecords = OutpassEngine.mergePages(
+            currentRecords,
+            item.page!.records,
+          ).records;
+          if (item.page!.currentPage > lastPage) {
+            lastPage = item.page!.currentPage;
+          }
+        } else if (item.error != null) {
+          partialErr = item.error.toString();
+        }
+      }
+
+      state = state.copyWith(
+        records: currentRecords,
+        currentPage: lastPage,
+        hasNextPage: false,
+        clearNextPage: true,
+        partialPageError: partialErr,
+      );
+    }
+
+    if (!mounted || token.isCancelled || _historyToken != token) return;
+    state = state.copyWith(
+      loadingMore: false,
+      partialPageError: partialErr,
+    );
   }
 
   Future<void> loadNextPage() async {
