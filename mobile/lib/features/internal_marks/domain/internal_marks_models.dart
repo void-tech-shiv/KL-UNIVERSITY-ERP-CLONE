@@ -38,6 +38,7 @@ class EvaluationComponent {
     required this.componentName,
     this.obtainedMarks,
     this.maximumMarks,
+    this.isProvisional = false,
     required this.publicationStatus,
     this.hasDetailLink = false,
     this.detailToken,
@@ -47,11 +48,12 @@ class EvaluationComponent {
   final String componentName;
   final double? obtainedMarks;
   final double? maximumMarks;
+  final bool isProvisional;
   final String publicationStatus;
   final bool hasDetailLink;
   final String? detailToken;
 
-  bool get hasMarks => obtainedMarks != null && maximumMarks != null;
+  bool get hasMarks => obtainedMarks != null && (maximumMarks != null || isProvisional);
 
   factory EvaluationComponent.fromJson(Map<String, dynamic> json) =>
       EvaluationComponent(
@@ -59,6 +61,7 @@ class EvaluationComponent {
         componentName: json['componentName']?.toString() ?? '',
         obtainedMarks: (json['obtainedMarks'] as num?)?.toDouble(),
         maximumMarks: (json['maximumMarks'] as num?)?.toDouble(),
+        isProvisional: json['isProvisional'] == true,
         publicationStatus: json['publicationStatus']?.toString() ?? 'unknown',
         hasDetailLink: json['hasDetailLink'] == true,
         detailToken: json['detailToken']?.toString(),
@@ -138,6 +141,7 @@ class AssessmentDetail {
     required this.componentName,
     this.obtainedMarks,
     this.maximumMarks,
+    this.isProvisional = false,
     this.statusMessage,
   });
 
@@ -146,6 +150,7 @@ class AssessmentDetail {
   final String componentName;
   final double? obtainedMarks;
   final double? maximumMarks;
+  final bool isProvisional;
   final String? statusMessage;
 
   factory AssessmentDetail.fromJson(Map<String, dynamic> json) => AssessmentDetail(
@@ -154,6 +159,7 @@ class AssessmentDetail {
         componentName: json['componentName']?.toString() ?? '',
         obtainedMarks: (json['obtainedMarks'] as num?)?.toDouble(),
         maximumMarks: (json['maximumMarks'] as num?)?.toDouble(),
+        isProvisional: json['isProvisional'] == true,
         statusMessage: json['statusMessage']?.toString(),
       );
 }

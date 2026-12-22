@@ -10,6 +10,7 @@ import type {
 } from './internal_marks_types';
 
 export declare function cleanMarksText(value: unknown): string;
+export declare function isMidTermDescriptiveComponent(componentName: unknown): boolean;
 export declare function normalizeMarksSemester(value: unknown): string;
 export declare function parseWeightageValue(raw: unknown): {
   weightage: number | null;
@@ -71,3 +72,24 @@ export declare function filterInternalMarksCourses(
   courses: readonly InternalMarksCourse[],
   filters: InternalMarksFilterState,
 ): InternalMarksCourse[];
+
+export declare type DetailQueueStats = {
+  queued: number;
+  started: number;
+  completed: number;
+  failed: number;
+  pending: number;
+  activeWorkers: number;
+};
+
+export declare function createDetailQueueCoordinator<T = unknown>(options: {
+  concurrency?: number;
+  getItemId?: (item: T) => string;
+  fetchItem: (item: T, signal: AbortSignal, isCancelled: () => boolean) => Promise<boolean>;
+  onStatsChange?: (stats: DetailQueueStats) => void;
+}): {
+  enqueue: (items: readonly T[]) => number;
+  allowRetry: (itemId: string) => void;
+  reset: () => void;
+  getStats: () => DetailQueueStats;
+};

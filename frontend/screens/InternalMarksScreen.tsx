@@ -23,15 +23,18 @@ import {
 } from '../lib/client/internal_marks_api';
 import {
   computeInternalMarksSummary,
+  createDetailQueueCoordinator,
   deriveReportState,
   filterInternalMarksCourses,
   mergeComponentWithDetail,
+  normalizeMarksSemester,
   parseStudentOwnedInternalMarksReport,
 } from '../lib/internal_marks_helpers';
 import type {
   EvaluationComponent,
   InternalMarksFilterState,
   InternalMarksResponse,
+  InternalMarksTermOption,
   InternalMarksTermsResponse,
 } from '../lib/internal_marks_types';
 import { CourseMarksCard } from '../components/marks/CourseMarksCard';
@@ -48,6 +51,23 @@ const DEFAULT_FILTERS: InternalMarksFilterState = {
   publicationFilter: 'all',
 };
 
+const SHOW_MARKS_DEV_DIAGNOSTICS = process.env.NODE_ENV !== 'production';
+
+function resolveTermLabel(
+  options: readonly InternalMarksTermOption[],
+  preferred: string,
+  asSemester = false,
+): string {
+  const clean = preferred.trim();
+  if (!clean || options.length === 0) return '';
+  const targetNorm = asSemester ? normalizeMarksSemester(clean).toLowerCase() : clean.toLowerCase();
+  const hit = options.find((opt) => {
+    const labelNorm = asSemester ? normalizeMarksSemester(opt.label).toLowerCase() : opt.label.toLowerCase();
+    return opt.value.toLowerCase() === clean.toLowerCase() || labelNorm === targetNorm;
+  });
+  return hit ? hit.label : '';
+}
+
 export default memo(function InternalMarksScreen({
   studentId,
   preferredYear = '',
@@ -61,6 +81,7 @@ export default memo(function InternalMarksScreen({
 }) {
   const [terms, setTerms] = useState<InternalMarksTermsResponse | null>(null);
   const [loadingTerms, setLoadingTerms] = useState(true);
+  const [termsSettled, setTermsSettled] = useState(false);
   const [selectedYear, setSelectedYear] = useState(preferredYear);
   const [selectedSemester, setSelectedSemester] = useState(preferredSemester);
   const [appliedQuery, setAppliedQuery] = useState<{ year: string; semester: string }>(() => ({
@@ -78,27 +99,68 @@ export default memo(function InternalMarksScreen({
   const [expandedCourses, setExpandedCourses] = useState<Record<string, boolean>>({});
   const [loadingDetailIds, setLoadingDetailIds] = useState<Record<string, boolean>>({});
   const [loadNonce, setLoadNonce] = useState(0);
+  const [queueStats, setQueueStats] = useState({
+    queued: 0,
+    started: 0,
+    completed: 0,
+    failed: 0,
+    pending: 0,
+    activeWorkers: 0,
+  });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const attemptedDetailIdsRef = useRef<Set<string>>(new Set());
-  const detailControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const retryControllersRef = useRef<Map<string, AbortController>>(new Map());
   const parentRefreshInFlightRef = useRef<Promise<InternalMarksResponse | null> | null>(null);
+  const userOverrodeTermRef = useRef(false);
   const ownerRef = useRef(studentId);
   const externalRefreshRef = useRef(refreshTrigger);
+  const loadSingleRef = useRef<
+    ((
+      item: {
+        courseId: string;
+        courseCode: string;
+        courseName: string;
+        component: EvaluationComponent;
+      },
+      signal: AbortSignal,
+      isCancelled: () => boolean,
+    ) => Promise<boolean>) | null
+  >(null);
+  type DetailQueueItem = {
+    courseId: string;
+    courseCode: string;
+    courseName: string;
+    component: EvaluationComponent;
+  };
+  const coordinatorRef = useRef<ReturnType<typeof createDetailQueueCoordinator<DetailQueueItem>> | null>(null);
+  if (!coordinatorRef.current) {
+    coordinatorRef.current = createDetailQueueCoordinator<DetailQueueItem>({
+      concurrency: 2,
+      fetchItem: async (item, signal, isCancelled) => {
+        if (!loadSingleRef.current) return false;
+        return loadSingleRef.current(item, signal, isCancelled);
+      },
+      onStatsChange: (stats) => {
+        setQueueStats(stats);
+      },
+    });
+  }
 
-  const abortAllDetailRequests = useCallback(() => {
-    for (const controller of detailControllersRef.current.values()) {
+  const resetDetailQueueSession = useCallback(() => {
+    coordinatorRef.current?.reset();
+    for (const controller of retryControllersRef.current.values()) {
       controller.abort();
     }
-    detailControllersRef.current.clear();
+    retryControllersRef.current.clear();
   }, []);
 
   // Reset all private internal marks state cleanly when student account changes.
   useEffect(() => {
     ownerRef.current = studentId;
-    abortAllDetailRequests();
-    attemptedDetailIdsRef.current.clear();
+    userOverrodeTermRef.current = false;
+    resetDetailQueueSession();
     setTerms(null);
+    setTermsSettled(false);
     setReport(null);
     setError('');
     setErrorCode('');
@@ -110,9 +172,11 @@ export default memo(function InternalMarksScreen({
     setSelectedSemester(preferredSemester);
     setAppliedQuery({ year: preferredYear, semester: preferredSemester });
     setLoadNonce(0);
-  }, [studentId, preferredYear, preferredSemester, abortAllDetailRequests]);
+    // Reset only when switching authenticated student accounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentId, resetDetailQueueSession]);
 
-  useEffect(() => () => abortAllDetailRequests(), [abortAllDetailRequests]);
+  useEffect(() => () => resetDetailQueueSession(), [resetDetailQueueSession]);
 
   // Support global header Refresh action cleanly when mounted.
   useEffect(() => {
@@ -131,38 +195,36 @@ export default memo(function InternalMarksScreen({
       .then((res) => {
         if (controller.signal.aborted || ownerRef.current !== studentId) return;
         setTerms(res);
-        const nextY =
-          preferredYear && res.years.some((y) => y.label === preferredYear || y.value === preferredYear)
-            ? preferredYear
-            : res.years[0]?.label || '';
-        const nextS =
-          preferredSemester && res.semesters.some((s) => s.label === preferredSemester || s.value === preferredSemester)
-            ? preferredSemester
-            : res.semesters[0]?.label || '';
-        setSelectedYear((prev) =>
-          prev && res.years.some((y) => y.label === prev || y.value === prev) ? prev : nextY,
-        );
-        setSelectedSemester((prev) =>
-          prev && res.semesters.some((s) => s.label === prev || s.value === prev) ? prev : nextS,
-        );
-        setAppliedQuery((prev) => {
-          if (prev.year && prev.semester) return prev;
-          return { year: prev.year || nextY, semester: prev.semester || nextS };
-        });
       })
       .catch(() => {
         // Terms lookup failure still allows direct initial report fetch below.
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoadingTerms(false);
+        if (!controller.signal.aborted && ownerRef.current === studentId) {
+          setLoadingTerms(false);
+          setTermsSettled(true);
+        }
       });
     return () => controller.abort();
-  }, [studentId, preferredYear, preferredSemester, loadNonce]);
+  }, [studentId, loadNonce]);
 
-  // Fetch authenticated internal marks report lazily once active term query is resolved.
+  // Synchronize default year and semester with preferred/sidebar term unless student manually switched.
+  useEffect(() => {
+    if (!terms || userOverrodeTermRef.current) return;
+    const nextY = resolveTermLabel(terms.years, preferredYear, false) || terms.years[0]?.label || '';
+    const nextS = resolveTermLabel(terms.semesters, preferredSemester, true) || terms.semesters[0]?.label || '';
+    if (!nextY && !nextS) return;
+    setSelectedYear(nextY);
+    setSelectedSemester(nextS);
+    setAppliedQuery((prev) =>
+      prev.year === nextY && prev.semester === nextS ? prev : { year: nextY, semester: nextS },
+    );
+  }, [terms, preferredYear, preferredSemester]);
+
+  // Fetch authenticated internal marks report cleanly once active term query is ready.
   useEffect(() => {
     if (!studentId) return;
-    if (loadingTerms && (!appliedQuery.year || !appliedQuery.semester)) return;
+    if (!appliedQuery.year && !appliedQuery.semester && !termsSettled) return;
     const controller = new AbortController();
     setLoadingMarks(true);
     setError('');
@@ -175,8 +237,7 @@ export default memo(function InternalMarksScreen({
     )
       .then((res) => {
         if (controller.signal.aborted || ownerRef.current !== studentId) return;
-        abortAllDetailRequests();
-        attemptedDetailIdsRef.current.clear();
+        resetDetailQueueSession();
         setLoadingDetailIds({});
         setReport(res);
         setImportError('');
@@ -204,7 +265,7 @@ export default memo(function InternalMarksScreen({
       });
 
     return () => controller.abort();
-  }, [studentId, appliedQuery, loadNonce, loadingTerms, abortAllDetailRequests]);
+  }, [studentId, appliedQuery, loadNonce, termsSettled, resetDetailQueueSession]);
 
   const debouncedSearch = useDebouncedValue(filters.search, 160);
 
@@ -226,19 +287,17 @@ export default memo(function InternalMarksScreen({
   }, []);
 
   const handleLoadSelectedTerm = useCallback(() => {
+    userOverrodeTermRef.current = true;
     setAppliedQuery({ year: selectedYear, semester: selectedSemester });
     setLoadNonce((n) => n + 1);
   }, [selectedYear, selectedSemester]);
 
   const handleResetAll = useCallback(() => {
+    userOverrodeTermRef.current = false;
     setFilters(DEFAULT_FILTERS);
     if (terms) {
-      const defY = preferredYear && terms.years.some((y) => y.label === preferredYear)
-        ? preferredYear
-        : terms.years[0]?.label || '';
-      const defS = preferredSemester && terms.semesters.some((s) => s.label === preferredSemester)
-        ? preferredSemester
-        : terms.semesters[0]?.label || '';
+      const defY = resolveTermLabel(terms.years, preferredYear, false) || terms.years[0]?.label || '';
+      const defS = resolveTermLabel(terms.semesters, preferredSemester, true) || terms.semesters[0]?.label || '';
       setSelectedYear(defY);
       setSelectedSemester(defS);
       setAppliedQuery({ year: defY, semester: defS });
@@ -343,7 +402,7 @@ export default memo(function InternalMarksScreen({
               const prevDetails = new Map<string, EvaluationComponent>();
               for (const c of prev.courses) {
                 for (const comp of c.evaluationComponents) {
-                  if (comp.detail && comp.obtainedMarks !== null) {
+                  if (comp.detail && comp.obtainedMarks !== null && !comp.isProvisional) {
                     prevDetails.set(`${c.courseCode}|${comp.componentName}`.toLowerCase(), comp);
                   }
                 }
@@ -376,23 +435,25 @@ export default memo(function InternalMarksScreen({
   );
 
   const loadSingleComponentDetail = useCallback(
-    async (item: {
-      courseId: string;
-      courseCode: string;
-      courseName: string;
-      component: EvaluationComponent;
-    }) => {
-      if (ownerRef.current !== studentId) return;
+    async (
+      item: {
+        courseId: string;
+        courseCode: string;
+        courseName: string;
+        component: EvaluationComponent;
+      },
+      signal: AbortSignal,
+      isCancelled: () => boolean,
+    ): Promise<boolean> => {
+      if (ownerRef.current !== studentId || isCancelled()) return false;
       const compId = item.component.id;
       const token = item.component.detailToken;
-      if (!token) return;
+      if (!token) return false;
 
-      const controller = new AbortController();
-      detailControllersRef.current.set(compId, controller);
       setLoadingDetailIds((prev) => ({ ...prev, [compId]: true }));
 
       const tryFetchWithToken = async (tok: string, force: boolean) =>
-        fetchInternalMarksComponentDetail(tok, controller.signal, force);
+        fetchInternalMarksComponentDetail(tok, signal, force);
 
       try {
         let detail;
@@ -402,27 +463,30 @@ export default memo(function InternalMarksScreen({
           const apiErr = err instanceof InternalMarksApiError ? err : null;
           const shouldRetryOnce =
             apiErr &&
+            apiErr.code !== 'IM_DETAIL_MISSING' &&
+            apiErr.code !== 'IM_FORBIDDEN' &&
             (apiErr.code === 'IM_DETAIL_TOKEN_INVALID' ||
               apiErr.code === 'IM_DETAIL_TOKEN_EXPIRED' ||
               apiErr.status === 404 ||
-              apiErr.status === 409 ||
-              apiErr.status === 502);
-          if (!shouldRetryOnce || controller.signal.aborted) throw err;
+              apiErr.status === 409);
+          if (!shouldRetryOnce || signal.aborted || isCancelled()) throw err;
 
-          const freshReport = await refreshParentForFreshLinks(controller.signal);
+          const freshReport = await refreshParentForFreshLinks(signal);
           const freshComp = freshReport?.courses
             .find((c) => c.courseCode.toUpperCase() === item.courseCode.toUpperCase())
             ?.evaluationComponents.find(
               (c) => c.componentName.trim().toLowerCase() === item.component.componentName.trim().toLowerCase(),
             );
-          if (!freshComp?.detailToken || controller.signal.aborted) throw err;
+          if (!freshComp?.detailToken || signal.aborted || isCancelled()) throw err;
           detail = await tryFetchWithToken(freshComp.detailToken, true);
         }
 
-        if (controller.signal.aborted || ownerRef.current !== studentId) return;
+        if (signal.aborted || isCancelled() || ownerRef.current !== studentId) return false;
         applyComponentDetail(item.courseId, compId, detail);
+        return true;
       } catch (err) {
-        if (controller.signal.aborted || ownerRef.current !== studentId) return;
+        if (signal.aborted || isCancelled() || ownerRef.current !== studentId) return false;
+        const apiErr = err instanceof InternalMarksApiError ? err : null;
         applyComponentDetail(item.courseId, compId, {
           source: 'erp',
           upstreamVerified: false,
@@ -433,13 +497,12 @@ export default memo(function InternalMarksScreen({
           obtainedMarks: null,
           maximumMarks: null,
           questions: [],
+          errorCode: apiErr?.code || (apiErr ? String(apiErr.status) : 'IM_DETAIL_HTTP_ERROR'),
           statusMessage:
             err instanceof Error ? err.message : 'Unable to verify assessment marks.',
         });
+        return false;
       } finally {
-        if (detailControllersRef.current.get(compId) === controller) {
-          detailControllersRef.current.delete(compId);
-        }
         setLoadingDetailIds((prev) => {
           if (!prev[compId]) return prev;
           const next = { ...prev };
@@ -450,38 +513,66 @@ export default memo(function InternalMarksScreen({
     },
     [studentId, loadNonce, applyComponentDetail, refreshParentForFreshLinks],
   );
+  loadSingleRef.current = loadSingleComponentDetail;
 
   const handleRetryComponent = useCallback(
     (courseId: string, component: EvaluationComponent) => {
       const course = report?.courses.find((c) => c.id === courseId);
       if (!course || loadingDetailIds[component.id]) return;
-      attemptedDetailIdsRef.current.delete(component.id);
+      coordinatorRef.current?.allowRetry(component.id);
+      const existing = retryControllersRef.current.get(component.id);
+      if (existing) existing.abort();
+      const controller = new AbortController();
+      retryControllersRef.current.set(component.id, controller);
       void (async () => {
-        let targetComp = component;
-        if (!targetComp.detailToken) {
-          const fresh = await refreshParentForFreshLinks();
-          const freshComp = fresh?.courses
-            .find((c) => c.courseCode.toUpperCase() === course.courseCode.toUpperCase())
-            ?.evaluationComponents.find(
-              (c) => c.componentName.trim().toLowerCase() === component.componentName.trim().toLowerCase(),
-            );
-          if (freshComp) targetComp = freshComp;
+        try {
+          let targetComp = component;
+          if (!targetComp.detailToken) {
+            const fresh = await refreshParentForFreshLinks(controller.signal);
+            const freshComp = fresh?.courses
+              .find((c) => c.courseCode.toUpperCase() === course.courseCode.toUpperCase())
+              ?.evaluationComponents.find(
+                (c) => c.componentName.trim().toLowerCase() === component.componentName.trim().toLowerCase(),
+              );
+            if (freshComp) targetComp = freshComp;
+          }
+          if (!targetComp.detailToken) {
+            applyComponentDetail(courseId, component.id, {
+              source: 'erp',
+              upstreamVerified: false,
+              detailState: 'unavailable',
+              courseCode: course.courseCode,
+              courseName: course.courseName,
+              componentName: component.componentName,
+              obtainedMarks: null,
+              maximumMarks: null,
+              questions: [],
+              errorCode: 'IM_LINK_NOT_FOUND',
+              statusMessage: 'Assessment link unavailable in Course Internals.',
+            });
+            return;
+          }
+          await loadSingleComponentDetail(
+            {
+              courseId,
+              courseCode: course.courseCode,
+              courseName: course.courseName,
+              component: targetComp,
+            },
+            controller.signal,
+            () => ownerRef.current !== studentId,
+          );
+        } finally {
+          if (retryControllersRef.current.get(component.id) === controller) {
+            retryControllersRef.current.delete(component.id);
+          }
         }
-        if (!targetComp.detailToken) return;
-        attemptedDetailIdsRef.current.add(targetComp.id);
-        await loadSingleComponentDetail({
-          courseId,
-          courseCode: course.courseCode,
-          courseName: course.courseName,
-          component: targetComp,
-        });
       })();
     },
-    [report, loadingDetailIds, loadSingleComponentDetail, refreshParentForFreshLinks],
+    [report, studentId, loadingDetailIds, loadSingleComponentDetail, refreshParentForFreshLinks, applyComponentDetail],
   );
 
-  // Load Total Marks and Max Marks on demand only for expanded course cards,
-  // using bounded concurrency (max 2) with deduplication and single token-refresh retry.
+  // Enqueue on-demand Total Marks and Max Marks detail fetches for expanded courses without cancelling active workers on state updates.
   useEffect(() => {
     if (!studentId || !report || report.courses.length === 0) return;
     const pendingTargets: Array<{
@@ -500,8 +591,7 @@ export default memo(function InternalMarksScreen({
           comp.hasDetailLink &&
           comp.detailToken &&
           !comp.detail &&
-          comp.detailStatus === 'not_loaded' &&
-          !attemptedDetailIdsRef.current.has(comp.id)
+          comp.detailStatus === 'not_loaded'
         ) {
           pendingTargets.push({
             courseId: course.id,
@@ -513,29 +603,10 @@ export default memo(function InternalMarksScreen({
       }
     });
 
-    if (pendingTargets.length === 0) return;
-    const queue = pendingTargets.filter((item) => {
-      if (attemptedDetailIdsRef.current.has(item.component.id)) return false;
-      attemptedDetailIdsRef.current.add(item.component.id);
-      return true;
-    });
-    if (queue.length === 0) return;
-
-    let cancelled = false;
-    const workerCount = Math.min(2, queue.length);
-    const workers = Array.from({ length: workerCount }, async () => {
-      while (!cancelled && queue.length > 0 && ownerRef.current === studentId) {
-        const nextItem = queue.shift();
-        if (!nextItem) break;
-        await loadSingleComponentDetail(nextItem);
-      }
-    });
-    void Promise.all(workers);
-
-    return () => {
-      cancelled = true;
-    };
-  }, [studentId, report, filteredCourses, expandedCourses, loadSingleComponentDetail]);
+    if (pendingTargets.length > 0) {
+      coordinatorRef.current?.enqueue(pendingTargets);
+    }
+  }, [studentId, report, filteredCourses, expandedCourses]);
 
   const busy = loadingTerms || loadingMarks;
 
@@ -704,6 +775,39 @@ export default memo(function InternalMarksScreen({
           ) : (
             <>
               <MarksSummary summary={dynamicSummary} marksHidden={marksHidden} />
+
+              {SHOW_MARKS_DEV_DIAGNOSTICS && (
+                <section className="at-marks-dev-diag" aria-label="Development diagnostics">
+                  <strong>Dev Pipeline Diagnostics (non-production only)</strong>
+                  <div className="at-marks-dev-diag-grid">
+                    <span>
+                      Term: {appliedQuery.year || '—'} / {appliedQuery.semester || '—'} → Returned:{' '}
+                      {report.academicYear || '—'} / {report.semester || '—'}
+                    </span>
+                    {report.diagnostics && (
+                      <>
+                        <span>Courses: {report.diagnostics.coursesDiscovered}</span>
+                        <span>Components: {report.diagnostics.componentsDiscovered}</span>
+                        <span>Triggers: {report.diagnostics.clickableTriggersFound}</span>
+                        <span>Valid links: {report.diagnostics.validLinksExtracted}</span>
+                        <span>Rejected links: {report.diagnostics.rejectedLinksCount}</span>
+                        <span>Tokens: {report.diagnostics.tokensGenerated}</span>
+                      </>
+                    )}
+                    <span>
+                      Queue (q/s/ok/err): {queueStats.queued}/{queueStats.started}/
+                      {queueStats.completed}/{queueStats.failed}
+                    </span>
+                    <span>
+                      Parsed: {dynamicSummary.publishedAssessments} pub ·{' '}
+                      {dynamicSummary.unpublishedAssessments} unpub
+                    </span>
+                    {report.diagnostics && report.diagnostics.reasonCodes.length > 0 && (
+                      <span>Reasons: {report.diagnostics.reasonCodes.join(', ')}</span>
+                    )}
+                  </div>
+                </section>
+              )}
 
               {report.reportState === 'no_components' ? (
                 <EmptyState

@@ -29,6 +29,7 @@ class InternalMarksState {
     this.detailsByToken = const {},
     this.loadingTokens = const {},
     this.failedTokens = const {},
+    this.errorCodesByToken = const {},
     this.syncedAtMs,
     this.isOfflineStale = false,
     this.error,
@@ -43,6 +44,7 @@ class InternalMarksState {
   final Map<String, AssessmentDetail> detailsByToken;
   final Set<String> loadingTokens;
   final Set<String> failedTokens;
+  final Map<String, String> errorCodesByToken;
   final int? syncedAtMs;
   final bool isOfflineStale;
   final Object? error;
@@ -57,6 +59,7 @@ class InternalMarksState {
     Map<String, AssessmentDetail>? detailsByToken,
     Set<String>? loadingTokens,
     Set<String>? failedTokens,
+    Map<String, String>? errorCodesByToken,
     int? syncedAtMs,
     bool? isOfflineStale,
     Object? error,
@@ -72,6 +75,7 @@ class InternalMarksState {
       detailsByToken: detailsByToken ?? this.detailsByToken,
       loadingTokens: loadingTokens ?? this.loadingTokens,
       failedTokens: failedTokens ?? this.failedTokens,
+      errorCodesByToken: errorCodesByToken ?? this.errorCodesByToken,
       syncedAtMs: syncedAtMs ?? this.syncedAtMs,
       isOfflineStale: isOfflineStale ?? this.isOfflineStale,
       error: clearError ? null : (error ?? this.error),
@@ -194,6 +198,7 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
         selectedSemester: targetSem,
         report: res.value,
         failedTokens: const {},
+        errorCodesByToken: const {},
         syncedAtMs: res.syncedAtMs,
         isOfflineStale: res.isStale,
       );
@@ -256,6 +261,10 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
       failedTokens: includeFailed
           ? state.failedTokens.difference(tokens.toSet())
           : state.failedTokens,
+      errorCodesByToken: includeFailed
+          ? (Map<String, String>.from(state.errorCodesByToken)
+            ..removeWhere((k, _) => tokens.contains(k)))
+          : state.errorCodesByToken,
     );
 
     final queue = List<EvaluationComponent>.from(targets);
@@ -271,10 +280,11 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
             detail = await repo.fetchComponentDetail(tok);
           } on ApiException catch (e) {
             if (e.triggersLogout) rethrow;
-            final retryable = e.statusCode == 400 ||
-                e.statusCode == 404 ||
-                e.statusCode == 409 ||
-                e.statusCode == 502;
+            final retryable = e.code != 'IM_DETAIL_MISSING' &&
+                e.code != 'IM_FORBIDDEN' &&
+                (e.statusCode == 400 ||
+                    e.statusCode == 404 ||
+                    e.statusCode == 409);
             if (!retryable) rethrow;
             final freshReport = await _refreshParentOnce();
             final freshComp = freshReport?.courses
@@ -293,10 +303,14 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
             final nextFailed = Set<String>.from(state.failedTokens)
               ..remove(tok)
               ..remove(freshTok);
+            final nextErrs = Map<String, String>.from(state.errorCodesByToken)
+              ..remove(tok)
+              ..remove(freshTok);
             state = state.copyWith(
               detailsByToken: nextDetails,
               loadingTokens: nextLoading,
               failedTokens: nextFailed,
+              errorCodesByToken: nextErrs,
             );
             continue;
           }
@@ -305,10 +319,12 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
             ..[tok] = detail;
           final nextLoading = Set<String>.from(state.loadingTokens)..remove(tok);
           final nextFailed = Set<String>.from(state.failedTokens)..remove(tok);
+          final nextErrs = Map<String, String>.from(state.errorCodesByToken)..remove(tok);
           state = state.copyWith(
             detailsByToken: nextDetails,
             loadingTokens: nextLoading,
             failedTokens: nextFailed,
+            errorCodesByToken: nextErrs,
           );
         } catch (e) {
           if (e is ApiException && e.triggersLogout) {
@@ -320,9 +336,14 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
           if (!mounted) return;
           final nextLoading = Set<String>.from(state.loadingTokens)..remove(tok);
           final nextFailed = Set<String>.from(state.failedTokens)..add(tok);
+          final nextErrs = Map<String, String>.from(state.errorCodesByToken)
+            ..[tok] = e is ApiException
+                ? (e.code ?? 'HTTP_${e.statusCode ?? 0}')
+                : 'RETRIEVAL_ERROR';
           state = state.copyWith(
             loadingTokens: nextLoading,
             failedTokens: nextFailed,
+            errorCodesByToken: nextErrs,
           );
         }
       }
@@ -335,10 +356,22 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
     InternalMarksCourse course,
     EvaluationComponent component,
   ) async {
-    final tok = component.detailToken;
-    if (tok == null || tok.isEmpty) return;
+    var targetComp = component;
+    var tok = targetComp.detailToken;
+    if (tok == null || tok.isEmpty) {
+      final freshReport = await _refreshParentOnce();
+      targetComp = freshReport?.courses
+              .where((c) => c.courseCode.toUpperCase() == course.courseCode.toUpperCase())
+              .expand((c) => c.components)
+              .where((c) => c.componentName.toLowerCase() == component.componentName.toLowerCase())
+              .firstOrNull ??
+          component;
+      tok = targetComp.detailToken;
+      if (tok == null || tok.isEmpty) return;
+    }
     final nextFailed = Set<String>.from(state.failedTokens)..remove(tok);
-    state = state.copyWith(failedTokens: nextFailed);
+    final nextDetails = Map<String, AssessmentDetail>.from(state.detailsByToken)..remove(tok);
+    state = state.copyWith(failedTokens: nextFailed, detailsByToken: nextDetails);
     await loadDetailsForCourse(course, includeFailed: true);
   }
 

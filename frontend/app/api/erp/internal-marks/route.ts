@@ -158,6 +158,11 @@ export async function GET(request: NextRequest) {
       academicYear: resolvedYearLabel || undefined,
       semester: resolvedSemLabel || undefined,
     });
+    if (process.env.NODE_ENV !== 'production' && report.diagnostics?.semesterMismatch) {
+      if (!report.diagnostics.reasonCodes.includes('IM_SEMESTER_MISMATCH')) {
+        report.diagnostics.reasonCodes.push('IM_SEMESTER_MISMATCH');
+      }
+    }
     await setERPState(state);
 
     return NextResponse.json(report, { headers: PRIVATE_HEADERS });

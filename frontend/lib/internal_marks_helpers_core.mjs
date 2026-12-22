@@ -5,6 +5,12 @@ export function cleanMarksText(value) {
   return String(value ?? '').replace(/\s+/g, ' ').trim();
 }
 
+export function isMidTermDescriptiveComponent(componentName) {
+  return /^mid[-\s]*term\s+examination\s*\(\s*descriptive\s*\)$/i.test(
+    cleanMarksText(componentName),
+  );
+}
+
 export function normalizeMarksSemester(value) {
   const cleaned = cleanMarksText(value);
   if (!cleaned) return '';
@@ -131,9 +137,9 @@ export function parseQuestionColumnHeader(rawHeader) {
     return null;
   }
 
-  // Matches QP headers ("14", "Q1", "Q1(a)", "Q1 (10)", "Part A (15)") and Formative CO columns ("Co1".."Co6")
+  // Matches QP headers ("14", "Q1", "Q1(a)", "1 A", "1-A", "Part A (15)") and Formative CO columns ("Co1".."Co6")
   const qMatch = cleaned.match(
-    /^(?:(?:q(?:ues(?:tion)?)?\.?\s*[-_]?\s*\d+[a-z]?)|(?:part|sec(?:tion)?)\s*[-_]?\s*[a-z0-9]+|co\s*[-_]?\s*\d{1,2}|\d+[a-z]|\d{1,3}|\d+\s*\([a-z0-9]+\))(?:\s*(?:\(|\[|\/)?\s*(?:max\s*[:=]?\s*)?(\d+(?:\.\d{1,2})?)\s*(?:\)|\])?)?(?:\s*(?:\(|\[)?(CO\s*\d+)(?:\)|\])?)?$/i,
+    /^(?:(?:q(?:ues(?:tion)?)?\.?\s*[-_]?\s*\d+(?:\s*[-_.]?\s*[a-z]{1,2})?)|(?:part|sec(?:tion)?)\s*[-_]?\s*[a-z0-9]+|co\s*[-_]?\s*\d{1,2}|\d+(?:\s*[-_.]?\s*[a-z]{1,2})?|\d+\s*\([a-z0-9]+\))(?:\s*(?:\(|\[|\/)?\s*(?:max\s*[:=]?\s*)?(\d+(?:\.\d{1,2})?)\s*(?:\)|\])?)?(?:\s*(?:\(|\[)?(CO\s*\d+)(?:\)|\])?)?$/i,
   );
   if (!qMatch) return null;
 
@@ -559,6 +565,10 @@ export function extractAssessmentDetailFromTables({
   const hasPositiveQuestionMark = questions.some(
     (q) => q.obtainedMarks !== null && q.obtainedMarks > 0,
   );
+  const validQuestionMarks = questions.filter((q) => q.obtainedMarks !== null);
+  const hasValidQuestionMarks = validQuestionMarks.length > 0;
+  const resolvedComponentName = componentName || cleanMarksText(context.componentName);
+  const isMidTermDescriptive = isMidTermDescriptiveComponent(resolvedComponentName);
 
   // Match ERP behavior: Total=0 & Weighted=0 while outcome/question parts > 0 means ERP hasn't totaled yet.
   const isUnaggregatedZeroTotal =
@@ -566,21 +576,29 @@ export function extractAssessmentDetailFromTables({
     (weightedMarks === 0 || weightedMarks === null) &&
     hasPositiveQuestionMark;
 
+  const officialObtainedUnavailable = explicitObtained === null || isUnaggregatedZeroTotal;
+  const useMidTermDescriptiveProvisional =
+    isMidTermDescriptive && officialObtainedUnavailable && hasValidQuestionMarks;
+
   const obtainedMarks =
-    isUnaggregatedZeroTotal
-      ? null
-      : explicitObtained !== null
-        ? explicitObtained
-        : allQuestionsScored && allQuestionsHaveMax
-          ? roundTwo(questions.reduce((acc, q) => acc + q.obtainedMarks, 0))
-          : null;
+    useMidTermDescriptiveProvisional
+      ? roundTwo(validQuestionMarks.reduce((acc, q) => acc + q.obtainedMarks, 0))
+      : isUnaggregatedZeroTotal
+        ? null
+        : explicitObtained !== null
+          ? explicitObtained
+          : allQuestionsScored && allQuestionsHaveMax
+            ? roundTwo(questions.reduce((acc, q) => acc + q.obtainedMarks, 0))
+            : null;
 
   const maximumMarks =
-    explicitMaximum !== null
-      ? explicitMaximum
-      : allQuestionsHaveMax
-        ? roundTwo(questions.reduce((acc, q) => acc + q.maximumMarks, 0))
-        : null;
+    useMidTermDescriptiveProvisional
+      ? null
+      : explicitMaximum !== null
+        ? (explicitMaximum > 0 ? explicitMaximum : null)
+        : allQuestionsHaveMax
+          ? roundTwo(questions.reduce((acc, q) => acc + q.maximumMarks, 0))
+          : null;
 
   const hasPublishedQuestion = questions.some((q) => q.obtainedMarks !== null);
   const hasExplicitNotPublishedBanner = NOT_PUBLISHED_BANNER_RE.test(bodyText);
@@ -591,7 +609,11 @@ export function extractAssessmentDetailFromTables({
 
   let detailState = 'available';
   let statusMessage = null;
-  if (isUnaggregatedZeroTotal || (obtainedMarks === null && sawPendingMarker && !hasExplicitNotPublishedBanner)) {
+  let isProvisional = false;
+  if (useMidTermDescriptiveProvisional) {
+    detailState = 'available';
+    isProvisional = true;
+  } else if (isUnaggregatedZeroTotal || (obtainedMarks === null && sawPendingMarker && !hasExplicitNotPublishedBanner)) {
     detailState = 'pending';
     statusMessage = 'Pending calculation by ERP.';
   } else if (
@@ -617,9 +639,10 @@ export function extractAssessmentDetailFromTables({
       source: context.source === 'imported-report' ? 'imported-report' : 'erp',
       upstreamVerified: context.upstreamVerified !== undefined ? Boolean(context.upstreamVerified) : context.source !== 'imported-report',
       detailState,
+      isProvisional,
       courseCode: courseCode || cleanMarksText(context.courseCode).toUpperCase(),
       courseName: courseName || cleanMarksText(context.courseName),
-      componentName: componentName || cleanMarksText(context.componentName),
+      componentName: resolvedComponentName,
       academicYear,
       semester,
       obtainedMarks,
@@ -721,12 +744,21 @@ export function computeCourseMarksMetrics(course) {
   let publishedCount = 0;
   let unpublishedCount = 0;
   let unavailableCount = 0;
+  let provisionalCount = 0;
+  let visibleScoresCount = 0;
   let scoredCount = 0;
   let obtainedSum = 0;
   let maxSum = 0;
   let hasMissingMaxMarks = false;
 
   for (const comp of components) {
+    if (comp.obtainedMarks !== null) {
+      visibleScoresCount += 1;
+    }
+    if (comp.isProvisional) {
+      provisionalCount += 1;
+      continue;
+    }
     const isPublished = comp.publicationStatus === 'published' || comp.obtainedMarks !== null;
     if (isPublished) {
       publishedCount += 1;
@@ -753,6 +785,8 @@ export function computeCourseMarksMetrics(course) {
     publishedCount,
     unpublishedCount,
     unavailableCount,
+    provisionalCount,
+    visibleScoresCount,
     scoredCount,
     obtainedTotal: canCalculate ? roundTwo(obtainedSum) : null,
     maximumTotal: canCalculate ? roundTwo(maxSum) : null,
@@ -836,8 +870,15 @@ export function mergeComponentWithDetail(component, detail) {
   let publicationStatus = component.publicationStatus;
   let rawStatus = component.rawStatus ?? null;
   let detailStatus = 'loaded';
+  let detailErrorCode = null;
+  let isProvisional = false;
 
-  if (detail.detailState === 'pending') {
+  if (detail.isProvisional) {
+    isProvisional = true;
+    detailStatus = 'loaded';
+    publicationStatus = 'pending';
+    rawStatus = null;
+  } else if (detail.detailState === 'pending') {
     detailStatus = 'loaded';
     if (obtainedMarks === null) {
       publicationStatus = 'pending';
@@ -851,6 +892,7 @@ export function mergeComponentWithDetail(component, detail) {
     }
   } else if (detail.detailState === 'unavailable') {
     detailStatus = 'unavailable';
+    detailErrorCode = detail.errorCode ?? null;
     if (obtainedMarks === null && publicationStatus !== 'unpublished' && publicationStatus !== 'pending') {
       publicationStatus = 'unavailable';
     }
@@ -868,13 +910,15 @@ export function mergeComponentWithDetail(component, detail) {
   return {
     ...component,
     obtainedMarks,
-    maximumMarks,
+    maximumMarks: isProvisional ? null : maximumMarks,
+    isProvisional,
     weightage,
     weightageRaw,
     remarks,
     publicationStatus,
     rawStatus,
     detailStatus,
+    detailErrorCode,
     detail,
   };
 }
@@ -961,4 +1005,142 @@ export function filterInternalMarksCourses(courses, filters) {
         evaluationComponents: filteredComponents,
       };
     });
+}
+
+/**
+ * Session-scoped bounded detail queue coordinator that executes every enqueued
+ * component safely even when intermediate completions trigger React state updates.
+ * Never marks items as started until a worker actually dequeues them.
+ */
+export function createDetailQueueCoordinator({
+  concurrency = 2,
+  getItemId = (item) => String(item?.component?.id ?? item?.id ?? ''),
+  fetchItem,
+  onStatsChange,
+}) {
+  const maxConcurrency = Math.max(1, Math.min(4, Number(concurrency) || 2));
+  let epoch = 0;
+  let activeWorkers = 0;
+  let queuedTotal = 0;
+  let startedCount = 0;
+  let completedCount = 0;
+  let failedCount = 0;
+  let pending = [];
+  const startedIds = new Set();
+  const pendingIds = new Set();
+  const controllers = new Set();
+
+  function emitStats() {
+    if (typeof onStatsChange === 'function') {
+      onStatsChange({
+        queued: queuedTotal,
+        started: startedCount,
+        completed: completedCount,
+        failed: failedCount,
+        pending: pending.length,
+        activeWorkers,
+      });
+    }
+  }
+
+  async function pump(runEpoch) {
+    while (activeWorkers < maxConcurrency && pending.length > 0 && runEpoch === epoch) {
+      activeWorkers += 1;
+      emitStats();
+      void (async () => {
+        try {
+          while (runEpoch === epoch && pending.length > 0) {
+            const item = pending.shift();
+            if (!item) break;
+            const id = getItemId(item);
+            pendingIds.delete(id);
+            if (!id || startedIds.has(id)) continue;
+
+            startedIds.add(id);
+            startedCount += 1;
+            emitStats();
+
+            const controller = new AbortController();
+            controllers.add(controller);
+            try {
+              const ok = await fetchItem(item, controller.signal, () => runEpoch !== epoch);
+              if (runEpoch === epoch && !controller.signal.aborted) {
+                if (ok) completedCount += 1;
+                else failedCount += 1;
+              }
+            } catch {
+              if (runEpoch === epoch && !controller.signal.aborted) {
+                failedCount += 1;
+              }
+            } finally {
+              controllers.delete(controller);
+              if (runEpoch === epoch) emitStats();
+            }
+          }
+        } finally {
+          activeWorkers = Math.max(0, activeWorkers - 1);
+          if (runEpoch === epoch) {
+            emitStats();
+            if (pending.length > 0 && activeWorkers < maxConcurrency) {
+              void pump(runEpoch);
+            }
+          }
+        }
+      })();
+    }
+  }
+
+  return {
+    enqueue(items) {
+      if (!Array.isArray(items) || items.length === 0) return 0;
+      let added = 0;
+      for (const item of items) {
+        const id = getItemId(item);
+        if (!id || startedIds.has(id) || pendingIds.has(id)) continue;
+        pendingIds.add(id);
+        pending.push(item);
+        queuedTotal += 1;
+        added += 1;
+      }
+      if (added > 0) {
+        emitStats();
+        void pump(epoch);
+      }
+      return added;
+    },
+    allowRetry(itemId) {
+      if (!itemId) return;
+      startedIds.delete(itemId);
+    },
+    reset() {
+      epoch += 1;
+      for (const c of controllers) {
+        try {
+          c.abort();
+        } catch {
+          // ignore
+        }
+      }
+      controllers.clear();
+      pending = [];
+      pendingIds.clear();
+      startedIds.clear();
+      activeWorkers = 0;
+      queuedTotal = 0;
+      startedCount = 0;
+      completedCount = 0;
+      failedCount = 0;
+      emitStats();
+    },
+    getStats() {
+      return {
+        queued: queuedTotal,
+        started: startedCount,
+        completed: completedCount,
+        failed: failedCount,
+        pending: pending.length,
+        activeWorkers,
+      };
+    },
+  };
 }
