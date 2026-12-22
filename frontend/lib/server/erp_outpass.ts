@@ -45,6 +45,12 @@ export const OUTPASS_LIST_PATH =
 export const OUTPASS_HOURLY_FORM_PATH =
   '/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fapply_outpass';
 
+export const OUTPASS_MULTIDAY_FORM_PATH =
+  '/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fapply_outpass2';
+
+export const OUTPASS_INTIME_AJAX_PATH =
+  '/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fget_intime_jax';
+
 const OUTPASS_MAX_HTML_LENGTH = 4_500_000;
 
 export type OutpassFailureReason =
@@ -185,10 +191,19 @@ function checkStudentOutpassMarkers(
   }
 
   const identityLine = cleanOutpassText(
-    $('.profile_bg .fs-5, .navbar-nav, .user-header, .student-id').text(),
+    $('.profile_bg .fs-5, .navbar-nav, .user-header, .student-id, .mainlayout_user .text-elipse').text(),
   );
   const idMatch = identityLine.match(/(?:University|Student)\s*ID\s*[:#-]?\s*(\d{5,24})/i);
   if (idMatch && idMatch[1] !== authenticatedStudentId) {
+    throw new OutpassUpstreamError(
+      'Outpass records belonged to another ERP account.',
+      'UPSTREAM_ACCOUNT_MISMATCH',
+      'UPSTREAM_ACCOUNT_MISMATCH',
+      'ACCOUNT_MISMATCH',
+    );
+  }
+  const navUserElipse = cleanOutpassText($('.mainlayout_user .text-elipse').first().text());
+  if (/^\d{5,24}$/.test(navUserElipse) && navUserElipse !== authenticatedStudentId) {
     throw new OutpassUpstreamError(
       'Outpass records belonged to another ERP account.',
       'UPSTREAM_ACCOUNT_MISMATCH',
@@ -1027,7 +1042,9 @@ export async function submitHourlyOutpassRequest({
     }
 
     // 2. Authoritative form eligibility & CSRF check
-    const formRes = await fetchGet(OUTPASS_HOURLY_FORM_PATH);
+    const targetFormPath =
+      submission.category === 'multiday' ? OUTPASS_MULTIDAY_FORM_PATH : OUTPASS_HOURLY_FORM_PATH;
+    const formRes = await fetchGet(targetFormPath);
     if (
       formRes.status === 401 ||
       (formRes.status >= 300 &&
@@ -1113,7 +1130,7 @@ export async function submitHourlyOutpassRequest({
     releasePrePostKey = false;
     let postRes: Response;
     try {
-      postRes = await fetchPost(OUTPASS_HOURLY_FORM_PATH, postBody);
+      postRes = await fetchPost(targetFormPath, postBody);
     } catch (err) {
       submissionGuardMap.set(keySlot, { ...range, state: 'uncertain', updatedAtMs: nowMs });
       const msg = err instanceof Error ? err.message : '';
@@ -1142,7 +1159,7 @@ export async function submitHourlyOutpassRequest({
           clearSession: true,
         };
       }
-      if (location.includes('my_outpass_list')) {
+      if (location.includes('my_outpass_list') || location.includes('view')) {
         // ERP redirected cleanly to history list after creation; fetch updated page 1
         const afterRes = await fetchGet(buildOutpassPagePath(1));
         if (afterRes.ok) {

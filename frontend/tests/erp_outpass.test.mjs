@@ -1,4 +1,4 @@
-import { readOutpassOptions } from '../lib/server/outpass_form.mjs';
+import { bindStudentRequest, readOutpassOptions } from '../lib/server/outpass_form.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -39,6 +39,7 @@ import {
   getOutpassCapabilities,
   OUTPASS_HOURLY_FORM_PATH,
   OUTPASS_LIST_PATH,
+  OUTPASS_MULTIDAY_FORM_PATH,
   OutpassUpstreamError,
   parseHourlyOutpassSubmitResponseHtml,
   parseOutpassHistoryPageHtml,
@@ -559,7 +560,7 @@ test('Native hourly outpass submission workflow covers all 9 mocked scenarios sa
   assert.equal(OUTPASS_SUBMIT_CONFIRM_PROMPT, 'Submit this outpass request for warden approval?');
   assert.equal(
     OUTPASS_SUBMIT_SUCCESS_MESSAGE,
-    'Your outpass request has been submitted. Please wait for warden approval.',
+    'Outpass request submitted successfully. Your request has been sent for warden approval.',
   );
   assert.equal(getOutpassCapabilities().directSubmissionVerified, false);
 
@@ -864,7 +865,8 @@ function mockStudentSession({ html = homeAndLocal, history, post } = {}) {
     posts,
     apply: rawBody => submitHourlyOutpassRequest({
       authenticatedStudentId: STUDENT_ID, nowMs: now, rawBody, submitContract: 'student-form',
-      fetchGet: async path => new Response(path === OUTPASS_HOURLY_FORM_PATH ? html :
+      fetchGet: async path => new Response(
+        (path === OUTPASS_HOURLY_FORM_PATH || path === OUTPASS_MULTIDAY_FORM_PATH) ? html :
         history ? history(path, posts.length) : buildOutpassHtmlPage({ totalItems: 0 })),
       fetchPost: async (path, data) => {
         posts.push({ path, data });
@@ -1081,7 +1083,92 @@ test('Overview status card, recent 5 requests, and auto-pagination UI invariants
   assert.doesNotMatch(screenSrc, /No active approved outpass is valid at this exact time/);
   assert.doesNotMatch(screenSrc, /Showing summary counters for/);
   assert.doesNotMatch(screenSrc, /Outpass Actions/);
+  assert.doesNotMatch(screenSrc, /Finish the application on KL ERP/);
+  assert.doesNotMatch(screenSrc, /Continue to KL ERP/);
   assert.match(screenSrc, /fetchAllOutpassHistoryPages/);
   assert.match(screenSrc, /Recent Outpass History/);
   assert.match(screenSrc, /View All/);
+});
+
+test('Live KL ERP HostelStudentOutpassRequestsInfo forms bind Local & Home payloads cleanly', () => {
+  const localHtml = `
+    <html><body>
+      <div class="mainlayout_user"><span class="text-elipse">${STUDENT_ID}</span></div>
+      <form id="w0" action="/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fapply_outpass" method="post">
+        <input type="hidden" name="_csrf" value="secret-csrf-local" />
+        <input type="hidden" name="HostelStudentOutpassRequestsInfo[hostotpiid_profileid]" value="98765" />
+        <input type="text" name="HostelStudentOutpassRequestsInfo[hostotpiid_date]" />
+        <select id="cat-id" name="HostelStudentOutpassRequestsInfo[hostotpiid_out_time]">
+          <option value="10:00:00">10:00:00</option>
+          <option value="10:30:00">10:30:00</option>
+        </select>
+        <select id="subcat-id1" name="HostelStudentOutpassRequestsInfo[hostotpiid_in_time]" disabled></select>
+        <textarea name="HostelStudentOutpassRequestsInfo[hostotpiid_otpass_reason]"></textarea>
+        <input type="hidden" name="HostelStudentOutpassRequestsInfo[hostotpiid_brekfast_required]" value="" />
+        <input type="radio" name="HostelStudentOutpassRequestsInfo[hostotpiid_brekfast_required]" value="YES" />
+        <input type="radio" name="HostelStudentOutpassRequestsInfo[hostotpiid_brekfast_required]" value="NO" />
+        <input type="hidden" name="HostelStudentOutpassRequestsInfo[hostotpiid_lunch_required]" value="" />
+        <input type="radio" name="HostelStudentOutpassRequestsInfo[hostotpiid_lunch_required]" value="YES" />
+        <input type="radio" name="HostelStudentOutpassRequestsInfo[hostotpiid_lunch_required]" value="NO" />
+        <input type="hidden" name="HostelStudentOutpassRequestsInfo[hostotpiid_snack_required]" value="" />
+        <input type="radio" name="HostelStudentOutpassRequestsInfo[hostotpiid_snack_required]" value="YES" />
+        <input type="radio" name="HostelStudentOutpassRequestsInfo[hostotpiid_snack_required]" value="NO" />
+        <input type="hidden" name="HostelStudentOutpassRequestsInfo[hostotpiid_dinner_required]" value="" />
+        <input type="radio" name="HostelStudentOutpassRequestsInfo[hostotpiid_dinner_required]" value="YES" />
+        <input type="radio" name="HostelStudentOutpassRequestsInfo[hostotpiid_dinner_required]" value="NO" />
+      </form>
+    </body></html>`;
+
+  const localCaps = readOutpassOptions(localHtml, STUDENT_ID);
+  assert.equal(localCaps.directSubmissionVerified, true);
+  assert.equal(JSON.stringify(localCaps).includes('secret-csrf-local'), false);
+  assert.equal(JSON.stringify(localCaps).includes('98765'), false);
+
+  const localBody = bindStudentRequest(localHtml, STUDENT_ID, {
+    category: 'hourly',
+    appliedDateIso: '2026-12-23',
+    outTime: '10:00',
+    inTime: '13:30',
+    reason: 'Bank work',
+    meals: { breakfast: 'not_required', lunch: 'required', snack: 'not_required', dinner: 'required' },
+  });
+  assert.ok(localBody instanceof URLSearchParams);
+  assert.equal(localBody.get('_csrf'), 'secret-csrf-local');
+  assert.equal(localBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_profileid]'), '98765');
+  assert.equal(localBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_date]'), '2026-12-23');
+  assert.equal(localBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_out_time]'), '10:00:00');
+  assert.equal(localBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_in_time]'), '13:30:00');
+  assert.equal(localBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_brekfast_required]'), 'NO');
+  assert.equal(localBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_lunch_required]'), 'YES');
+  assert.equal(localBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_snack_required]'), 'NO');
+  assert.equal(localBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_dinner_required]'), 'YES');
+
+  const homeHtml = `
+    <html><body>
+      <div class="mainlayout_user"><span class="text-elipse">${STUDENT_ID}</span></div>
+      <form id="hostel-student-outpass-requests-info-form" action="/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fapply_outpass2" method="post">
+        <input type="hidden" name="_csrf" value="secret-csrf-home" />
+        <input type="hidden" name="HostelStudentOutpassRequestsInfo[hostotpiid_profileid]" value="98765" />
+        <input type="text" name="HostelStudentOutpassRequestsInfo[hostotpiid_out_time]" />
+        <input type="text" name="HostelStudentOutpassRequestsInfo[hostotpiid_in_time]" />
+        <textarea name="HostelStudentOutpassRequestsInfo[hostotpiid_otpass_reason]"></textarea>
+      </form>
+    </body></html>`;
+
+  const homeCaps = readOutpassOptions(homeHtml, STUDENT_ID);
+  assert.equal(homeCaps.directMultiDaySubmissionVerified, true);
+
+  const homeBody = bindStudentRequest(homeHtml, STUDENT_ID, {
+    category: 'multiday',
+    appliedDateIso: '2026-12-24',
+    returnDateIso: '2026-12-26',
+    outTime: '09:00',
+    inTime: '18:30',
+    reason: 'Family function at hometown',
+  });
+  assert.ok(homeBody instanceof URLSearchParams);
+  assert.equal(homeBody.get('_csrf'), 'secret-csrf-home');
+  assert.equal(homeBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_out_time]'), '2026-12-24 09:00:00');
+  assert.equal(homeBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_in_time]'), '2026-12-26 18:30:00');
+  assert.equal(homeBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_otpass_reason]'), 'Family function at hometown');
 });

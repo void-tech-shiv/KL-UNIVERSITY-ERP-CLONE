@@ -22,7 +22,7 @@ export const OUTPASS_SUBMIT_CONFIRM_PROMPT =
   'Submit this outpass request for warden approval?';
 
 export const OUTPASS_SUBMIT_SUCCESS_MESSAGE =
-  'Your outpass request has been submitted. Please wait for warden approval.';
+  'Outpass request submitted successfully. Your request has been sent for warden approval.';
 
 const MONTH_INDEX = {
   jan: 1,
