@@ -84,7 +84,10 @@ function isValidAssessmentDetailPayload(v: unknown): v is AssessmentDetailView {
   return (
     (o.source === 'erp' || o.source === 'imported-report') &&
     typeof o.upstreamVerified === 'boolean' &&
-    (o.detailState === 'available' || o.detailState === 'not_published' || o.detailState === 'unavailable') &&
+    (o.detailState === 'available' ||
+      o.detailState === 'pending' ||
+      o.detailState === 'not_published' ||
+      o.detailState === 'unavailable') &&
     typeof o.courseCode === 'string' &&
     Array.isArray(o.questions)
   );

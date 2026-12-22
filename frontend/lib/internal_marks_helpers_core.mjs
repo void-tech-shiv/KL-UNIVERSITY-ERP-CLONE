@@ -1,4 +1,5 @@
-const MISSING_MARK_RE = /^(?:-|—|–|na|n\/a|nil|none|unpublished|not\s*published|not\s*entered|pending|awaited|absent|ab|)$/i;
+const MISSING_MARK_RE = /^(?:-1|-2|a|ab|absent|-|—|–|na|n\/a|nil|none|unpublished|not\s*published|not\s*entered|pending|awaited|)$/i;
+const ERP_PENDING_MARKER_RE = /^(?:-1|-2|a|pending|awaited|in\s*progress|processing)$/i;
 
 export function cleanMarksText(value) {
   return String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -69,7 +70,7 @@ export function normalizeDetailFieldKey(rawHeader) {
     .trim();
   if (!h) return '';
   if (/^(?:sl\s*no|s\s*no|sno|serial\s*no|serial\s*number)$/.test(h)) return 'serial';
-  if (/^(?:university\s*id|student\s*university\s*id|student\s*id|id\s*no|reg\s*no|registration\s*no)$/.test(h)) {
+  if (/^(?:university\s*id|student\s*(?:university\s*|uni\s*)?id|student\s*uniid|uniid|id\s*no|reg\s*no|registration\s*no)$/.test(h)) {
     return 'studentId';
   }
   if (/^(?:course\s*code|coursecode|subject\s*code|code)$/.test(h)) return 'courseCode';
@@ -83,7 +84,8 @@ export function normalizeDetailFieldKey(rawHeader) {
   }
   if (/^(?:remarks?|comments?|faculty\s*remarks?|evaluation\s*remarks?)$/.test(h)) return 'remarks';
   if (/^(?:max\s*marks?|maximum\s*marks?|out\s*of|max\s*score)$/.test(h)) return 'maximumMarks';
-  if (/^(?:weight|weightage|weight\s*age|weighted\s*marks?|weightage\s*marks?|weight\s*%|weightage\s*%)$/.test(h)) {
+  if (/^(?:weighted\s*marks?)$/.test(h)) return 'weightedMarks';
+  if (/^(?:weight|weightage|weight\s*age|weightage\s*marks?|weight\s*%|weightage\s*%)$/.test(h)) {
     return 'weightage';
   }
   if (/^(?:total\s*marks?|grand\s*total|secured\s*total|total\s*obtained|total\s*score|total)$/.test(h)) {
@@ -118,6 +120,7 @@ export function parseQuestionColumnHeader(rawHeader) {
       'remarks',
       'maximumMarks',
       'weightage',
+      'weightedMarks',
       'totalMarks',
       'obtainedMarks',
       'questionLabel',
@@ -128,9 +131,9 @@ export function parseQuestionColumnHeader(rawHeader) {
     return null;
   }
 
-  // Matches headers such as "Q1", "Q.1", "Q1(a)", "Q1 (10)", "Q1 [Max: 10]", "Question 1 / 10", "Part A (15)", "1a"
+  // Matches QP headers ("14", "Q1", "Q1(a)", "Q1 (10)", "Part A (15)") and Formative CO columns ("Co1".."Co6")
   const qMatch = cleaned.match(
-    /^(?:(?:q(?:ues(?:tion)?)?\.?\s*[-_]?\s*\d+[a-z]?)|(?:part|sec(?:tion)?)\s*[-_]?\s*[a-z0-9]+|\d+[a-z]|\d+\s*\([a-z0-9]+\))(?:\s*(?:\(|\[|\/)?\s*(?:max\s*[:=]?\s*)?(\d+(?:\.\d{1,2})?)\s*(?:\)|\])?)?(?:\s*(?:\(|\[)?(CO\s*\d+)(?:\)|\])?)?$/i,
+    /^(?:(?:q(?:ues(?:tion)?)?\.?\s*[-_]?\s*\d+[a-z]?)|(?:part|sec(?:tion)?)\s*[-_]?\s*[a-z0-9]+|co\s*[-_]?\s*\d{1,2}|\d+[a-z]|\d{1,3}|\d+\s*\([a-z0-9]+\))(?:\s*(?:\(|\[|\/)?\s*(?:max\s*[:=]?\s*)?(\d+(?:\.\d{1,2})?)\s*(?:\)|\])?)?(?:\s*(?:\(|\[)?(CO\s*\d+)(?:\)|\])?)?$/i,
   );
   if (!qMatch) return null;
 
@@ -138,9 +141,9 @@ export function parseQuestionColumnHeader(rawHeader) {
   let maximumMarks = null;
   let courseOutcome = null;
 
-  const coMatch = cleaned.match(/\b(CO\s*\d+)\b/i);
+  const coMatch = cleaned.match(/\b(CO\s*[-_]?\s*\d+)\b/i);
   if (coMatch) {
-    courseOutcome = coMatch[1].toUpperCase().replace(/\s+/g, '');
+    courseOutcome = coMatch[1].toUpperCase().replace(/[\s_-]+/g, '');
   }
 
   const maxBracket = cleaned.match(/(?:\(|\[|\/)\s*(?:max(?:\s*marks?)?\s*[:=]?\s*)?(\d+(?:\.\d{1,2})?)\s*(?:\)|\])?\s*$/i);
@@ -213,6 +216,8 @@ export function extractAssessmentDetailFromTables({
   let explicitMaximum = null;
   let weightage = null;
   let weightageRaw = null;
+  let weightedMarks = null;
+  let sawPendingMarker = false;
   const metadata = [];
   const seenMeta = new Set();
 
@@ -246,10 +251,16 @@ export function extractAssessmentDetailFromTables({
     } else if (key === 'totalMarks' || key === 'obtainedMarks') {
       const parsed = parseCellMarkAndStatus(value);
       if (parsed.obtainedMarks !== null) explicitObtained = parsed.obtainedMarks;
+      else if (ERP_PENDING_MARKER_RE.test(value)) sawPendingMarker = true;
       if (parsed.maximumMarks !== null && explicitMaximum === null) explicitMaximum = parsed.maximumMarks;
     } else if (key === 'maximumMarks') {
       const maxVal = parseOptionalMarkNumber(value);
       if (maxVal !== null) explicitMaximum = maxVal;
+      else if (ERP_PENDING_MARKER_RE.test(value)) sawPendingMarker = true;
+    } else if (key === 'weightedMarks') {
+      const wmVal = parseOptionalMarkNumber(value);
+      if (wmVal !== null) weightedMarks = wmVal;
+      else if (ERP_PENDING_MARKER_RE.test(value)) sawPendingMarker = true;
     } else if (key === 'weightage') {
       const w = parseWeightageValue(value);
       if (w.weightage !== null || w.weightageRaw) {
@@ -317,6 +328,7 @@ export function extractAssessmentDetailFromTables({
           : normHeaders.indexOf('obtainedMarks');
       const maxIdx = normHeaders.indexOf('maximumMarks');
       const wtIdx = normHeaders.indexOf('weightage');
+      const wmIdx = normHeaders.indexOf('weightedMarks');
       const yearIdx = normHeaders.indexOf('academicYear');
       const semIdx = normHeaders.indexOf('semester');
       const compIdx = normHeaders.indexOf('componentName');
@@ -354,15 +366,19 @@ export function extractAssessmentDetailFromTables({
           remarks = cleanMarksText(cells[remIdx]);
         }
         if (totIdx >= 0 && cells[totIdx] !== undefined) {
-          const parsedTotal = parseCellMarkAndStatus(cells[totIdx]);
+          const rawTotalText = cleanMarksText(cells[totIdx]);
+          const parsedTotal = parseCellMarkAndStatus(rawTotalText);
           if (parsedTotal.obtainedMarks !== null) explicitObtained = parsedTotal.obtainedMarks;
+          else if (ERP_PENDING_MARKER_RE.test(rawTotalText)) sawPendingMarker = true;
           if (parsedTotal.maximumMarks !== null && explicitMaximum === null) {
             explicitMaximum = parsedTotal.maximumMarks;
           }
         }
         if (maxIdx >= 0 && cells[maxIdx] !== undefined) {
-          const parsedMax = parseOptionalMarkNumber(cells[maxIdx]);
+          const rawMaxText = cleanMarksText(cells[maxIdx]);
+          const parsedMax = parseOptionalMarkNumber(rawMaxText);
           if (parsedMax !== null) explicitMaximum = parsedMax;
+          else if (ERP_PENDING_MARKER_RE.test(rawMaxText)) sawPendingMarker = true;
         }
         if (wtIdx >= 0 && cells[wtIdx] !== undefined) {
           const w = parseWeightageValue(cells[wtIdx]);
@@ -370,6 +386,12 @@ export function extractAssessmentDetailFromTables({
             weightage = w.weightage;
             weightageRaw = w.weightageRaw;
           }
+        }
+        if (wmIdx >= 0 && cells[wmIdx] !== undefined) {
+          const rawWmText = cleanMarksText(cells[wmIdx]);
+          const wmVal = parseOptionalMarkNumber(rawWmText);
+          if (wmVal !== null) weightedMarks = wmVal;
+          else if (ERP_PENDING_MARKER_RE.test(rawWmText)) sawPendingMarker = true;
         }
 
         const qList = [];
@@ -409,6 +431,7 @@ export function extractAssessmentDetailFromTables({
           'remarks',
           'maximumMarks',
           'weightage',
+          'weightedMarks',
           'totalMarks',
           'obtainedMarks',
         ]);
@@ -533,13 +556,24 @@ export function extractAssessmentDetailFromTables({
     questions.length > 0 && questions.every((q) => q.obtainedMarks !== null);
   const allQuestionsHaveMax =
     questions.length > 0 && questions.every((q) => q.maximumMarks !== null && q.maximumMarks > 0);
+  const hasPositiveQuestionMark = questions.some(
+    (q) => q.obtainedMarks !== null && q.obtainedMarks > 0,
+  );
+
+  // Match ERP behavior: Total=0 & Weighted=0 while outcome/question parts > 0 means ERP hasn't totaled yet.
+  const isUnaggregatedZeroTotal =
+    explicitObtained === 0 &&
+    (weightedMarks === 0 || weightedMarks === null) &&
+    hasPositiveQuestionMark;
 
   const obtainedMarks =
-    explicitObtained !== null
-      ? explicitObtained
-      : allQuestionsScored
-        ? roundTwo(questions.reduce((acc, q) => acc + q.obtainedMarks, 0))
-        : null;
+    isUnaggregatedZeroTotal
+      ? null
+      : explicitObtained !== null
+        ? explicitObtained
+        : allQuestionsScored && allQuestionsHaveMax
+          ? roundTwo(questions.reduce((acc, q) => acc + q.obtainedMarks, 0))
+          : null;
 
   const maximumMarks =
     explicitMaximum !== null
@@ -557,7 +591,10 @@ export function extractAssessmentDetailFromTables({
 
   let detailState = 'available';
   let statusMessage = null;
-  if (
+  if (isUnaggregatedZeroTotal || (obtainedMarks === null && sawPendingMarker && !hasExplicitNotPublishedBanner)) {
+    detailState = 'pending';
+    statusMessage = 'Pending calculation by ERP.';
+  } else if (
     obtainedMarks === null &&
     !hasPublishedQuestion &&
     (hasExplicitNotPublishedBanner ||
@@ -605,8 +642,8 @@ export function normalizePublicationStatus(rawStatus, obtainedMarks) {
   if (/^(?:unpublished|not\s*published|not\s*entered|not\s*declared|draft)$/i.test(raw)) {
     return { status: 'unpublished', rawStatus: raw };
   }
-  if (/^(?:pending|awaited|in\s*progress|processing)$/i.test(raw)) {
-    return { status: 'pending', rawStatus: raw };
+  if (/^(?:pending|awaited|in\s*progress|processing|-1|-2|a)$/i.test(raw)) {
+    return { status: 'pending', rawStatus: raw === '-1' || raw === '-2' || raw === 'A' ? 'Pending' : raw };
   }
   if (/^(?:published|declared|released|evaluated|graded|completed)$/i.test(raw)) {
     return { status: 'published', rawStatus: raw };
@@ -800,7 +837,13 @@ export function mergeComponentWithDetail(component, detail) {
   let rawStatus = component.rawStatus ?? null;
   let detailStatus = 'loaded';
 
-  if (detail.detailState === 'not_published') {
+  if (detail.detailState === 'pending') {
+    detailStatus = 'loaded';
+    if (obtainedMarks === null) {
+      publicationStatus = 'pending';
+      rawStatus = detail.statusMessage || 'Pending';
+    }
+  } else if (detail.detailState === 'not_published') {
     detailStatus = 'not_published';
     if (obtainedMarks === null) {
       publicationStatus = 'unpublished';

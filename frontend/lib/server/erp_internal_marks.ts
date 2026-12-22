@@ -104,8 +104,10 @@ export function safeInternalMarksDetailPathFromUrl(rawUrl: string): string | nul
       return null;
     }
     const route = parsed.searchParams.get('r') || '';
+    const allowedPrefix =
+      route.startsWith('studentinfo/') || route.startsWith('examsection/');
     if (
-      !route.startsWith('studentinfo/') ||
+      !allowedPrefix ||
       route === INTERNAL_MARKS_ROUTE ||
       route.includes('..') ||
       !/^[a-z0-9_/-]{8,140}$/i.test(route)
@@ -244,10 +246,11 @@ function assertAuthenticatedHtmlEnvelope(html: string): ReturnType<typeof load> 
   const isForbiddenHeading = $('h1,h2,h3,h4,h5')
     .toArray()
     .some((el) => /^\s*Forbidden\s*$/i.test($(el).text()));
+  const fullText = cleanMarksText($('body').length > 0 ? $('body').text() : $.root().text());
   if (
     isForbiddenHeading ||
     (siteErrText && /forbidden|not allowed to perform this action/i.test(siteErrText)) ||
-    /you are not allowed to perform this action/i.test(cleanMarksText($('body').text().slice(0, 80_000)))
+    /you are not allowed to perform this action/i.test(cleanMarksText(fullText.slice(0, 80_000)))
   ) {
     throw new InternalMarksUpstreamError(
       'University ERP denied access to Course Internals.',
@@ -566,15 +569,8 @@ function extractInlineComponents(
   const listNodes = cell
     .find('li, a, button, .badge, .label, .chip, .at-comp-item, div, p')
     .toArray()
-    .filter((node) => $(node).children('li, .badge, .label, div, p').length === 0)
-    .filter((node) => {
-      // Avoid double counting an <a> or <button> that is the sole text child inside an <li> or <div>.
-      const tag = (node as { tagName?: string }).tagName?.toLowerCase() || '';
-      if ((tag === 'a' || tag === 'button') && $(node).parent().is('li, div, p')) {
-        return false;
-      }
-      return Boolean(cleanMarksText($(node).text()));
-    });
+    .filter((node) => $(node).children('li, a, button, .badge, .label, div, p').length === 0)
+    .filter((node) => Boolean(cleanMarksText($(node).text())));
 
   if (listNodes.length > 0) {
     const out: EvaluationComponent[] = [];
@@ -650,7 +646,7 @@ export function parseInternalMarksHtml(
     }
   }
 
-  const bodyText = cleanMarksText($('body').text());
+  const bodyText = cleanMarksText($('body').length > 0 ? $('body').text() : $.root().text());
   const defaultYear = cleanMarksText(selectedTerm.academicYear);
   const defaultSem = normalizeMarksSemester(selectedTerm.semester);
 
@@ -1086,8 +1082,36 @@ export function parseAssessmentDetailHtml(
   assertValidStudentId(authenticatedStudentId);
   const $ = assertAuthenticatedHtmlEnvelope(html);
   const modalBody = $('.modal-body').first();
-  const scope = modalBody.length > 0 ? modalBody : $('body').first();
+  const bodyNode = $('body').first();
+  const scope = (
+    modalBody.length > 0 ? modalBody : bodyNode.length > 0 ? bodyNode : $.root()
+  ) as ReturnType<ReturnType<typeof load>>;
   const extracted = extractAssessmentDetailFromScope($, scope, authenticatedStudentId, context);
+
+  const scopeText = cleanMarksText(scope.text());
+  const isKnownDetailContainer =
+    $('.exam-student-course-internal-summative-qp-wise-marks-info-index, .exam-student-course-internal-formative-co-wise-marks-info-index, #w0, .grid-view, h4.redflag')
+      .length > 0;
+  if (
+    !extracted.matched &&
+    isKnownDetailContainer &&
+    /no\s+results?\s+found|no\s+records?\s+found/i.test(scopeText)
+  ) {
+    return {
+      source: 'erp',
+      upstreamVerified: true,
+      detailState: 'not_published',
+      courseCode: cleanMarksText(context.courseCode).toUpperCase(),
+      courseName: cleanMarksText(context.courseName),
+      componentName: cleanMarksText(context.componentName),
+      academicYear: context.academicYear || null,
+      semester: context.semester || null,
+      obtainedMarks: null,
+      maximumMarks: null,
+      questions: [],
+      statusMessage: 'Not published yet.',
+    };
+  }
 
   if (!extracted.matched || !extracted.detail) {
     throw new InternalMarksUpstreamError(
