@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fail, getERPState, setERPState, testingEnabled, upstream, UpstreamResilienceError } from '../../../../../lib/server/erp';
+import { isFeatureFlagEnabled } from '../../../../../lib/server/cloud_v8.mjs';
 import {
   InternalMarksUpstreamError,
   openInternalMarksDetailToken,
@@ -27,6 +28,12 @@ export async function GET(request: NextRequest) {
   if (!testingEnabled) {
     return fail('Private ERP testing is unavailable', 503);
   }
+  if (!(await isFeatureFlagEnabled('internal_marks_beta'))) {
+    return NextResponse.json(
+      { error: 'Internal Marks is currently disabled.', code: 'INTERNAL_MARKS_DISABLED' },
+      { status: 503, headers: PRIVATE_HEADERS },
+    );
+  }
   for (const param of FORBIDDEN_PARAMS) {
     if (request.nextUrl.searchParams.has(param)) {
       return fail('Arbitrary identifiers or upstream targets are not permitted', 400);
@@ -53,9 +60,28 @@ export async function GET(request: NextRequest) {
   try {
     const res = await upstream(verified.path, state);
     if (res.status >= 300 && res.status < 400) {
+      const loc = (res.headers.get('location') || '').toLowerCase();
+      if (/site\/login|site%2flogin|\/login\b/.test(loc)) {
+        return NextResponse.json(
+          { error: 'ERP session expired. Please sign in again.', code: 'UPSTREAM_LOGIN' },
+          { status: 401, headers: PRIVATE_HEADERS },
+        );
+      }
       return NextResponse.json(
-        { error: 'ERP session expired. Please sign in again.', code: 'UPSTREAM_LOGIN' },
-        { status: 401, headers: PRIVATE_HEADERS },
+        {
+          error: 'Assessment detail link expired or redirected. Refreshing course internals may resolve it.',
+          code: 'IM_DETAIL_TOKEN_EXPIRED',
+        },
+        { status: 409, headers: PRIVATE_HEADERS },
+      );
+    }
+    if (res.status === 404) {
+      return NextResponse.json(
+        {
+          error: 'Assessment detail link expired. Refresh Course Internals to retry.',
+          code: 'IM_DETAIL_TOKEN_EXPIRED',
+        },
+        { status: 404, headers: PRIVATE_HEADERS },
       );
     }
     if (res.status !== 200) {

@@ -5,7 +5,7 @@ export type InternalMarksPublicationStatus =
   | 'unavailable'
   | 'unknown';
 
-export type AssessmentDetailState = 'available' | 'not_published' | 'unavailable';
+export type AssessmentDetailState = 'available' | 'pending' | 'not_published' | 'unavailable';
 
 export type AssessmentComponentDetailStatus =
   | 'not_loaded'

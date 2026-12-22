@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fail, getERPState, setERPState, testingEnabled, upstream, UpstreamResilienceError } from '../../../../lib/server/erp';
+import { isFeatureFlagEnabled } from '../../../../lib/server/cloud_v8.mjs';
 import {
   INTERNAL_MARKS_PATH,
   INTERNAL_MARKS_ROUTE,
@@ -26,6 +27,12 @@ const FORBIDDEN_ID_PARAMS = ['studentId', 'universityId', 'id', 'userId'];
 export async function GET(request: NextRequest) {
   if (!testingEnabled) {
     return fail('Private ERP testing is unavailable', 503);
+  }
+  if (!(await isFeatureFlagEnabled('internal_marks_beta'))) {
+    return NextResponse.json(
+      { error: 'Internal Marks is currently disabled.', code: 'INTERNAL_MARKS_DISABLED' },
+      { status: 503, headers: PRIVATE_HEADERS },
+    );
   }
   for (const param of FORBIDDEN_ID_PARAMS) {
     if (request.nextUrl.searchParams.has(param)) {
@@ -107,7 +114,9 @@ export async function GET(request: NextRequest) {
             [form.yearFieldName]: matchedYear.value,
             [form.semesterFieldName]: matchedSem.value,
           });
-          const postRes = await upstream(INTERNAL_MARKS_PATH, state, 'POST', body);
+          const postRes = await upstream(INTERNAL_MARKS_PATH, state, 'POST', body, {
+            erpCsrfToken: form.csrfToken,
+          });
           if (postRes.status >= 300 && postRes.status < 400) {
             return NextResponse.json(
               { error: 'ERP session expired. Please sign in again.', code: 'UPSTREAM_LOGIN' },

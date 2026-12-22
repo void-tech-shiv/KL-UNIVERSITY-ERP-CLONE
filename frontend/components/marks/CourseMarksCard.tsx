@@ -14,12 +14,16 @@ function formatMarkNumber(value: number): string {
 
 function ComponentRow({
   component,
+  courseId,
   marksHidden,
   detailLoading,
+  onRetryComponent,
 }: {
   component: EvaluationComponent;
+  courseId: string;
   marksHidden: boolean;
   detailLoading: boolean;
+  onRetryComponent?: (courseId: string, component: EvaluationComponent) => void;
 }) {
   const hasObtained = component.obtainedMarks !== null;
   const hasMax = component.maximumMarks !== null && component.maximumMarks > 0;
@@ -96,14 +100,28 @@ function ComponentRow({
             </span>
           </>
         ) : (
-          <span className={'at-marks-status-pill ' + toneClass}>
-            {isExplicitUnpublished ? (
-              <Clock3 size={12} aria-hidden="true" />
-            ) : (
-              <HelpCircle size={12} aria-hidden="true" />
-            )}
-            {statusText}
-          </span>
+          <div className="at-marks-status-actions">
+            <span className={'at-marks-status-pill ' + toneClass}>
+              {isExplicitUnpublished ? (
+                <Clock3 size={12} aria-hidden="true" />
+              ) : (
+                <HelpCircle size={12} aria-hidden="true" />
+              )}
+              {statusText}
+            </span>
+            {!isExplicitUnpublished &&
+              onRetryComponent &&
+              (component.hasDetailLink || component.detailStatus === 'unavailable') && (
+                <button
+                  type="button"
+                  className="at-marks-retry-btn"
+                  aria-label={`Retry ${component.componentName}`}
+                  onClick={() => onRetryComponent(courseId, component)}>
+                  <RefreshCw size={11} aria-hidden="true" />
+                  Retry
+                </button>
+              )}
+          </div>
         )}
       </div>
     </div>
@@ -116,12 +134,14 @@ export const CourseMarksCard = memo(function CourseMarksCard({
   marksHidden,
   loadingDetailIds,
   onToggle,
+  onRetryComponent,
 }: {
   course: InternalMarksCourse;
   expanded: boolean;
   marksHidden: boolean;
   loadingDetailIds?: Record<string, boolean>;
   onToggle: (courseId: string) => void;
+  onRetryComponent?: (courseId: string, component: EvaluationComponent) => void;
 }) {
   const metrics = computeCourseMarksMetrics(course);
   const pctLabel =
@@ -210,9 +230,11 @@ export const CourseMarksCard = memo(function CourseMarksCard({
               {course.evaluationComponents.map((comp) => (
                 <ComponentRow
                   key={comp.id}
+                  courseId={course.id}
                   component={comp}
                   marksHidden={marksHidden}
                   detailLoading={Boolean(loadingDetailIds?.[comp.id])}
+                  onRetryComponent={onRetryComponent}
                 />
               ))}
             </div>

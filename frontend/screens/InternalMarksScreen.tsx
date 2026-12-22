@@ -82,6 +82,7 @@ export default memo(function InternalMarksScreen({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attemptedDetailIdsRef = useRef<Set<string>>(new Set());
   const detailControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const parentRefreshInFlightRef = useRef<Promise<InternalMarksResponse | null> | null>(null);
   const ownerRef = useRef(studentId);
   const externalRefreshRef = useRef(refreshTrigger);
 
@@ -130,17 +131,23 @@ export default memo(function InternalMarksScreen({
       .then((res) => {
         if (controller.signal.aborted || ownerRef.current !== studentId) return;
         setTerms(res);
-        setSelectedYear((prev) => {
-          if (prev && res.years.some((y) => y.label === prev || y.value === prev)) return prev;
-          if (preferredYear && res.years.some((y) => y.label === preferredYear)) return preferredYear;
-          return res.years[0]?.label || '';
-        });
-        setSelectedSemester((prev) => {
-          if (prev && res.semesters.some((s) => s.label === prev || s.value === prev)) return prev;
-          if (preferredSemester && res.semesters.some((s) => s.label === preferredSemester)) {
-            return preferredSemester;
-          }
-          return res.semesters[0]?.label || '';
+        const nextY =
+          preferredYear && res.years.some((y) => y.label === preferredYear || y.value === preferredYear)
+            ? preferredYear
+            : res.years[0]?.label || '';
+        const nextS =
+          preferredSemester && res.semesters.some((s) => s.label === preferredSemester || s.value === preferredSemester)
+            ? preferredSemester
+            : res.semesters[0]?.label || '';
+        setSelectedYear((prev) =>
+          prev && res.years.some((y) => y.label === prev || y.value === prev) ? prev : nextY,
+        );
+        setSelectedSemester((prev) =>
+          prev && res.semesters.some((s) => s.label === prev || s.value === prev) ? prev : nextS,
+        );
+        setAppliedQuery((prev) => {
+          if (prev.year && prev.semester) return prev;
+          return { year: prev.year || nextY, semester: prev.semester || nextS };
         });
       })
       .catch(() => {
@@ -152,9 +159,10 @@ export default memo(function InternalMarksScreen({
     return () => controller.abort();
   }, [studentId, preferredYear, preferredSemester, loadNonce]);
 
-  // Fetch authenticated internal marks report lazily for active term query.
+  // Fetch authenticated internal marks report lazily once active term query is resolved.
   useEffect(() => {
     if (!studentId) return;
+    if (loadingTerms && (!appliedQuery.year || !appliedQuery.semester)) return;
     const controller = new AbortController();
     setLoadingMarks(true);
     setError('');
@@ -196,7 +204,7 @@ export default memo(function InternalMarksScreen({
       });
 
     return () => controller.abort();
-  }, [studentId, appliedQuery, loadNonce]);
+  }, [studentId, appliedQuery, loadNonce, loadingTerms, abortAllDetailRequests]);
 
   const debouncedSearch = useDebouncedValue(filters.search, 160);
 
@@ -319,8 +327,161 @@ export default memo(function InternalMarksScreen({
     [],
   );
 
+  const refreshParentForFreshLinks = useCallback(
+    async (signal?: AbortSignal): Promise<InternalMarksResponse | null> => {
+      if (parentRefreshInFlightRef.current) return parentRefreshInFlightRef.current;
+      const promise = (async () => {
+        try {
+          const fresh = await fetchInternalMarksReport(
+            { year: appliedQuery.year, semester: appliedQuery.semester },
+            signal,
+            true,
+          );
+          if (ownerRef.current === studentId && !signal?.aborted) {
+            setReport((prev) => {
+              if (!prev) return fresh;
+              const prevDetails = new Map<string, EvaluationComponent>();
+              for (const c of prev.courses) {
+                for (const comp of c.evaluationComponents) {
+                  if (comp.detail && comp.obtainedMarks !== null) {
+                    prevDetails.set(`${c.courseCode}|${comp.componentName}`.toLowerCase(), comp);
+                  }
+                }
+              }
+              return {
+                ...fresh,
+                courses: fresh.courses.map((c) => ({
+                  ...c,
+                  evaluationComponents: c.evaluationComponents.map((comp) => {
+                    const prevHit = prevDetails.get(
+                      `${c.courseCode}|${comp.componentName}`.toLowerCase(),
+                    );
+                    return prevHit?.detail ? mergeComponentWithDetail(comp, prevHit.detail) : comp;
+                  }),
+                })),
+              };
+            });
+          }
+          return fresh;
+        } catch {
+          return null;
+        } finally {
+          parentRefreshInFlightRef.current = null;
+        }
+      })();
+      parentRefreshInFlightRef.current = promise;
+      return promise;
+    },
+    [studentId, appliedQuery],
+  );
+
+  const loadSingleComponentDetail = useCallback(
+    async (item: {
+      courseId: string;
+      courseCode: string;
+      courseName: string;
+      component: EvaluationComponent;
+    }) => {
+      if (ownerRef.current !== studentId) return;
+      const compId = item.component.id;
+      const token = item.component.detailToken;
+      if (!token) return;
+
+      const controller = new AbortController();
+      detailControllersRef.current.set(compId, controller);
+      setLoadingDetailIds((prev) => ({ ...prev, [compId]: true }));
+
+      const tryFetchWithToken = async (tok: string, force: boolean) =>
+        fetchInternalMarksComponentDetail(tok, controller.signal, force);
+
+      try {
+        let detail;
+        try {
+          detail = await tryFetchWithToken(token, loadNonce > 0);
+        } catch (err) {
+          const apiErr = err instanceof InternalMarksApiError ? err : null;
+          const shouldRetryOnce =
+            apiErr &&
+            (apiErr.code === 'IM_DETAIL_TOKEN_INVALID' ||
+              apiErr.code === 'IM_DETAIL_TOKEN_EXPIRED' ||
+              apiErr.status === 404 ||
+              apiErr.status === 409 ||
+              apiErr.status === 502);
+          if (!shouldRetryOnce || controller.signal.aborted) throw err;
+
+          const freshReport = await refreshParentForFreshLinks(controller.signal);
+          const freshComp = freshReport?.courses
+            .find((c) => c.courseCode.toUpperCase() === item.courseCode.toUpperCase())
+            ?.evaluationComponents.find(
+              (c) => c.componentName.trim().toLowerCase() === item.component.componentName.trim().toLowerCase(),
+            );
+          if (!freshComp?.detailToken || controller.signal.aborted) throw err;
+          detail = await tryFetchWithToken(freshComp.detailToken, true);
+        }
+
+        if (controller.signal.aborted || ownerRef.current !== studentId) return;
+        applyComponentDetail(item.courseId, compId, detail);
+      } catch (err) {
+        if (controller.signal.aborted || ownerRef.current !== studentId) return;
+        applyComponentDetail(item.courseId, compId, {
+          source: 'erp',
+          upstreamVerified: false,
+          detailState: 'unavailable',
+          courseCode: item.courseCode,
+          courseName: item.courseName,
+          componentName: item.component.componentName,
+          obtainedMarks: null,
+          maximumMarks: null,
+          questions: [],
+          statusMessage:
+            err instanceof Error ? err.message : 'Unable to verify assessment marks.',
+        });
+      } finally {
+        if (detailControllersRef.current.get(compId) === controller) {
+          detailControllersRef.current.delete(compId);
+        }
+        setLoadingDetailIds((prev) => {
+          if (!prev[compId]) return prev;
+          const next = { ...prev };
+          delete next[compId];
+          return next;
+        });
+      }
+    },
+    [studentId, loadNonce, applyComponentDetail, refreshParentForFreshLinks],
+  );
+
+  const handleRetryComponent = useCallback(
+    (courseId: string, component: EvaluationComponent) => {
+      const course = report?.courses.find((c) => c.id === courseId);
+      if (!course || loadingDetailIds[component.id]) return;
+      attemptedDetailIdsRef.current.delete(component.id);
+      void (async () => {
+        let targetComp = component;
+        if (!targetComp.detailToken) {
+          const fresh = await refreshParentForFreshLinks();
+          const freshComp = fresh?.courses
+            .find((c) => c.courseCode.toUpperCase() === course.courseCode.toUpperCase())
+            ?.evaluationComponents.find(
+              (c) => c.componentName.trim().toLowerCase() === component.componentName.trim().toLowerCase(),
+            );
+          if (freshComp) targetComp = freshComp;
+        }
+        if (!targetComp.detailToken) return;
+        attemptedDetailIdsRef.current.add(targetComp.id);
+        await loadSingleComponentDetail({
+          courseId,
+          courseCode: course.courseCode,
+          courseName: course.courseName,
+          component: targetComp,
+        });
+      })();
+    },
+    [report, loadingDetailIds, loadSingleComponentDetail, refreshParentForFreshLinks],
+  );
+
   // Load Total Marks and Max Marks on demand only for expanded course cards,
-  // sequentially with deduplication to stay within Cloudflare Worker CPU limits.
+  // using bounded concurrency (max 2) with deduplication and single token-refresh retry.
   useEffect(() => {
     if (!studentId || !report || report.courses.length === 0) return;
     const pendingTargets: Array<{
@@ -353,63 +514,28 @@ export default memo(function InternalMarksScreen({
     });
 
     if (pendingTargets.length === 0) return;
+    const queue = pendingTargets.filter((item) => {
+      if (attemptedDetailIdsRef.current.has(item.component.id)) return false;
+      attemptedDetailIdsRef.current.add(item.component.id);
+      return true;
+    });
+    if (queue.length === 0) return;
+
     let cancelled = false;
-
-    void (async () => {
-      for (const item of pendingTargets) {
-        if (cancelled || ownerRef.current !== studentId) return;
-        const compId = item.component.id;
-        const token = item.component.detailToken;
-        if (!token || attemptedDetailIdsRef.current.has(compId)) continue;
-        attemptedDetailIdsRef.current.add(compId);
-
-        const controller = new AbortController();
-        detailControllersRef.current.set(compId, controller);
-        setLoadingDetailIds((prev) => ({ ...prev, [compId]: true }));
-
-        try {
-          const detail = await fetchInternalMarksComponentDetail(
-            token,
-            controller.signal,
-            loadNonce > 0,
-          );
-          if (cancelled || controller.signal.aborted || ownerRef.current !== studentId) return;
-          applyComponentDetail(item.courseId, compId, detail);
-        } catch (err) {
-          if (cancelled || controller.signal.aborted || ownerRef.current !== studentId) return;
-          applyComponentDetail(item.courseId, compId, {
-            source: 'erp',
-            upstreamVerified: false,
-            detailState: 'unavailable',
-            courseCode: item.courseCode,
-            courseName: item.courseName,
-            componentName: item.component.componentName,
-            obtainedMarks: null,
-            maximumMarks: null,
-            questions: [],
-            statusMessage:
-              err instanceof Error ? err.message : 'Unable to verify assessment marks.',
-          });
-        } finally {
-          if (detailControllersRef.current.get(compId) === controller) {
-            detailControllersRef.current.delete(compId);
-          }
-          if (!cancelled) {
-            setLoadingDetailIds((prev) => {
-              if (!prev[compId]) return prev;
-              const next = { ...prev };
-              delete next[compId];
-              return next;
-            });
-          }
-        }
+    const workerCount = Math.min(2, queue.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (!cancelled && queue.length > 0 && ownerRef.current === studentId) {
+        const nextItem = queue.shift();
+        if (!nextItem) break;
+        await loadSingleComponentDetail(nextItem);
       }
-    })();
+    });
+    void Promise.all(workers);
 
     return () => {
       cancelled = true;
     };
-  }, [studentId, report, filteredCourses, expandedCourses, loadNonce, applyComponentDetail]);
+  }, [studentId, report, filteredCourses, expandedCourses, loadSingleComponentDetail]);
 
   const busy = loadingTerms || loadingMarks;
 
@@ -607,6 +733,7 @@ export default memo(function InternalMarksScreen({
                       marksHidden={marksHidden}
                       loadingDetailIds={loadingDetailIds}
                       onToggle={toggleCourse}
+                      onRetryComponent={handleRetryComponent}
                     />
                   ))}
                 </div>
