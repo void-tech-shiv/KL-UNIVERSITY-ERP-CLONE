@@ -17,7 +17,7 @@ import {
   CLASS_REMINDER_INTERVALS,
   type NotificationPreferences,
 } from '../../lib/notifications';
-import { HOSTEL_OUTPASS_ENABLED } from '../../lib/feature_flags.mjs';
+import { useOutpassEnabled } from '../../lib/client/outpass_context';
 import type {
   AppUpdateInfo,
   NativeNotificationCapabilities,
@@ -82,6 +82,7 @@ export const NotificationSettingsSection = memo(function NotificationSettingsSec
   onSendTestNotification: () => void;
   onCheckAppUpdate: () => void;
 }) {
+  const outpassEnabled = useOutpassEnabled();
   const isApk = Boolean(nativeCaps?.isAndroidApk);
   const permGranted = isApk ? Boolean(nativeCaps?.granted) : webPermission === 'granted';
   const permDenied = isApk ? !nativeCaps?.granted : webPermission === 'denied';
@@ -222,7 +223,7 @@ export const NotificationSettingsSection = memo(function NotificationSettingsSec
               onUpdatePrefs((prev) => ({ ...prev, feeReminders: !prev.feeReminders }))
             }
           />
-          {HOSTEL_OUTPASS_ENABLED && (
+          {outpassEnabled && (
             <SwitchRow
               id="at-notif-outpass"
               label="Hostel outpass alerts"

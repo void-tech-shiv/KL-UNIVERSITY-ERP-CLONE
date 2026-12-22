@@ -11,7 +11,6 @@ import { authorizeProfileRequest } from '../../../../../lib/server/erp_profile_a
 import { submitHourlyOutpassRequest } from '../../../../../lib/server/erp_outpass';
 import { classifyERPTransportError } from '../../../../../lib/server/erp_transport';
 import { ERP_OUTPASS_HOURLY_URL } from '../../../../../lib/outpass_helpers_core.mjs';
-import { HOSTEL_OUTPASS_ENABLED } from '../../../../../lib/feature_flags.mjs';
 import { isFeatureFlagEnabled } from '../../../../../lib/server/cloud_v8.mjs';
 
 export const runtime = 'nodejs';
@@ -41,7 +40,7 @@ function submitError(
 }
 
 export async function POST(request: NextRequest) {
-  if (!HOSTEL_OUTPASS_ENABLED && !(await isFeatureFlagEnabled('hostel_outpass'))) {
+  if (!(await isFeatureFlagEnabled('hostel_outpass'))) {
     return submitError('Hostel Outpass is temporarily disabled.', 'HOSTEL_OUTPASS_DISABLED', 503);
   }
   if (!(await validOrigin())) {
@@ -73,7 +72,7 @@ export async function POST(request: NextRequest) {
       rawBody: body,
       fetchGet: (path) => upstream(path, state, 'GET'),
       fetchPost: (path, formBody) => upstream(path, state, 'POST', formBody),
-      submitContract: null, // Retained as fail-closed fallback until official write contract is verified
+      submitContract: 'student-form',
     });
 
     if (outcome.ok) {

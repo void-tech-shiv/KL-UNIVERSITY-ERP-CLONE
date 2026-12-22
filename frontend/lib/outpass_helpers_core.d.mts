@@ -118,3 +118,5 @@ export declare function buildHourlyOutpassSubmissionPayload(
 ):
   | { ok: true; payload: OutpassSubmissionRequest; durationMinutes: number; durationLabel: string | null }
   | { ok: false; message: string; errors: Record<string, string> };
+
+export declare const buildOutpassSubmissionPayload: typeof buildHourlyOutpassSubmissionPayload;

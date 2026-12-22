@@ -1,9 +1,11 @@
 import { redirect } from 'next/navigation';
-import { HOSTEL_OUTPASS_ENABLED } from '../../lib/feature_flags.mjs';
+import { isFeatureFlagEnabled } from '../../lib/server/cloud_v8.mjs';
 import Home from '../page';
 
-export default function OutpassPage() {
-  if (!HOSTEL_OUTPASS_ENABLED) {
+export const dynamic = 'force-dynamic';
+
+export default async function OutpassPage() {
+  if (!(await isFeatureFlagEnabled('hostel_outpass'))) {
     redirect('/');
   }
   return <Home />;

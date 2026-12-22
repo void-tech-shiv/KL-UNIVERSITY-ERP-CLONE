@@ -50,11 +50,16 @@ class WorkspaceShell extends ConsumerStatefulWidget {
 
 class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  final NavHistoryStack _history = NavHistoryStack();
+  final NavHistoryStack _history = NavHistoryStack(tabs: kAllWorkspaceTabs);
   final DoubleBackExitTracker _exitTracker = DoubleBackExitTracker();
   late final PageController _pageCtrl;
 
   int _currentIndex = 0;
+
+  int _tabIndex(String id) {
+    if (id == 'outpass' && !ref.read(remoteFeatureFlagsProvider).hostelOutpass) return 0;
+    return NavHistoryStack.indexOfTab(id, tabs: kAllWorkspaceTabs);
+  }
   int _profileSubTab = 0;
   int _paymentsSubTab = 0;
   int _outpassSubTab = 0;
@@ -94,11 +99,11 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   void initState() {
     super.initState();
     _outpassSubTab = widget.initialOutpassSubTab;
-    _currentIndex = NavHistoryStack.indexOfTab(widget.initialTabId);
+    _currentIndex = _tabIndex(widget.initialTabId);
     if (_currentIndex != 0) {
       _history.push(NavHistoryEntry(
-        tabId: kWorkspaceTabs[_currentIndex].id,
-        subTab: kWorkspaceTabs[_currentIndex].id == 'outpass' ? _outpassSubTab : 0,
+        tabId: kAllWorkspaceTabs[_currentIndex].id,
+        subTab: kAllWorkspaceTabs[_currentIndex].id == 'outpass' ? _outpassSubTab : 0,
       ));
     }
     _pageCtrl = PageController(initialPage: _currentIndex);
@@ -146,7 +151,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   void didUpdateWidget(covariant WorkspaceShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTabId != widget.initialTabId) {
-      final targetIdx = NavHistoryStack.indexOfTab(widget.initialTabId);
+      final targetIdx = _tabIndex(widget.initialTabId);
       if (targetIdx != _currentIndex) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _jumpOrAnimateTo(targetIdx);
@@ -163,29 +168,29 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
 
   void _navigateToTab(String tabId, {int subTab = 0, bool recordHistory = true}) {
     final flags = ref.read(remoteFeatureFlagsProvider);
-    final safeTabId = ((!FeatureFlags.HOSTEL_OUTPASS_ENABLED && !flags.hostelOutpass) &&
+    final safeTabId = (!flags.hostelOutpass &&
                 tabId == 'outpass') ||
             (!flags.courseHandouts && tabId == 'handouts') ||
             (!flags.internalMarksBeta && tabId == 'internals')
         ? 'overview'
         : tabId;
-    final nextIdx = NavHistoryStack.indexOfTab(safeTabId);
+    final nextIdx = _tabIndex(safeTabId);
     if (recordHistory) {
       _history.push(NavHistoryEntry(
-        tabId: kWorkspaceTabs[nextIdx].id,
+        tabId: kAllWorkspaceTabs[nextIdx].id,
         subTab: subTab,
       ));
     }
-    if (kWorkspaceTabs[nextIdx].id == 'profile') {
+    if (kAllWorkspaceTabs[nextIdx].id == 'profile') {
       _profileSubTab = subTab;
-    } else if (kWorkspaceTabs[nextIdx].id == 'payments') {
+    } else if (kAllWorkspaceTabs[nextIdx].id == 'payments') {
       _paymentsSubTab = subTab;
-    } else if (kWorkspaceTabs[nextIdx].id == 'outpass') {
+    } else if (kAllWorkspaceTabs[nextIdx].id == 'outpass') {
       _outpassSubTab = subTab;
     }
     _jumpOrAnimateTo(nextIdx);
     if (mounted) {
-      context.go('/app/${kWorkspaceTabs[nextIdx].id}');
+      context.go('/app/${kAllWorkspaceTabs[nextIdx].id}');
     }
   }
 
@@ -218,8 +223,8 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     if (!mounted) return;
     setState(() => _currentIndex = index);
     if (!_suppressPagePush) {
-      _history.push(NavHistoryEntry(tabId: kWorkspaceTabs[index].id));
-      context.go('/app/${kWorkspaceTabs[index].id}');
+      _history.push(NavHistoryEntry(tabId: kAllWorkspaceTabs[index].id));
+      context.go('/app/${kAllWorkspaceTabs[index].id}');
     }
   }
 
@@ -258,7 +263,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   }
 
   int _bottomNavIndexForCurrent() {
-    final id = kWorkspaceTabs[_currentIndex].id;
+    final id = kAllWorkspaceTabs[_currentIndex].id;
     return switch (id) {
       'overview' => 0,
       'timetable' => 1,
@@ -339,7 +344,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                     _navigateToTab('payments', subTab: 1);
                   },
                 ),
-                if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
+                if (ref.watch(remoteFeatureFlagsProvider).hostelOutpass)
                   _MoreTile(
                     icon: Icons.meeting_room_outlined,
                     title: 'Hostel Outpass',
@@ -395,7 +400,8 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         });
       }
     });
-    final currentTab = kWorkspaceTabs[_currentIndex];
+    final outpassEnabled = ref.watch(remoteFeatureFlagsProvider.select((s) => s.hostelOutpass));
+    final currentTab = kAllWorkspaceTabs[_currentIndex];
     final session = ref.watch(authControllerProvider);
     final prefs = ref.watch(settingsControllerProvider);
     final profile = ref.watch(profileControllerProvider).profile;
@@ -581,26 +587,27 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                   const CgpaScreen(),
                   const ExamSeatingScreen(),
                   FeePaymentsScreen(initialSubTab: _paymentsSubTab),
-                  if (FeatureFlags.HOSTEL_OUTPASS_ENABLED)
-                    OutpassScreen(
-                      initialSubTab: _outpassSubTab,
-                      onSubTabChanged: (sub) {
-                        _outpassSubTab = sub;
-                        if (kWorkspaceTabs[_currentIndex].id == 'outpass') {
-                          _history.push(NavHistoryEntry(tabId: 'outpass', subTab: sub));
-                        }
-                      },
-                    ),
                   ProfileScreen(
                     initialSubTab: _profileSubTab,
                     onSubTabChanged: (sub) {
                       _profileSubTab = sub;
-                      if (kWorkspaceTabs[_currentIndex].id == 'profile') {
+                      if (kAllWorkspaceTabs[_currentIndex].id == 'profile') {
                         _history.push(NavHistoryEntry(tabId: 'profile', subTab: sub));
                       }
                     },
                   ),
                   const SettingsScreen(),
+                  if (outpassEnabled)
+                    OutpassScreen(
+                      key: ValueKey(session.activeStudentId),
+                      initialSubTab: _outpassSubTab,
+                      onSubTabChanged: (sub) {
+                        _outpassSubTab = sub;
+                        if (kAllWorkspaceTabs[_currentIndex].id == 'outpass') {
+                          _history.push(NavHistoryEntry(tabId: 'outpass', subTab: sub));
+                        }
+                      },
+                    ),
                 ],
               ),
             ),
@@ -786,6 +793,7 @@ class _WorkspaceDrawer extends StatelessWidget {
   final VoidCallback onLogout;
 
   bool _isVisible(WorkspaceTabMeta tab) {
+    if (tab.id == 'outpass') return flags.hostelOutpass;
     if (tab.id == 'handouts') return flags.courseHandouts;
     if (tab.id == 'internals') return flags.internalMarksBeta;
     return true;
@@ -867,7 +875,7 @@ class _WorkspaceDrawer extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 children: [
                   for (final group in WorkspaceGroup.values)
-                    if (kWorkspaceTabs.any((t) => t.group == group && _isVisible(t))) ...[
+                    if (kAllWorkspaceTabs.any((t) => t.group == group && _isVisible(t))) ...[
                       Padding(
                         padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
                         child: Text(
@@ -880,7 +888,7 @@ class _WorkspaceDrawer extends StatelessWidget {
                           ),
                         ),
                       ),
-                      for (final tab in kWorkspaceTabs.where((t) => t.group == group && _isVisible(t)))
+                      for (final tab in kAllWorkspaceTabs.where((t) => t.group == group && _isVisible(t)))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 3),
                         child: ListTile(

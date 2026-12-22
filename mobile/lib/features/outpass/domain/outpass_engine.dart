@@ -188,17 +188,17 @@ class OutpassEngine {
     }
 
     final outMins = IstClock.parseClockTimeMinutes(outTime);
-    if (outMins == null) {
+    if (outMins == null || outMins % 30 != 0) {
       errors['outTime'] = 'Select a valid departure time.';
     } else if (appliedDateIso == todayIso &&
-        outMins < IstClock.parts(nowMs).totalMinutes) {
+        outMins <= IstClock.parts(nowMs).totalMinutes) {
       errors['outTime'] = 'Departure time for today must be in the future (IST).';
     }
 
     final inMins = IstClock.parseClockTimeMinutes(inTime);
     if (outMins != null && outMins >= 1410) {
       errors['inTime'] = noValidReturnTimeMessage;
-    } else if (inMins == null) {
+    } else if (inMins == null || inMins % 30 != 0) {
       errors['inTime'] = 'Select a valid return time.';
     } else if (outMins != null && inMins <= outMins) {
       errors['inTime'] = 'Return time must be at least 30 minutes after Out Time.';
@@ -246,10 +246,10 @@ class OutpassEngine {
     }
 
     final depMins = IstClock.parseClockTimeMinutes(departureTime);
-    if (depMins == null) {
+    if (depMins == null || depMins % 30 != 0) {
       errors['departureTime'] = 'Select a valid departure time.';
     } else if (departureDateIso == todayIso &&
-        depMins < IstClock.parts(nowMs).totalMinutes) {
+        depMins <= IstClock.parts(nowMs).totalMinutes) {
       errors['departureTime'] = 'Departure time for today must be in the future (IST).';
     }
 
@@ -260,7 +260,7 @@ class OutpassEngine {
     }
 
     final retMins = IstClock.parseClockTimeMinutes(returnTime);
-    if (retMins == null) {
+    if (retMins == null || retMins % 30 != 0) {
       errors['returnTime'] = 'Select a valid return time.';
     }
 
@@ -268,8 +268,8 @@ class OutpassEngine {
     final retMs = parseDateTimeIstMs(returnDateIso, returnTime);
     int? durationMinutes;
     if (depMs != null && retMs != null) {
-      if (retMs <= depMs) {
-        errors['returnTime'] = 'Return date and time must be after departure date and time.';
+      if (retMs - depMs < 30 * 60000) {
+        errors['returnTime'] = 'Return must be at least 30 minutes after departure.';
       } else {
         durationMinutes = ((retMs - depMs) / 60000).round();
       }

@@ -1,5 +1,5 @@
 import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from './cache_policy';
-import { HOSTEL_OUTPASS_ENABLED } from '../feature_flags.mjs';
+import { fetchPublicFeatureFlags } from './cloud_sync';
 import { fetchWithErpCache, invalidateErpMemoryPrefix } from './erp_memory_cache';
 import { dashboardFetch } from './sessionExpiry';
 import type {
@@ -67,14 +67,15 @@ export function classifyOutpassClientError(
   );
 }
 
-async function fetchOutpassJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  if (!HOSTEL_OUTPASS_ENABLED) {
-    throw new OutpassApiError(
-      'Hostel Outpass is temporarily disabled.',
-      503,
-      'HOSTEL_OUTPASS_DISABLED',
-    );
+// Check before returning a cached result too. The API independently enforces the flag.
+async function requireOutpass() {
+  const { flags } = await fetchPublicFeatureFlags();
+  if (flags.hostel_outpass !== true) {
+    throw new OutpassApiError('Hostel Outpass is temporarily disabled.', 503, 'HOSTEL_OUTPASS_DISABLED');
   }
+}
+
+async function fetchOutpassJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
     response = await dashboardFetch(
@@ -139,13 +140,7 @@ export async function fetchOutpassHistoryPage(
   page = 1,
   options: { signal?: AbortSignal; forceRefresh?: boolean } = {},
 ): Promise<OutpassHistoryPageResponse> {
-  if (!HOSTEL_OUTPASS_ENABLED) {
-    throw new OutpassApiError(
-      'Hostel Outpass is temporarily disabled.',
-      503,
-      'HOSTEL_OUTPASS_DISABLED',
-    );
-  }
+  await requireOutpass();
   const cacheKey = `erp:outpass:page:${page}`;
   if (options.forceRefresh) {
     invalidateErpMemoryPrefix('erp:outpass:page:');
@@ -170,13 +165,7 @@ export async function fetchOutpassEligibility(
   dateIso: string,
   options: { signal?: AbortSignal; forceRefresh?: boolean } = {},
 ): Promise<OutpassEligibilityApiResponse> {
-  if (!HOSTEL_OUTPASS_ENABLED) {
-    throw new OutpassApiError(
-      'Hostel Outpass is temporarily disabled.',
-      503,
-      'HOSTEL_OUTPASS_DISABLED',
-    );
-  }
+  await requireOutpass();
   const cacheKey = `erp:outpass:elig:${dateIso}`;
   if (options.forceRefresh) {
     invalidateErpMemoryPrefix('erp:outpass:elig:');
@@ -198,7 +187,7 @@ export async function fetchOutpassEligibility(
 }
 
 /**
- * Submit an hourly outpass request once with session + CSRF verification.
+ * Submit a local or home outing request once with session + CSRF verification.
  * Never automatically retries uncertain POST failures to avoid duplicate submissions.
  */
 export async function submitHourlyOutpassRequest(
@@ -206,13 +195,7 @@ export async function submitHourlyOutpassRequest(
   csrfToken: string,
   signal?: AbortSignal,
 ): Promise<OutpassSubmissionResult> {
-  if (!HOSTEL_OUTPASS_ENABLED) {
-    throw new OutpassApiError(
-      'Hostel Outpass is temporarily disabled.',
-      503,
-      'HOSTEL_OUTPASS_DISABLED',
-    );
-  }
+  await requireOutpass();
   let response: Response;
   try {
     response = await dashboardFetch(
@@ -251,7 +234,7 @@ export async function submitHourlyOutpassRequest(
   const obj = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
   const code = typeof obj.code === 'string' ? obj.code : undefined;
   const serverMsg = typeof obj.error === 'string' ? obj.error : '';
-  const uncertain = obj.uncertain === true;
+  const uncertain = obj.uncertain === true || (response.status >= 500 && !code);
   const fallbackUrl = typeof obj.fallbackUrl === 'string' ? obj.fallbackUrl : undefined;
 
   if (!response.ok) {
@@ -264,5 +247,9 @@ export async function submitHourlyOutpassRequest(
   }
 
   invalidateErpMemoryPrefix('erp:outpass:');
+  if (obj.submitted !== true || obj.upstreamVerified !== true || obj.source !== 'erp') {
+    throw new OutpassApiError('Check Request History before sending another request.', 502,
+      'OUTPASS_CONFIRMATION_INCOMPLETE', { uncertain: true });
+  }
   return data as OutpassSubmissionResult;
 }

@@ -6,6 +6,7 @@ import '../../../core/domain/ist_clock.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../auth/presentation/auth_controller.dart';
+import '../../cloud_sync/presentation/cloud_v8_providers.dart';
 import '../../notifications/presentation/notifications_controller.dart';
 import '../../timetable/presentation/timetable_controller.dart';
 import '../data/outpass_repository.dart';
@@ -16,6 +17,7 @@ final outpassRepositoryProvider = Provider<OutpassRepository>((ref) {
   return OutpassRepository(
     ref.watch(apiClientProvider),
     ref.watch(cachedLoaderProvider),
+    outpassEnabled: ref.watch(remoteFeatureFlagsProvider.select((f) => f.hostelOutpass)),
   );
 });
 
@@ -39,6 +41,7 @@ class OutpassState {
     this.eligibilityError,
     this.submitError,
     this.submitUncertain = false,
+    this.portalOnly = false,
     this.submissionSuccess,
     this.selectedRequest,
     this.subView = OutpassSubView.dashboard,
@@ -79,13 +82,17 @@ class OutpassState {
   final Object? eligibilityError;
   final String? submitError;
   final bool submitUncertain;
+  final bool portalOnly;
   final OutpassSubmissionResult? submissionSuccess;
   final OutpassRequest? selectedRequest;
 
   bool get directSubmissionVerified =>
-      capabilities?.directSubmissionVerified ??
-      eligibilityResp?.capabilities.directSubmissionVerified ??
-      false;
+      !portalOnly && eligibilityResp?.upstreamFormAvailable == true &&
+      eligibilityResp?.capabilities.directSubmissionVerified == true;
+  bool get directHomeVerified =>
+      !portalOnly && eligibilityResp?.upstreamFormAvailable == true &&
+      eligibilityResp?.capabilities.directMultiDaySubmissionVerified == true;
+  String get activeDate => subView == OutpassSubView.applyDays ? multiDepDateIso : appliedDateIso;
   final OutpassSubView subView;
 
   final OutpassApprovalStatus? statusFilter;
@@ -132,7 +139,8 @@ class OutpassState {
       eligibilityResp?.recentRecords ?? const [],
     ).records;
 
-    if (eligibilityError != null || eligibilityResp == null) {
+    if (loadingEligibility || eligibilityError != null || eligibilityResp == null ||
+        eligibilityResp!.targetDateIso != targetDate) {
       return OutpassEngine.evaluateDailyEligibility(
         targetDateIso: targetDate,
         targetEndDateIso: targetEnd,
@@ -181,6 +189,7 @@ class OutpassState {
     String? submitError,
     bool clearSubmitError = false,
     bool? submitUncertain,
+    bool? portalOnly,
     OutpassSubmissionResult? submissionSuccess,
     bool clearSubmissionSuccess = false,
     OutpassRequest? selectedRequest,
@@ -227,6 +236,7 @@ class OutpassState {
           clearEligibilityError ? null : (eligibilityError ?? this.eligibilityError),
       submitError: clearSubmitError ? null : (submitError ?? this.submitError),
       submitUncertain: submitUncertain ?? this.submitUncertain,
+      portalOnly: portalOnly ?? this.portalOnly,
       submissionSuccess: clearSubmissionSuccess
           ? null
           : (submissionSuccess ?? this.submissionSuccess),
@@ -297,7 +307,7 @@ class OutpassController extends StateNotifier<OutpassState> {
     await Future.wait([
       _fetchFirstPage(forceRefresh: forceRefresh),
       checkEligibility(
-        dateIso: targetDateIso ?? state.appliedDateIso,
+        dateIso: targetDateIso ?? state.activeDate,
         forceRefresh: forceRefresh,
       ),
     ]);
@@ -405,6 +415,7 @@ class OutpassController extends StateNotifier<OutpassState> {
       state = state.copyWith(
         loadingEligibility: false,
         eligibilityResp: res.value,
+        portalOnly: false,
         capabilities: res.value.capabilities,
       );
     } catch (e) {
@@ -424,13 +435,18 @@ class OutpassController extends StateNotifier<OutpassState> {
   }
 
   void setSubView(OutpassSubView next, {OutpassRequest? request}) {
+    if (state.submitting) return;
     state = state.copyWith(
       subView: next,
       selectedRequest: request ?? state.selectedRequest,
       clearSubmitError: true,
       submitUncertain: false,
-      clearSubmissionSuccess: next != OutpassSubView.applyHours,
+      clearSubmissionSuccess: true,
     );
+    if (_initialized && state.eligibilityResp?.targetDateIso != state.activeDate &&
+        (next == OutpassSubView.applyHours || next == OutpassSubView.applyDays)) {
+      checkEligibility(dateIso: state.activeDate, forceRefresh: true);
+    }
   }
 
   void clearSubmissionFeedback() {
@@ -441,8 +457,12 @@ class OutpassController extends StateNotifier<OutpassState> {
     );
   }
 
-  Future<bool> submitHourlyRequest({
+  Future<bool> submitHourlyRequest({required String submissionKey, int? nowMs}) =>
+      submitRequest(submissionKey: submissionKey, home: false, nowMs: nowMs);
+
+  Future<bool> submitRequest({
     required String submissionKey,
+    required bool home,
     int? nowMs,
   }) async {
     if (!isFeatureEnabled) {
@@ -453,6 +473,16 @@ class OutpassController extends StateNotifier<OutpassState> {
       return false;
     }
     if (state.submitting) return false;
+    final account = _ref.read(authControllerProvider);
+    if (!account.isAuthenticated || account.isOfflineMode || account.isReauthRequired) {
+      state = state.copyWith(submitError: 'Reconnect and verify your ERP session to apply.');
+      return false;
+    }
+    if ((home && (state.subView != OutpassSubView.applyDays || !state.directHomeVerified)) ||
+        (!home && (state.subView == OutpassSubView.applyDays || !state.directSubmissionVerified))) {
+      state = state.copyWith(submitError: 'Refresh eligibility or continue on KL ERP.');
+      return false;
+    }
     if (_usedSubmissionKeys.contains(submissionKey)) {
       state = state.copyWith(
         submitError:
@@ -462,7 +492,14 @@ class OutpassController extends StateNotifier<OutpassState> {
       return false;
     }
 
-    final validation = OutpassEngine.validateHourlyDraft(
+    final validation = home ? OutpassEngine.validateMultiDayDraft(
+      departureDateIso: state.multiDepDateIso,
+      departureTime: state.multiDepTime,
+      returnDateIso: state.multiRetDateIso,
+      returnTime: state.multiRetTime,
+      reason: state.multiReason,
+      nowMs: nowMs,
+    ) : OutpassEngine.validateHourlyDraft(
       appliedDateIso: state.appliedDateIso,
       outTime: state.hourlyOutTime,
       inTime: state.hourlyInTime,
@@ -495,10 +532,11 @@ class OutpassController extends StateNotifier<OutpassState> {
     );
 
     final req = OutpassSubmissionRequest(
-      appliedDateIso: state.appliedDateIso,
-      outTime: OutpassEngine.formatTime24h(state.hourlyOutTime),
-      inTime: OutpassEngine.formatTime24h(state.hourlyInTime),
-      reason: state.hourlyReason.trim(),
+      appliedDateIso: home ? state.multiDepDateIso : state.appliedDateIso,
+      returnDateIso: home ? state.multiRetDateIso : null,
+      outTime: OutpassEngine.formatTime24h(home ? state.multiDepTime : state.hourlyOutTime),
+      inTime: OutpassEngine.formatTime24h(home ? state.multiRetTime : state.hourlyInTime),
+      reason: home ? state.multiReason.trim() : state.hourlyReason.trim(),
       meals: state.hourlyMeals,
       submissionKey: submissionKey,
     );
@@ -506,10 +544,11 @@ class OutpassController extends StateNotifier<OutpassState> {
     try {
       final res = await _ref.read(outpassRepositoryProvider).submitHourlyOutpass(req);
       if (!mounted) return false;
-      if (!res.submitted) {
+      if (!res.submitted || !res.upstreamVerified) {
         state = state.copyWith(
           submitting: false,
-          submitError: res.message,
+          submitError: 'Check request history before submitting again.',
+          submitUncertain: true,
         );
         return false;
       }
@@ -522,9 +561,10 @@ class OutpassController extends StateNotifier<OutpassState> {
       state = state.copyWith(
         submitting: false,
         submissionSuccess: res,
-        hourlyOutTime: '',
-        hourlyInTime: '',
-        hourlyReason: '',
+        multiReason: home ? '' : null,
+        hourlyOutTime: home ? null : '',
+        hourlyInTime: home ? null : '',
+        hourlyReason: home ? null : '',
         clearSubmitError: true,
         submitUncertain: false,
       );
@@ -539,7 +579,17 @@ class OutpassController extends StateNotifier<OutpassState> {
         }
         return false;
       }
+      if (e.code == 'OUTPASS_SUBMIT_UNVERIFIED') {
+        state = state.copyWith(
+          submitting: false,
+          portalOnly: true,
+          submitUncertain: false,
+          submitError: 'The ERP form changed. Review your draft and continue on KL ERP.',
+        );
+        return false;
+      }
       final uncertain = e.isConnectivityIssue ||
+          (e.statusCode ?? 0) >= 500 ||
           e.code == 'OUTPASS_SUBMIT_TIMEOUT' ||
           e.code == 'OUTPASS_SUBMIT_NETWORK_ERROR' ||
           e.code == 'OUTPASS_UNCERTAIN_SUBMISSION';
@@ -553,7 +603,7 @@ class OutpassController extends StateNotifier<OutpassState> {
       if (!mounted) return false;
       state = state.copyWith(
         submitting: false,
-        submitError: e.toString(),
+        submitError: 'Check request history before submitting again.',
         submitUncertain: true,
       );
       return false;
@@ -594,10 +644,7 @@ class OutpassController extends StateNotifier<OutpassState> {
 
   void setHourlyOutTime(String val) => state = state.copyWith(
         hourlyOutTime: val,
-        hourlyInTime: OutpassEngine.resolveReturnTimeAfterOutChange(
-          val,
-          state.hourlyInTime,
-        ),
+        hourlyInTime: '',
       );
   void setHourlyInTime(String val) => state = state.copyWith(hourlyInTime: val);
   void setHourlyReason(String val) => state = state.copyWith(hourlyReason: val);
@@ -621,5 +668,6 @@ class OutpassController extends StateNotifier<OutpassState> {
 final outpassControllerProvider =
     StateNotifierProvider<OutpassController, OutpassState>((ref) {
   ref.watch(authControllerProvider.select((s) => s.activeStudentId));
-  return OutpassController(ref);
+  return OutpassController(ref,
+      outpassEnabled: ref.watch(remoteFeatureFlagsProvider.select((f) => f.hostelOutpass)));
 });

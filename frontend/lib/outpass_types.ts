@@ -55,6 +55,8 @@ export type OutpassCapabilities = {
   applyHoursUrl: string;
   applyDaysPortalUrl: string;
   directSubmissionVerified: boolean;
+  departureTimes?: string[];
+  returnTimes?: string[];
   directMultiDaySubmissionVerified: boolean;
   directCancellationVerified: boolean;
   directDetailsEndpointVerified: boolean;
@@ -92,14 +94,15 @@ export type OutpassEligibilityApiResponse = {
 };
 
 export type OutpassSubmissionRequest = {
-  category: 'hourly';
   appliedDateIso: string;
   outTime: string;
   inTime: string;
   reason: string;
-  meals: OutpassMealPreferences;
   submissionKey: string;
-};
+} & (
+  | { category: 'hourly'; meals: OutpassMealPreferences }
+  | { category: 'multiday'; returnDateIso: string }
+);
 
 export type OutpassSubmissionResult = {
   submitted: boolean;

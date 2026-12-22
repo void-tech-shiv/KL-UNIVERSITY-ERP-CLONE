@@ -1,5 +1,5 @@
 /// Centralized feature flags for KLAttendly Flutter.
-/// Set [HOSTEL_OUTPASS_ENABLED] to `true` to cleanly re-enable Hostel Outpass locally.
+/// The hostel_outpass admin switch controls access. Keep the offline default disabled.
 class FeatureFlags {
   FeatureFlags._();
 

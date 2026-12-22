@@ -25,7 +25,7 @@ import {
   type NotificationCategory,
 } from '../lib/notifications';
 import type { MainWorkspaceTabId } from '../lib/client/mobile_navigation';
-import { HOSTEL_OUTPASS_ENABLED } from '../lib/feature_flags.mjs';
+import { useOutpassEnabled } from '../lib/client/outpass_context';
 
 function categoryMeta(category: NotificationCategory) {
   switch (category) {
@@ -74,17 +74,18 @@ export const NotificationCenter = memo(function NotificationCenter({
   onOpenSettings: () => void;
   onNavigateTarget: (tab: MainWorkspaceTabId) => void;
 }) {
+  const outpassEnabled = useOutpassEnabled();
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
 
   const visibleItems = useMemo(() => {
-    const allowed = HOSTEL_OUTPASS_ENABLED
+    const allowed = outpassEnabled
       ? notifications
       : notifications.filter(
           (n) =>
             n.category !== NOTIFICATION_CATEGORIES.HOSTEL_OUTPASS && n.targetView !== 'outpass',
         );
     return filter === 'unread' ? allowed.filter((n) => !n.read) : allowed;
-  }, [notifications, filter]);
+  }, [notifications, filter, outpassEnabled]);
   const grouped = useMemo(() => groupNotificationsByDay(visibleItems), [visibleItems]);
 
   if (!open) return null;
@@ -193,7 +194,7 @@ export const NotificationCenter = memo(function NotificationCenter({
                           onMarkRead(item.id);
                           onClose();
                           const target =
-                            !HOSTEL_OUTPASS_ENABLED && item.targetView === 'outpass'
+                            !outpassEnabled && item.targetView === 'outpass'
                               ? 'overview'
                               : item.targetView || 'overview';
                           onNavigateTarget(target);

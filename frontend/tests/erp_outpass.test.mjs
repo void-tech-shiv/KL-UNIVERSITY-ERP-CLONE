@@ -1,3 +1,4 @@
+import { readOutpassOptions } from '../lib/server/outpass_form.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -18,6 +19,7 @@ import {
   getAvailableDepartureSlots,
   getAvailableReturnSlots,
   mergeOutpassPages,
+  normalizeOutpassApprovalStatus,
   NO_VALID_RETURN_TIME_MESSAGE,
   OUTPASS_SUBMIT_CONFIRM_PROMPT,
   OUTPASS_SUBMIT_SUCCESS_MESSAGE,
@@ -535,7 +537,7 @@ test('Sidebar, navigation source, feature flag, and privacy invariants respect H
   assert.match(navSrc, /\.filter\(\(entry\) => entry\.items\.length > 0\)/);
 
   const workspaceSrc = readFileSync(new URL('../screens/AttendanceWorkspace.tsx', import.meta.url), 'utf8');
-  assert.match(workspaceSrc, /HOSTEL_OUTPASS_ENABLED/);
+  assert.match(workspaceSrc, /cloudFlags\.hostel_outpass === true/);
 
   const clientApiSrc = readFileSync(new URL('../lib/client/outpass_api.ts', import.meta.url), 'utf8');
   assert.match(clientApiSrc, /HOSTEL_OUTPASS_DISABLED/);
@@ -546,7 +548,7 @@ test('Sidebar, navigation source, feature flag, and privacy invariants respect H
     '../app/api/erp/outpass/submit/route.ts',
   ]) {
     const src = readFileSync(new URL(routeFile, import.meta.url), 'utf8');
-    assert.match(src, /HOSTEL_OUTPASS_ENABLED/);
+    assert.match(src, /await isFeatureFlagEnabled\('hostel_outpass'\)/);
     assert.match(src, /HOSTEL_OUTPASS_DISABLED/);
   }
 });
@@ -824,4 +826,186 @@ test('Native hourly outpass submission workflow covers all 9 mocked scenarios sa
   const maskedReject = resolveLockScreenPayload(rejectedAlerts.notifications[0], true);
   assert.equal(maskedReject.title, 'Hostel Outpass Updated');
   assert.equal(maskedReject.body.includes('Dentist'), false);
+});
+
+// Synthetic ERP pages. No test contacts the university or submits a real outing.
+const demoDate = '2027-04-10';
+const now = Date.parse('2027-04-09T10:00:00+05:30');
+const localRequest = {
+  category: 'hourly', appliedDateIso: demoDate, outTime: '14:00', inTime: '14:30',
+  reason: 'Collect library books', submissionKey: 'op_local_form_demo',
+  meals: { breakfast: 'not_required', lunch: 'required', snack: 'required', dinner: 'not_required' },
+};
+const homeRequest = {
+  category: 'multiday', appliedDateIso: demoDate, returnDateIso: '2027-04-11',
+  outTime: '23:30', inTime: '00:00', reason: 'Visit family', submissionKey: 'op_home_form_demo',
+};
+const demoIdentity = '<div class="navbar-nav">Student ID ' + STUDENT_ID + '</div>';
+const formStart = '<form action="' + OUTPASS_HOURLY_FORM_PATH + '" method="post">' +
+  '<input type="hidden" name="_csrf" value="test-only-csrf"><textarea name="Outpass[reason]"></textarea>';
+const localForm = formStart + '<input type="date" name="Outpass[outing_date]">' +
+  '<select name="Outpass[out_time]"><option value="14:00:00">14:00</option></select>' +
+  '<select name="Outpass[in_time]"><option value="14:30:00">14:30</option>' +
+  '<option disabled value="15:00:00">15:00</option></select>' +
+  ['breakfast', 'lunch', 'snack', 'dinner'].map(k =>
+    '<select name="Outpass[' + k + ']"><option value="YES">Yes</option><option value="NO">No</option></select>'
+  ).join('') + '</form>';
+const homeForm = formStart +
+  '<input type="datetime-local" name="Outpass[out_datetime]">' +
+  '<input type="datetime-local" name="Outpass[in_datetime]"></form>';
+const homeAndLocal = demoIdentity + localForm + homeForm;
+
+function mockStudentSession({ html = homeAndLocal, history, post } = {}) {
+  resetOutpassSubmissionGuardForTest();
+  const posts = [];
+  return {
+    posts,
+    apply: rawBody => submitHourlyOutpassRequest({
+      authenticatedStudentId: STUDENT_ID, nowMs: now, rawBody, submitContract: 'student-form',
+      fetchGet: async path => new Response(path === OUTPASS_HOURLY_FORM_PATH ? html :
+        history ? history(path, posts.length) : buildOutpassHtmlPage({ totalItems: 0 })),
+      fetchPost: async (path, data) => {
+        posts.push({ path, data });
+        if (post) return post();
+        return new Response(demoIdentity +
+          '<div class="alert-success">Outpass submitted for warden approval</div>');
+      },
+    }),
+  };
+}
+
+test('live form capabilities expose allowed times with no secrets or field names', () => {
+  const options = readOutpassOptions(homeAndLocal, STUDENT_ID);
+  assert.deepEqual(options, {
+    directSubmissionVerified: true, directMultiDaySubmissionVerified: true,
+    departureTimes: ['14:00'], returnTimes: ['14:30'],
+  });
+  assert.equal(readOutpassOptions(homeAndLocal, '1111122222').directSubmissionVerified, false);
+  assert.equal(readOutpassOptions(localForm, STUDENT_ID).directSubmissionVerified, false);
+});
+
+test('local outing binds ERP select values, meals and fresh token only, never student-supplied approval', async () => {
+  const { posts, apply } = mockStudentSession();
+  const result = await apply({ ...localRequest, approved: true, studentId: '1111122222', _csrf: 'ignore' });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.result.approvalStatus, 'pending');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, OUTPASS_HOURLY_FORM_PATH);
+  assert.deepEqual(Object.fromEntries(posts[0].data), {
+    _csrf: 'test-only-csrf', 'Outpass[outing_date]': demoDate, 'Outpass[reason]': localRequest.reason,
+    'Outpass[out_time]': '14:00:00', 'Outpass[in_time]': '14:30:00',
+    'Outpass[breakfast]': 'NO', 'Outpass[lunch]': 'YES', 'Outpass[snack]': 'YES', 'Outpass[dinner]': 'NO',
+  });
+  assert.equal((await apply(localRequest)).status, 409);
+  assert.equal(posts.length, 1);
+});
+
+test('home outing spanning IST midnight binds a matching datetime-local form only', async () => {
+  const { posts, apply } = mockStudentSession();
+  const result = await apply(homeRequest);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.result.approvalStatus, 'pending');
+  assert.deepEqual(Object.fromEntries(posts[0].data), {
+    _csrf: 'test-only-csrf', 'Outpass[out_datetime]': demoDate + 'T23:30',
+    'Outpass[in_datetime]': '2027-04-11T00:00', 'Outpass[reason]': homeRequest.reason,
+  });
+  const unsupported = mockStudentSession({ html: demoIdentity + localForm });
+  assert.equal((await unsupported.apply(homeRequest)).code, 'OUTPASS_SUBMIT_UNVERIFIED');
+  assert.equal(unsupported.posts.length, 0);
+});
+
+test('foreign, ambiguous, incomplete, dynamic or privileged forms fall back without any POST', async () => {
+  for (const form of [
+    localForm.replace(OUTPASS_HOURLY_FORM_PATH, 'https://example.invalid/'),
+    localForm.replace('apply_outpass', 'approve'), localForm.replace('post', 'get'),
+    localForm.replace('_csrf', 'unknown'), localForm.replace('14:30:00', ''),
+    localForm.replace('dinner', 'unknown'), localForm + localForm,
+    localForm.replace('</form>', '<input type="hidden" name="approved" value="YES"></form>'),
+    localForm.replace('14:30:00', '16:30:00'),
+    localForm.replace('<select ', '<select onchange="updateSlots()" '),
+  ]) {
+    const { posts, apply } = mockStudentSession({ html: demoIdentity + form });
+    assert.equal((await apply(localRequest)).code, 'OUTPASS_SUBMIT_UNVERIFIED');
+    assert.equal(posts.length, 0);
+  }
+});
+
+test('invalid half-hour requests and unsupported categories cannot cause writes', async () => {
+  const { posts, apply } = mockStudentSession();
+  for (const body of [
+    { ...localRequest, outTime: '14:01' }, { ...localRequest, inTime: '14:00' },
+    { ...localRequest, outTime: '23:30', inTime: '00:00' },
+    { ...homeRequest, inTime: '00:15' }, { ...homeRequest, returnDateIso: demoDate },
+    { ...localRequest, category: 'approve' },
+    { ...localRequest, appliedDateIso: '2027-04-09', outTime: '10:00' },
+  ]) assert.equal((await apply(body)).status, 400);
+  assert.equal(posts.length, 0);
+});
+
+test('a conflicting trip on page two blocks a home request through its return date', async () => {
+  const { posts, apply } = mockStudentSession({
+    history: path => buildOutpassHtmlPage({
+      page: path.includes('page=2') ? 2 : 1, totalItems: 21,
+    }).replaceAll('2026-11-21', '2027-04-11'),
+  });
+  const result = await apply(homeRequest);
+  assert.equal(result.code, 'OUTPASS_DAILY_LIMIT', JSON.stringify(result));
+  assert.equal(posts.length, 0);
+});
+
+test('uncertain and unrelated confirmations never become successful submissions', async () => {
+  for (const post of [
+    () => new Response(demoIdentity + '<p>Outpass submitted</p>'),
+    () => new Response(demoIdentity + '<div class="alert-success">Outpass not submitted</div>'),
+    () => new Response(null, { status: 302, headers: { location: 'my_outpass_list' } }),
+  ]) {
+    const { posts, apply } = mockStudentSession({
+      history: (_, sent) => buildOutpassHtmlPage({totalItems: sent ? 1 : 0}), post,
+    });
+    const result = await apply(localRequest);
+    assert.equal(result.uncertain, true);
+    assert.equal((await apply(localRequest)).code, 'OUTPASS_UNCERTAIN_SUBMISSION');
+    assert.equal((await apply({ ...homeRequest, submissionKey: 'op_different_key' })).code,
+      'OUTPASS_UNCERTAIN_SUBMISSION');
+    assert.equal(posts.length, 1);
+  }
+});
+
+test('only an explicit ERP approval can activate a pass', () => {
+  for (const label of ['Not approved', 'Awaiting approval', 'Not yet approved', 'To be approved by warden']) {
+    assert.notEqual(normalizeOutpassApprovalStatus(label).status, 'approved');
+  }
+  assert.equal(normalizeOutpassApprovalStatus('Approved').status, 'approved');
+});
+
+test('live flag governs direct routes, notifications and workspace entry together', () => {
+  for (const page of ['', 'apply-hours/', 'apply-days/', 'details/', 'history/']) {
+    const src = readFileSync(new URL('../app/outpass/' + page + 'page.tsx', import.meta.url), 'utf8');
+    assert.match(src, /await isFeatureFlagEnabled\('hostel_outpass'\)/);
+  }
+  const ws = readFileSync(new URL('../screens/AttendanceWorkspace.tsx', import.meta.url), 'utf8');
+  assert.match(ws, /outpassEnabled && visitedViews\.has\('outpass'\)/);
+  const nav = readFileSync(new URL('../lib/client/mobile_navigation.ts', import.meta.url), 'utf8');
+  assert.match(nav, /ALL_MAIN_WORKSPACE_TABS\.map/);
+  const auth = readFileSync(new URL('../lib/client/outpass_api.ts', import.meta.url), 'utf8');
+  assert.equal(auth.match(/await requireOutpass\(\)/g)?.length, 3);
+});
+
+test('admin switch can enable and revoke the default-off module without a rebuild', async () => {
+  const { InMemoryMongoRepository, setMongoRepoForTest } = await import('../lib/server/mongodb_backend.mjs');
+  const { isFeatureFlagEnabled, resetCloudV8CachesForTest, updateFeatureFlag } =
+    await import('../lib/server/cloud_v8.mjs');
+  const key = 'hostel_outpass';
+  resetCloudV8CachesForTest();
+  setMongoRepoForTest(new InMemoryMongoRepository(true));
+  try {
+    assert.equal(await isFeatureFlagEnabled(key), false);
+    for (const enabled of [true, false]) {
+      await updateFeatureFlag({ key, enabled, adminId: 'outpass-test' });
+      assert.equal(await isFeatureFlagEnabled(key), enabled);
+    }
+  } finally {
+    setMongoRepoForTest(null);
+    resetCloudV8CachesForTest();
+  }
 });

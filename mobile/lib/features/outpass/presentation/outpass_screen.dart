@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/skeleton_loader.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../auth/presentation/auth_controller.dart';
 import '../domain/outpass_engine.dart';
 import '../domain/outpass_models.dart';
 import 'outpass_controller.dart';
@@ -68,7 +69,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
-      final today = IstClock.parts().dateIso;
+      final today = ref.read(outpassControllerProvider).activeDate;
       ref.read(outpassControllerProvider.notifier).checkEligibility(
             dateIso: today,
             forceRefresh: true,
@@ -102,8 +103,14 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
       };
 
   void _switchSubView(OutpassSubView next, {OutpassRequest? request}) {
+    if (ref.read(outpassControllerProvider).submitting) return;
     ref.read(outpassControllerProvider.notifier).setSubView(next, request: request);
     widget.onSubTabChanged?.call(_indexFromSubView(next));
+  }
+
+  bool get _canConnect {
+    final session = ref.watch(authControllerProvider);
+    return session.isAuthenticated && !session.isOfflineMode && !session.isReauthRequired;
   }
 
   Future<void> _launchOfficialErp(String url) async {
@@ -263,7 +270,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                 child: Text(
                   directSubmissionVerified
                       ? 'Submitting sends a permission request using your authenticated student session. Official approval remains with the hostel warden.'
-                      : 'Direct ERP submission is routed to the verified university portal so official eligibility and approvals remain authoritative.',
+                      : 'Finish your request in KL ERP. Your draft has not been sent.',
                   style: TextStyle(fontSize: 12, color: c.textPrimary),
                 ),
               ),
@@ -365,8 +372,8 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
               showSelectedIcon: false,
               segments: const [
                 ButtonSegment(value: OutpassSubView.dashboard, label: Text('Overview')),
-                ButtonSegment(value: OutpassSubView.applyHours, label: Text('Hourly')),
-                ButtonSegment(value: OutpassSubView.applyDays, label: Text('Multi-day')),
+                ButtonSegment(value: OutpassSubView.applyHours, label: Text('Local')),
+                ButtonSegment(value: OutpassSubView.applyDays, label: Text('Home')),
                 ButtonSegment(value: OutpassSubView.history, label: Text('History')),
               ],
               selected: {
@@ -667,39 +674,51 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
     ];
   }
 
+  Future<void> _confirmOuting(OutpassController ctrl, {required bool home}) async {
+    final account = ref.read(authControllerProvider).activeStudentId;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Confirm Outpass Submission'),
+        content: const Text(OutpassEngine.confirmSubmissionPrompt),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dCtx).pop(true),
+            child: const Text('Confirm & Submit'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !identical(ctrl, ref.read(outpassControllerProvider.notifier))) return;
+    final session = ref.read(authControllerProvider);
+    if (!session.isAuthenticated || session.activeStudentId != account) return;
+    final ok = await ctrl.submitRequest(
+      home: home,
+      submissionKey: OutpassEngine.createSubmissionKey(),
+    );
+    if (ok && mounted) {
+      if (home) {
+        _multiReasonCtrl.clear();
+        _switchSubView(OutpassSubView.history);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(OutpassEngine.submissionSuccessMessage)),
+        );
+      } else {
+        _hourlyReasonCtrl.clear();
+      }
+    }
+  }
+
   List<Widget> _buildHourlyForm(
     BuildContext context,
     OutpassState state,
     OutpassController ctrl,
   ) {
     final c = context.colors;
-
-    Future<void> confirmAndSubmitHourly() async {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dCtx) => AlertDialog(
-          title: const Text('Confirm Outpass Submission'),
-          content: const Text(OutpassEngine.confirmSubmissionPrompt),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dCtx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dCtx).pop(true),
-              child: const Text('Confirm & Submit'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true) return;
-      final ok = await ctrl.submitHourlyRequest(
-        submissionKey: OutpassEngine.createSubmissionKey(),
-      );
-      if (ok && context.mounted) {
-        _hourlyReasonCtrl.clear();
-      }
-    }
 
     if (state.submissionSuccess != null) {
       final result = state.submissionSuccess!;
@@ -778,10 +797,17 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
       ];
     }
 
-    final depSlots = OutpassEngine.availableDepartureSlots(state.appliedDateIso);
+    final caps = state.eligibilityResp?.capabilities;
+    final now = IstClock.parts();
+    final depSlots = OutpassEngine.availableDepartureSlots(state.appliedDateIso)
+        .where((slot) => (state.appliedDateIso != now.dateIso || slot.minutes > now.totalMinutes) &&
+            (caps?.departureTimes?.contains(slot.label) ?? true))
+        .toList();
     final outMins = IstClock.parseClockTimeMinutes(state.hourlyOutTime);
     final retSlots = outMins != null
         ? OutpassEngine.availableReturnSlots(outMins)
+            .where((slot) => caps?.returnTimes?.contains(slot.label) ?? true)
+            .toList()
         : const <OutpassTimeSlot>[];
     final validation = OutpassEngine.validateHourlyDraft(
       appliedDateIso: state.appliedDateIso,
@@ -933,18 +959,23 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                 (v) => ctrl.setHourlyMeals(state.hourlyMeals.copyWith(dinner: v))),
             const SizedBox(height: 12),
             FilledButton(
-              onPressed: !state.dailyEligibility.canApply || state.submitting
+              onPressed: !state.dailyEligibility.canApply || state.submitting || state.submitUncertain ||
+                  !_canConnect
                   ? null
                   : () {
                       setState(() => _showHourlyValidation = true);
-                      if (!validation.valid) return;
+                      if (!validation.valid ||
+                          !depSlots.any((s) => s.label == state.hourlyOutTime) ||
+                          !retSlots.any((s) => s.label == state.hourlyInTime)) {
+                        return;
+                      }
                       _showReviewBottomSheet(
                         heading: 'Review Hourly Outpass',
                         portalUrl: kErpOutpassHourlyUrl,
                         canContinue: state.dailyEligibility.canApply,
                         directSubmissionVerified: state.directSubmissionVerified,
                         onDirectSubmitRequested: () {
-                          confirmAndSubmitHourly();
+                          _confirmOuting(ctrl, home: false);
                         },
                         fields: [
                           MapEntry('Applied Date', IstClock.formatAcademicDateFull(state.appliedDateIso)),
@@ -982,11 +1013,17 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
     );
 
     return [
+      if (state.submitError != null)
+        Text(state.submitError!, style: TextStyle(color: c.danger)),
+      if (state.submitUncertain)
+        TextButton(onPressed: () => _switchSubView(OutpassSubView.history),
+            child: const Text('Check request history')),
       AttendlyCard(
         color: c.sky,
         padding: const EdgeInsets.all(10),
         child: Text(
-          'Multi-day submission endpoint details are not yet verified. Review your itinerary here, then continue directly on official KL ERP.',
+          state.directHomeVerified ? 'Home outings require warden approval.' :
+              'Review your dates here and finish the request on KL ERP.',
           style: TextStyle(fontSize: 12, color: c.skyInk),
         ),
       ),
@@ -1075,7 +1112,8 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
             ),
             const SizedBox(height: 10),
             FilledButton(
-              onPressed: !state.dailyEligibility.canApply
+              onPressed: !state.dailyEligibility.canApply || state.submitUncertain || state.submitting ||
+                  !_canConnect
                   ? null
                   : () {
                       setState(() => _showMultiValidation = true);
@@ -1083,6 +1121,8 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                       _showReviewBottomSheet(
                         heading: 'Review Multi-Day Outpass',
                         portalUrl: kErpOutpassListUrl,
+                        directSubmissionVerified: state.directHomeVerified,
+                        onDirectSubmitRequested: () => _confirmOuting(ctrl, home: true),
                         canContinue: state.dailyEligibility.canApply,
                         fields: [
                           MapEntry(
