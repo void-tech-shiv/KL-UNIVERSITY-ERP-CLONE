@@ -191,6 +191,21 @@ export function invalidateErpMemoryPrefix(prefix: string): void {
   }
 }
 
+export function findCachedMemoryEntriesByPrefix<T>(prefix: string): Array<{
+  key: string;
+  data: T;
+  cachedAt: number;
+}> {
+  const now = Date.now();
+  const out: Array<{ key: string; data: T; cachedAt: number }> = [];
+  for (const [key, entry] of cacheStore.entries()) {
+    if (!key.startsWith(prefix)) continue;
+    if (now - entry.cachedAt > entry.maxAgeMs) continue;
+    out.push({ key, data: entry.value as T, cachedAt: entry.cachedAt });
+  }
+  return out;
+}
+
 export function pruneErpMemoryCache(keepEntries = 10): void {
   while (cacheStore.size > Math.max(0, keepEntries)) {
     const oldestKey = cacheStore.keys().next().value;

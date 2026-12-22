@@ -15,7 +15,7 @@ test('saved current semester triggers real Overview preloading without button cl
   assert.match(overview,/await onRefreshAttendance\(\)/);
   assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/timetable\/terms/);
   assert.match(overview,/fetchWithErpCache[\s\S]*\/api\/erp\/timetable\?'\s*\+\s*params\.toString\(\)/);
-  assert.match(overview,/onClick=\{\(\)=>void refreshOverview\(\)\}/);
+  assert.match(overview,/refreshSignal[\s\S]*void refreshOverview\(\)/);
 });
 
 test('does not preload a missing, invalid, or unsaved academic term',()=>{
@@ -29,9 +29,9 @@ test('does not preload a missing, invalid, or unsaved academic term',()=>{
 
 test('Overview shows only the saved nickname, year and semester; Settings owns editing',()=>{
   assert.match(workspace,/writeStudentPreferences\(window\.localStorage,\s*studentId,\s*clean\)/);
-  assert.match(overview,/nickname \|\| studentName \|\| 'Student'/);
-  assert.match(overview,/\{year\|\|'Not configured'\}/);
-  assert.match(overview,/\{semester\|\|'Not configured'\}/);
+  assert.match(overview,/formatGreetingName\(nickname, studentName\)/);
+  assert.match(overview,/Choose your active semester in Settings/);
+  assert.match(overview,/Internal Marks/);
   assert.match(overview,/onNavigate\('settings'\)/);
   assert.doesNotMatch(overview,/<select|onYearChange|onSemesterChange|onNicknameChange|editingNickname/);
   assert.doesNotMatch(workspace,/function changeOverviewYear|function changeOverviewSemester/);

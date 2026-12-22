@@ -317,6 +317,7 @@ export default function AttendanceWorkspace({
   const [view, setView] = useState<WorkspaceTab>('overview');
   const [outpassRouteSubView, setOutpassRouteSubView] = useState<OutpassSubView>('dashboard');
   const [internalMarksNonce, setInternalMarksNonce] = useState(0);
+  const [overviewRefreshNonce, setOverviewRefreshNonce] = useState(0);
   const [handoutsNonce, setHandoutsNonce] = useState(0);
   const [outpassNonce, setOutpassNonce] = useState(0);
   const [profileSubTab, setProfileSubTab] = useState<ProfileSubTabId>('overview');
@@ -338,7 +339,7 @@ export default function AttendanceWorkspace({
   const [terms, setTerms] = useState<Terms | null>(null);
   const [year, setYear] = useState('');
   const [semester, setSemester] = useState('');
-  const [loading, setLoading] = useState<Loading>('terms');
+  const [loading, setLoading] = useState<Loading>(initialConnectivity === 'online' ? 'terms' : 'idle');
   const [error, setError] = useState('');
   const [display, setDisplay] = useState<DisplayData | null>(null);
   const [overviewTimetable, setOverviewTimetable] = useState<
@@ -464,7 +465,7 @@ export default function AttendanceWorkspace({
   }, [maxKeepAliveViews, view]);
 
   useEffect(() => {
-    if (!studentId) return;
+    if (!studentId || connectivityMode !== 'online') return;
     const controller = new AbortController();
     setProfileLoading(true);
     setProfileError('');
@@ -487,7 +488,7 @@ export default function AttendanceWorkspace({
         if (!controller.signal.aborted) setProfileLoading(false);
       });
     return () => controller.abort();
-  }, [studentId, profileNonce]);
+  }, [studentId, profileNonce, connectivityMode]);
 
   const refreshProfile = useCallback(() => {
     setProfileNonce((n) => n + 1);
@@ -545,6 +546,9 @@ export default function AttendanceWorkspace({
         }
         return nextOrder;
       });
+      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
       setView(nextView);
 
       const nextKey = nextView === 'profile' ? `profile:${resolvedSub || 'overview'}` : nextView;
@@ -736,7 +740,7 @@ export default function AttendanceWorkspace({
       } else {
         setPublicAds([]);
       }
-      if (res.flags.cloud_settings_sync) {
+      if (res.flags.cloud_settings_sync && connectivityMode === 'online' && Boolean(csrfToken)) {
         void fetchCloudPreferences().then((prefRes) => {
           if (cancelled || prefRes.disabled) return;
           if (prefRes.exists && prefRes.settings) {
@@ -780,7 +784,7 @@ export default function AttendanceWorkspace({
       }
     });
 
-    if (csrfToken) {
+    if (connectivityMode === 'online' && csrfToken) {
       void registerWebDeviceSession(csrfToken);
     }
 
@@ -788,7 +792,7 @@ export default function AttendanceWorkspace({
       cancelled = true;
       if (cloudDebounceRef.current) clearTimeout(cloudDebounceRef.current);
     };
-  }, [studentId, csrfToken, setMode]);
+  }, [studentId, csrfToken, connectivityMode, setMode]);
 
   const queueCloudSync = useCallback(
     (overrides?: {
@@ -1019,6 +1023,10 @@ export default function AttendanceWorkspace({
   // preloads attendance on Overview, while other sessions require explicit sync.
   const loadTerms = useCallback(async (signal?: AbortSignal, forceRefresh = false) => {
     if (signal?.aborted) return;
+    if (!forceRefresh && connectivityRef.current !== 'online') {
+      setLoading('idle');
+      return;
+    }
     setLoading('terms');
     setError('');
     try {
@@ -1158,6 +1166,13 @@ export default function AttendanceWorkspace({
     void loadTerms(controller.signal);
     return () => controller.abort();
   }, [studentId,loadTerms]);
+
+  useEffect(() => {
+    if (connectivityMode !== 'online' || terms) return;
+    const controller = new AbortController();
+    void loadTerms(controller.signal);
+    return () => controller.abort();
+  }, [connectivityMode, terms, loadTerms]);
 
   const syncAttendance = useCallback(async (forceRefresh = true) => {
     if (!terms || !terms.years.includes(year) || !terms.semesters.includes(semester)) {
@@ -1414,6 +1429,10 @@ export default function AttendanceWorkspace({
         : 'Select term';
 
   const handleGlobalRefresh = useCallback(() => {
+    if (connectivityRef.current === 'reauth') {
+      setReauthOpen(true);
+      return;
+    }
     refreshProfile();
     if (view === 'profile') {
       return;
@@ -1432,6 +1451,10 @@ export default function AttendanceWorkspace({
     }
     if (HOSTEL_OUTPASS_ENABLED && view === 'outpass') {
       setOutpassNonce((n) => n + 1);
+      return;
+    }
+    if (view === 'overview') {
+      setOverviewRefreshNonce((n) => n + 1);
       return;
     }
     if (view === 'attendance' && terms && year && semester) {
@@ -1503,7 +1526,7 @@ export default function AttendanceWorkspace({
               title="Download Latest Beta Android APK">
               <span className="at-sidebar-download-left">
                 <Download size={15} aria-hidden="true" />
-                {!sidebarCollapsed && <span>Download Latest Beta</span>}
+                {!sidebarCollapsed && <span>Download App</span>}
               </span>
               {!sidebarCollapsed && <span className="at-beta-badge">BETA</span>}
             </a>
@@ -1574,7 +1597,7 @@ export default function AttendanceWorkspace({
                     ? 'Offline · Viewing saved device data'
                     : 'Session paused · Quick Verification required to sync'}
                 </strong>
-                {latestSyncAt && <small>Last updated {formatSyncedAgo(latestSyncAt)}</small>}
+                {latestSyncAt && <small>{formatSyncedAgo(latestSyncAt)}</small>}
               </div>
               <button
                 type="button"
@@ -1649,6 +1672,7 @@ export default function AttendanceWorkspace({
                   <OverviewScreen
                     key={studentId}
                     studentId={studentId}
+                    sessionOnline={connectivityMode === 'online'}
                     terms={terms}
                     year={year}
                     semester={semester}
@@ -1669,7 +1693,13 @@ export default function AttendanceWorkspace({
                     attendance={display}
                     attendanceBusy={busy}
                     attendanceError={error}
+                    refreshSignal={overviewRefreshNonce}
                     onRefreshAttendance={syncAttendance}
+                    onInspectSubject={(code) => {
+                      setSubjectSearch(code);
+                      setSubjectFilter('all');
+                      navigateTo('attendance');
+                    }}
                     onNavigate={navigateTo}
                     ads={cloudFlags.advertisements ? publicAds : []}
                   />

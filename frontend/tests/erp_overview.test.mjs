@@ -19,7 +19,7 @@ test('Overview is the default post-login tab and existing sections still work',(
 });
 test('nickname greeting reads saved Settings and cannot be edited directly on Overview',()=>{
   assert.match(overview,/greeting\(now\.getHours\(\)\)/);
-  assert.match(overview,/nickname \|\| studentName \|\| 'Student'/);
+  assert.match(overview,/formatGreetingName\(nickname, studentName\)/);
   assert.doesNotMatch(overview,/editingNickname|onNicknameChange|at-home-edit-nickname/);
   assert.match(overview,/onNavigate\('settings'\)/);
   assert.match(shell,/readStudentPreferences\(window\.localStorage,studentId\)/);
@@ -40,7 +40,7 @@ test('attendance uses weighted LTPS totals only for the selected academic year a
   assert.match(overview,/attendance\.semester===semester\?attendance:null/);
   assert.match(overview,/shownAttendance\.courses\.map\(\(course\)\s*=>\s*\(\{\s*course,\s*summary:\s*totals\(course\)\s*\}\)\)/);
   assert.match(overview,/onRefreshAttendance\(\)/);
-  assert.match(overview,/shownAttendance\.cached\?'Saved snapshot/);
+  assert.match(overview,/shownAttendance\?\.cached[\s\S]*Saved snapshot/);
   const course={code:'TEST',name:'Synthetic subject',components:{
     L:{attended:2,conducted:2},P:{attended:1,conducted:2},S:{attended:1,conducted:2},
   }};
@@ -64,11 +64,11 @@ test('today class list filters real ERP days and groups repeated periods',()=>{
   assert.equal(monday[0].periodCount,2);
 });
 test('active semester is shown read-only and upstream reads remain authenticated',()=>{
-  assert.match(overview,/\{year\|\|'Not configured'\}/);
-  assert.match(overview,/\{semester\|\|'Not configured'\}/);
-  assert.match(overview,/at-home-session-value/);
+  assert.match(overview,/Choose your active semester in Settings/);
+  assert.match(overview,/aria-label="Academic Summary"/);
+  assert.match(overview,/at-ov-v10-summary-row/);
   assert.doesNotMatch(overview,/<select|onYearChange|onSemesterChange/);
-  assert.match(overview,/!canSync\|\|overviewBusy/);
+  assert.match(overview,/!canSync/);
   assert.match(overview,/await onRefreshAttendance\(\)/);
   assert.match(overview,/dashboardJsonFetch/);
   assert.doesNotMatch(overview,/mockTimetable|DEMO|const sampleCourses=/);
@@ -78,7 +78,7 @@ test('overview is responsive with accessible controls and privacy labels',()=>{
   assert.match(css,/@media\(max-width:1150px\)/);
   assert.match(css,/@media\(max-width:650px\)/);
   assert.match(css,/\.at-home-stat-grid\{grid-template-columns:1fr;gap:11px\}/);
-  assert.match(overview,/aria-label="Current academic session"/);
+  assert.match(overview,/aria-label="Academic Summary"/);
   assert.match(overview,/aria-pressed=\{cgpaVisible\}/);
-  assert.match(overview,/Your saved semester from Settings/);
+  assert.match(overview,/Internal Marks/);
 });

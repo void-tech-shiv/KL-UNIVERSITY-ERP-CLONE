@@ -5,6 +5,7 @@ import { Clock3, MapPin } from 'lucide-react';
 import {
   LTPS_LABELS, sessionReferenceTime, sessionSlotLabel, type ClassSession,
 } from '../lib/timetable_display';
+import { formatCourseTitle } from '../lib/text_format';
 import type { ScheduleStatus } from '../lib/schedule_engine';
 
 export type ClassLiveStatus =
@@ -47,6 +48,7 @@ export const TimetableCard = memo(function TimetableCard({
   liveStatus = null,
   countdown,
   isOverlapping = false,
+  variant = 'card',
 }: {
   session: ClassSession;
   subjectName?: string;
@@ -55,11 +57,15 @@ export const TimetableCard = memo(function TimetableCard({
   liveStatus?: ClassLiveStatus;
   countdown?: string;
   isOverlapping?: boolean;
+  variant?: 'card' | 'timeline';
 }) {
   const reference =
     referenceLabel !== undefined ? referenceLabel : sessionReferenceTime(session, periodsInferred);
   const kind = session.component || 'unknown';
-  const title = subjectName || session.courseCode || session.raw;
+  const rawTitle = subjectName || session.courseCode || session.raw;
+  const title = formatCourseTitle(rawTitle);
+  const timeDisplay = reference || 'Time unavailable';
+  const isTimeUnavailable = !reference || liveStatus === 'unavailable';
 
   const modifier =
     liveStatus === 'ongoing'
@@ -77,12 +83,18 @@ export const TimetableCard = memo(function TimetableCard({
                 : '';
 
   return (
-    <article className={'at-tt-card at-tt-card--' + kind + modifier}>
+    <article
+      className={
+        'at-tt-card at-tt-card--' +
+        kind +
+        modifier +
+        (variant === 'timeline' ? ' at-tt-card--timeline' : '')
+      }>
       <div className="at-tt-card-time">
         <span className="at-tt-slot">{sessionSlotLabel(session)}</span>
         <span className="at-tt-range">
           <Clock3 size={12} aria-hidden="true" />
-          {reference || (periodsInferred ? 'Time unavailable' : 'Time unlisted')}
+          {timeDisplay}
         </span>
       </div>
 
@@ -100,9 +112,6 @@ export const TimetableCard = memo(function TimetableCard({
           {liveStatus === 'cancelled' && (
             <span className="at-live-tag at-live-tag--cancelled">Cancelled</span>
           )}
-          {liveStatus === 'unavailable' && (
-            <span className="at-live-tag at-live-tag--unavailable">Time unavailable</span>
-          )}
           {isOverlapping && <span className="at-live-tag at-live-tag--overlap">Overlap</span>}
         </div>
 
@@ -118,7 +127,7 @@ export const TimetableCard = memo(function TimetableCard({
             </span>
           )}
           {session.section && <span className="at-tt-sec">{session.section}</span>}
-          {countdown && liveStatus !== 'completed' && (
+          {countdown && liveStatus !== 'completed' && !isTimeUnavailable && (
             <span className={'at-tt-countdown at-tt-countdown--' + (liveStatus || 'upcoming')}>
               {countdown}
             </span>
