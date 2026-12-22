@@ -872,6 +872,8 @@ export async function getCloudBindings() {
   const cfEnv = await resolveCloudflareWorkerEnv();
   return {
     ADS_R2: cfEnv.ADS_R2,
+    MONGODB_URI: cfEnv.MONGODB_URI || process.env.MONGODB_URI,
+    MONGODB_DATABASE: cfEnv.MONGODB_DATABASE || process.env.MONGODB_DATABASE,
     APP_ENV: cfEnv.APP_ENV || process.env.APP_ENV,
     API_BACKEND_URL: cfEnv.API_BACKEND_URL || cfEnv.BACKEND_SERVICE_URL || process.env.API_BACKEND_URL || process.env.BACKEND_SERVICE_URL,
     BACKEND_INTERNAL_SECRET: cfEnv.BACKEND_INTERNAL_SECRET || process.env.BACKEND_INTERNAL_SECRET,
@@ -890,13 +892,23 @@ export async function getAdsBucket() {
 export async function getMongoRepository() {
   if (testRepoOverride) return testRepoOverride;
   const b = await getCloudBindings();
+  const uri = String(b.MONGODB_URI || '').trim();
+  if (uri) {
+    try {
+      const { createAtlasRepository } = await import('./mongo_atlas_repository.mjs');
+      return createAtlasRepository(uri, String(b.MONGODB_DATABASE || 'klattendly').trim(), InMemoryMongoRepository, CloudConfigUnavailableError);
+    } catch {
+      return null; // Fail closed; never fall back to a different database when URI is configured.
+    }
+  }
   const url = String(b.API_BACKEND_URL || '').trim();
   const token = String(b.BACKEND_INTERNAL_SECRET || '').trim();
   if (!url || token.length < 16) return null;
-  const cacheKey = `${url}|${token.slice(0, 8)}`;
+  const cacheKey = `${url}|${token}`;
   if (!cachedHttpRepo || cachedHttpKey !== cacheKey) {
     cachedHttpRepo = new HttpMongoBackendRepository(url, token);
     cachedHttpKey = cacheKey;
   }
   return cachedHttpRepo;
 }
+

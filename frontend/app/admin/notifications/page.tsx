@@ -40,13 +40,18 @@ function NotificationsContent({ session }: { session: AdminSessionClientState })
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
+  const [listError, setListError] = useState('');
   const load = useCallback(async () => {
+    setListError('');
+    try {
     const res = await fetch('/api/admin/notifications', {
       credentials: 'same-origin',
       cache: 'no-store',
     });
-    const json = (await res.json()) as { notifications?: NotifRow[] };
+    const json = (await res.json()) as { notifications?: NotifRow[]; configured?: boolean };
+    if (!res.ok || json.configured === false) throw new Error('MongoDB unavailable.');
     setItems(json.notifications || []);
+    } catch { setListError('MongoDB unavailable; records cannot be verified.'); }
   }, []);
 
   useEffect(() => {
@@ -221,7 +226,7 @@ function NotificationsContent({ session }: { session: AdminSessionClientState })
       <section className="at-panel">
         <h2>Announcement History</h2>
         {items.length === 0 ? (
-          <p>No announcements yet.</p>
+          <p role="status">{listError || 'No announcements yet.'}</p>
         ) : (
           <div className="at-pay-table-wrap">
             <table className="at-pay-table">
