@@ -41,6 +41,7 @@ import { MarksFilters } from '../components/marks/MarksFilters';
 import { MarksSummary } from '../components/marks/MarksSummary';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { PageHeader } from '../components/ui/PageHeader';
 
 const DEFAULT_FILTERS: InternalMarksFilterState = {
   search: '',
@@ -619,58 +620,50 @@ export default memo(function InternalMarksScreen({
         onChange={(e) => void handleFileImport(e)}
       />
 
-      <div className="at-page-intro">
-        <div>
-          <div className="at-section-label">
-            <span className="at-label-dot" /> COURSE INTERNALS
-          </div>
-          <h1 className="at-marks-heading-row">
-            Internal Marks
-          </h1>
-          <p>
-            Subject-wise evaluation components with verified Total Marks and Max Marks.
-          </p>
-        </div>
-
-        <div className="at-marks-toolbar-actions">
-          <button
-            type="button"
-            className="at-btn at-btn-outline at-btn-sm"
-            aria-pressed={marksHidden}
-            onClick={() => setMarksHidden((v) => !v)}>
-            {marksHidden ? <Eye size={15} /> : <EyeOff size={15} />}
-            {marksHidden ? 'Show marks' : 'Hide marks'}
-          </button>
-
-          {filteredCourses.length > 0 && (
+      <PageHeader
+        title="Internal Marks"
+        subtitle="Evaluation components, question-wise totals, and publication status."
+        actions={
+          <div className="at-marks-toolbar-actions">
             <button
               type="button"
               className="at-btn at-btn-outline at-btn-sm"
-              onClick={handleToggleExpandAll}>
-              {allExpanded ? <ChevronsDownUp size={15} /> : <ChevronsUpDown size={15} />}
-              {allExpanded ? 'Collapse all' : 'Expand all'}
+              aria-pressed={marksHidden}
+              onClick={() => setMarksHidden((v) => !v)}>
+              {marksHidden ? <Eye size={15} /> : <EyeOff size={15} />}
+              {marksHidden ? 'Show marks' : 'Hide marks'}
             </button>
-          )}
 
-          <button
-            type="button"
-            className="at-btn at-btn-outline at-btn-sm"
-            title="Import your saved Course Internals HTML or JSON report in memory"
-            onClick={triggerFilePicker}>
-            <FileUp size={15} />
-            Import report
-          </button>
+            {filteredCourses.length > 0 && (
+              <button
+                type="button"
+                className="at-btn at-btn-outline at-btn-sm"
+                onClick={handleToggleExpandAll}>
+                {allExpanded ? <ChevronsDownUp size={15} /> : <ChevronsUpDown size={15} />}
+                {allExpanded ? 'Collapse all' : 'Expand all'}
+              </button>
+            )}
 
-          <button
-            type="button"
-            className="at-btn at-btn-primary at-btn-sm"
-            disabled={busy}
-            onClick={() => setLoadNonce((n) => n + 1)}>
-            <RefreshCw size={15} className={busy ? 'at-spin-icon' : ''} />
-            {busy ? 'Refreshing…' : 'Refresh marks'}
-          </button>
-        </div>
-      </div>
+            <button
+              type="button"
+              className="at-btn at-btn-outline at-btn-sm"
+              title="Import your saved Course Internals HTML or JSON report in memory"
+              onClick={triggerFilePicker}>
+              <FileUp size={15} />
+              Import report
+            </button>
+
+            <button
+              type="button"
+              className="at-btn at-btn-primary at-btn-sm"
+              disabled={busy}
+              onClick={() => setLoadNonce((n) => n + 1)}>
+              <RefreshCw size={15} className={busy ? 'at-spin-icon' : ''} />
+              {busy ? 'Refreshing…' : 'Refresh marks'}
+            </button>
+          </div>
+        }
+      />
 
       <MarksFilters
         termYears={terms?.years || []}
@@ -707,33 +700,31 @@ export default memo(function InternalMarksScreen({
       )}
 
       {error && !report && (
-        <section className="at-panel at-marks-state-card" role="alert">
-          <div className="at-marks-state-head">
-            <AlertTriangle size={20} aria-hidden="true" />
-            <div>
-              <strong>
-                {errorCode === 'UPSTREAM_LOGIN' || errorCode === '401'
-                  ? 'ERP session expired'
-                  : 'Data source unavailable'}
-              </strong>
-              <p>{error}</p>
+        <EmptyState
+          icon={<AlertTriangle size={22} />}
+          title={
+            errorCode === 'UPSTREAM_LOGIN' || errorCode === '401'
+              ? 'Session expired'
+              : 'Unable to load internal marks'
+          }
+          description={error}
+          action={
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="at-btn at-btn-primary at-btn-sm"
+                onClick={() => setLoadNonce((n) => n + 1)}>
+                <RefreshCw size={14} /> Retry
+              </button>
+              <button
+                type="button"
+                className="at-btn at-btn-outline at-btn-sm"
+                onClick={triggerFilePicker}>
+                <FileUp size={14} /> Import report
+              </button>
             </div>
-          </div>
-          <div className="at-marks-state-actions">
-            <button
-              type="button"
-              className="at-btn at-btn-primary at-btn-sm"
-              onClick={() => setLoadNonce((n) => n + 1)}>
-              <RefreshCw size={14} /> Retry ERP sync
-            </button>
-            <button
-              type="button"
-              className="at-btn at-btn-outline at-btn-sm"
-              onClick={triggerFilePicker}>
-              <FileUp size={14} /> Import saved Course Internals report
-            </button>
-          </div>
-        </section>
+          }
+        />
       )}
 
       {report && (

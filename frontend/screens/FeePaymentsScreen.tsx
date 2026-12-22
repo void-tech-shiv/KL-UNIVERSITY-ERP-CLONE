@@ -445,11 +445,8 @@ export default memo(function FeePaymentsScreen({
         hidden
         onChange={(e) => void handleFeeImportFile(e)}
       />
-      <div className="at-page-intro">
-        <div>
-          <div className="at-section-label">
-            <span className="at-label-dot" /> UNIVERSITY FEE LEDGER
-          </div>
+      <div className="at-v10-page-header">
+        <div className="at-v10-page-header-copy">
           <h1>My Fee Payments</h1>
           <p>
             {activeTab === 'history'
@@ -457,10 +454,10 @@ export default memo(function FeePaymentsScreen({
               : 'Review semester, hostel, transport, fine fee structures and verified pending dues.'}
           </p>
         </div>
-        <div className="at-pay-header-actions">
+        <div className="at-v10-page-actions at-pay-header-actions">
           <button
             type="button"
-            className="at-btn at-btn-ghost at-btn-sm"
+            className="at-btn at-btn-outline at-btn-sm"
             aria-pressed={amountsHidden}
             onClick={() => setAmountsHidden((h) => !h)}>
             {amountsHidden ? <Eye size={15} /> : <EyeOff size={15} />}

@@ -13,6 +13,8 @@ import {
   Search,
 } from 'lucide-react';
 import type { HandoutDetail } from '../../lib/handouts_helpers_core.mjs';
+import { EmptyState } from '../EmptyState';
+import { LoadingSkeleton } from '../LoadingSkeleton';
 
 export type HandoutTabId =
   | 'overview'
@@ -215,18 +217,20 @@ export const HandoutDetailView = memo(function HandoutDetailView({
       </div>
 
       {loading && !detail && (
-        <div className="at-panel" role="status">
-          <p>Loading course handout from ERP…</p>
-        </div>
+        <LoadingSkeleton variant="cards" rows={3} label="Loading course handout" />
       )}
 
       {error && !detail && (
-        <div className="at-panel at-marks-state-card" role="alert">
-          <p>{error}</p>
-          <button type="button" className="at-btn at-btn-primary at-btn-sm" onClick={onRefresh}>
-            <RefreshCw size={14} /> Retry
-          </button>
-        </div>
+        <EmptyState
+          icon={<RefreshCw size={22} />}
+          title="Unable to load course handout"
+          description={error}
+          action={
+            <button type="button" className="at-btn at-btn-primary at-btn-sm" onClick={onRefresh}>
+              <RefreshCw size={14} /> Retry
+            </button>
+          }
+        />
       )}
 
       {detail && (

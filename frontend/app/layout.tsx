@@ -1,13 +1,28 @@
 import type { Metadata, Viewport } from 'next';
+import { Inter, JetBrains_Mono } from 'next/font/google';
 import { ThemeProvider } from '../components/ThemeProvider';
 import './globals.css';
+
+const inter = Inter({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-inter',
+  display: 'swap',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  variable: '--font-mono',
+  display: 'swap',
+});
 
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'KLAttendly — Academic ERP Workspace',
+  title: 'KLAttendly — Academic Workspace',
   description:
-    'A student-built LTPS attendance workspace with secure ERP access, subject insights, CGPA, exam seating and weekly timetable.',
+    'A calm, intelligent academic workspace for LTPS attendance, timetable, internal marks, CGPA, exam seating and fee records.',
   robots: { index: false, follow: false },
 };
 
@@ -21,7 +36,10 @@ const themeInitScript = `(function(){try{var m=localStorage.getItem('klattendly.
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${inter.variable} ${jetbrainsMono.variable}`}
+      suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>

@@ -206,15 +206,12 @@ class _TimetableScreenState extends ConsumerState<TimetableScreen>
           if (state.loadingReport && report == null)
             const SkeletonLoader(itemCount: 3, height: 92)
           else if (state.error != null && report == null)
-            AttendlyCard(
-              padding: const EdgeInsets.all(14),
-              child: ErrorStateView.fromError(
-                state.error!,
-                onRetry: () => ctrl.fetchReport(
-                  yearValue: state.selectedYearValue,
-                  semesterValue: state.selectedSemesterValue,
-                  forceRefresh: true,
-                ),
+            ErrorStateView.fromError(
+              state.error!,
+              onRetry: () => ctrl.fetchReport(
+                yearValue: state.selectedYearValue,
+                semesterValue: state.selectedSemesterValue,
+                forceRefresh: true,
               ),
             )
           else if (report == null)

@@ -17,6 +17,7 @@ import {
 } from '../lib/schedule_engine';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { PageHeader } from '../components/ui/PageHeader';
 import {
   mapScheduleStatusToClassLiveStatus,
   TimetableCard,
@@ -277,32 +278,28 @@ export default memo(function TimetableScreen({
 
   return (
     <div className="at-timetable at-time-redesign">
-      <div className="at-time-heading">
-        <div>
-          <div className="at-section-label">
-            <span className="at-label-dot" /> MY WEEKLY SCHEDULE
-          </div>
-          <h1>Class Timetable</h1>
-          <p>Registered courses, LTPS components, sections and rooms from ERP.</p>
-        </div>
-
-        {timetable && (
-          <div className="at-time-view-toggle" role="group" aria-label="Timetable view mode">
-            <button
-              type="button"
-              className={desktopMode === 'grid' ? 'active' : ''}
-              onClick={() => setDesktopMode('grid')}>
-              Weekly Grid
-            </button>
-            <button
-              type="button"
-              className={desktopMode === 'cards' ? 'active' : ''}
-              onClick={() => setDesktopMode('cards')}>
-              Day Cards
-            </button>
-          </div>
-        )}
-      </div>
+      <PageHeader
+        title="Class Timetable"
+        subtitle="Weekly classes, course components, sections, and classrooms."
+        actions={
+          timetable ? (
+            <div className="at-time-view-toggle" role="group" aria-label="Timetable view mode">
+              <button
+                type="button"
+                className={desktopMode === 'grid' ? 'active' : ''}
+                onClick={() => setDesktopMode('grid')}>
+                Weekly Grid
+              </button>
+              <button
+                type="button"
+                className={desktopMode === 'cards' ? 'active' : ''}
+                onClick={() => setDesktopMode('cards')}>
+                Day Cards
+              </button>
+            </div>
+          ) : undefined
+        }
+      />
 
       <section className="at-term-card at-time-session">
         <div className="at-term-card-heading">

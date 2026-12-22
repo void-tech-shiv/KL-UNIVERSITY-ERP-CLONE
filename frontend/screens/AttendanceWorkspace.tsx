@@ -63,7 +63,6 @@ import type { PaymentsResponse } from '../lib/payments_types';
 import type { ProfileResponse } from '../lib/profile_types';
 import type { OutpassSubView } from '../lib/outpass_types';
 import { AppSidebarFooter, AppSidebarHeader } from '../components/AppSidebar';
-import { AttendanceDonut } from '../components/AttendanceDonut';
 import { AttendanceRegisterModal } from '../components/AttendanceRegisterModal';
 import {
   clearAttendanceRegisterClientCache,
@@ -74,6 +73,7 @@ import { EmptyState } from '../components/EmptyState';
 import type { ExamSeatItem } from '../components/ExamCard';
 import { FeatureErrorBoundary } from '../components/FeatureErrorBoundary';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { PageHeader } from '../components/ui/PageHeader';
 import { retryDynamicImport } from '../lib/client/dynamic_retry';
 import { MobileBottomNavigation } from '../components/MobileBottomNavigation';
 import { clearDecodedAvatarCache } from '../components/profile/ProfileAvatar';
@@ -327,7 +327,14 @@ export default function AttendanceWorkspace({
   const scrollPositionsRef = useRef<Record<string, number>>({});
   const workspaceRef = useRef<HTMLElement | null>(null);
   const swipeStageRef = useRef<HTMLDivElement | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return typeof window !== 'undefined' &&
+        window.localStorage.getItem('klattendly.sidebar.collapsed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [terms, setTerms] = useState<Terms | null>(null);
   const [year, setYear] = useState('');
   const [semester, setSemester] = useState('');
@@ -907,7 +914,17 @@ export default function AttendanceWorkspace({
     queueCloudSync({ prefs: clean });
   }, [studentId, terms, queueCloudSync]);
 
-  const handleToggleCollapse = useCallback(() => setSidebarCollapsed((c) => !c), []);
+  const handleToggleCollapse = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('klattendly.sidebar.collapsed.v1', next ? '1' : '0');
+      } catch {
+        /* Ignore storage errors. */
+      }
+      return next;
+    });
+  }, []);
   const handleSelectCourse = useCallback(
     (code: string) => {
       setSubjectSearch(code);
@@ -1442,6 +1459,7 @@ export default function AttendanceWorkspace({
           />
           <nav className="at-side-nav" aria-label="Main navigation">
             {WORKSPACE_NAV_GROUPS.map(({ group, items }) => {
+              if (group === 'ACCOUNT') return null;
               const visibleItems = items.filter((item) => !hiddenWorkspaceTabs.includes(item.id));
               if (visibleItems.length === 0) return null;
               return (
@@ -1458,27 +1476,14 @@ export default function AttendanceWorkspace({
                       aria-current={isActive ? 'page' : undefined}
                       title={item.label}
                       onClick={() => navigateTo(item.id)}>
-                      <Icon size={18} />
+                      <Icon size={17} />
                       <span>{item.label}</span>
                       {item.badge && !sidebarCollapsed && (
                         <span className="at-beta-badge">{item.badge}</span>
                       )}
-                      {isActive && <span className="at-nav-active-dot" />}
                     </button>
                   );
                 })}
-                {group === 'ACCOUNT' && showAppDownload && (
-                  <a
-                    className="at-nav-item"
-                    data-attendly-download="beta"
-                    href="/downloads/beta/KLAttendly-beta.apk"
-                    download="KLAttendly-beta.apk"
-                    title="Download Latest Beta (Flutter v1.1.0)">
-                    <Download size={18} />
-                    <span>Download Latest Beta</span>
-                    {!sidebarCollapsed && <span className="at-beta-badge">BETA</span>}
-                  </a>
-                )}
               </div>
               );
             })}
@@ -1488,8 +1493,30 @@ export default function AttendanceWorkspace({
               </div>
             )}
           </nav>
+          {showAppDownload && (
+            <a
+              className="at-sidebar-download-pill"
+              style={{ marginTop: 8 }}
+              data-attendly-download="beta"
+              href="/downloads/beta/KLAttendly-beta.apk"
+              download="KLAttendly-beta.apk"
+              title="Download Latest Beta Android APK">
+              <span className="at-sidebar-download-left">
+                <Download size={15} aria-hidden="true" />
+                {!sidebarCollapsed && <span>Download Latest Beta</span>}
+              </span>
+              {!sidebarCollapsed && <span className="at-beta-badge">BETA</span>}
+            </a>
+          )}
           <AppSidebarFooter
             collapsed={sidebarCollapsed}
+            displayName={sidebarDisplayName}
+            photoUrl={profilePhotoUrl}
+            studentId={studentId}
+            settingsActive={view === 'settings'}
+            profileActive={view === 'profile'}
+            onOpenSettings={() => navigateTo('settings')}
+            onOpenProfile={() => navigateTo('profile')}
             loggingOut={loggingOut}
             onLogout={() => {
               clearAccountNotificationState(studentId);
@@ -1501,11 +1528,25 @@ export default function AttendanceWorkspace({
 
       <div className="at-app-main">
         <TopNavbar
-          greetingName={greetingName}
+          activeTitle={WORKSPACE_NAV_ITEMS.find((item) => item.id === view)?.label || 'Overview'}
+          breadcrumb={
+            view === 'profile'
+              ? profileSubTab === 'overview'
+                ? 'Overview'
+                : profileSubTab === 'discipline'
+                  ? 'Discipline'
+                  : 'Courses'
+              : view === 'payments' && paymentsTab === 'structure'
+                ? 'Fee Structure'
+                : undefined
+          }
+          sessionLabel={termBadge}
+          lastUpdatedLabel={latestSyncAt ? formatSyncedAgo(latestSyncAt) : undefined}
           displayName={sidebarDisplayName}
           photoUrl={profilePhotoUrl}
           studentId={studentId}
           courses={selectedDisplay?.courses || []}
+          hiddenTabs={hiddenWorkspaceTabs}
           busy={busy || (view === 'profile' && profileLoading) || (view === 'payments' && paymentsLoading)}
           onNavigate={navigateTo}
           onRefresh={handleGlobalRefresh}
@@ -1785,18 +1826,10 @@ export default function AttendanceWorkspace({
             {visitedViews.has('attendance') && (
               <div className="at-view-pane" hidden={view !== 'attendance'} aria-hidden={view !== 'attendance'}>
                 <>
-              <div className="at-page-intro">
-                <div>
-                  <div className="at-section-label">
-                    <span className="at-label-dot" /> LTPS ATTENDANCE ANALYTICS
-                  </div>
-                  <h1>Attendance Breakdown</h1>
-                  <p>Subject-wise weighted attendance and target calculator.</p>
-                </div>
-                <span className="at-session-badge">
-                  <ShieldCheck size={15} /> Secure ERP session
-                </span>
-              </div>
+              <PageHeader
+                title="Attendance"
+                subtitle="Subject-wise weighted LTPS breakdown, attendance register, and target calculator."
+              />
 
               {cloudFlags.advertisements && publicAds.length > 0 && (
                 <div style={{ marginBottom: 14 }}>
@@ -1869,8 +1902,8 @@ export default function AttendanceWorkspace({
                     type="button"
                     disabled={busy}
                     onClick={handleRefreshTerms}
-                    title="Reload academic terms"
-                    aria-label="Reload academic terms">
+                    title="Reload academic sessions"
+                    aria-label="Reload academic sessions">
                     <RefreshCw size={17} />
                   </button>
                 </div>
@@ -2008,27 +2041,15 @@ export default function AttendanceWorkspace({
                     </section>
 
                     <div className="at-att-sidebar-col">
-                      <section className="at-panel">
-                        <div className="at-panel-head">
-                          <div>
-                            <h2>Overall breakdown</h2>
-                            <p>Weighted attended vs missed units</p>
-                          </div>
-                        </div>
-                        <AttendanceDonut
-                          attended={summary.attended}
-                          conducted={summary.conducted}
-                          target={target}
-                        />
-                      </section>
-
                       <section className="at-panel at-goal-panel">
                         <div className="at-panel-head">
                           <div>
-                            <h2>Goal calculator</h2>
-                            <p>Simulate overall attendance by component</p>
+                            <h2>Target simulator</h2>
+                            <p>
+                              {summary.attended.toFixed(1)} attended · {Math.max(0, summary.conducted - summary.attended).toFixed(1)} missed units
+                            </p>
                           </div>
-                          <Target size={19} />
+                          <Target size={18} />
                         </div>
                         <div
                           className="at-goal-ring"
@@ -2117,13 +2138,18 @@ export default function AttendanceWorkspace({
           </div>
 
           <footer className="at-dashboard-footer">
-            <span>© {new Date().getFullYear()} KLAttendly · Independent student project</span>
-            <span>L 100% · T 50% · P 50% · S 25%</span>
+            <span>© {new Date().getFullYear()} KLAttendly</span>
+            <span>Academic Workspace</span>
           </footer>
         </main>
       </div>
 
-      <MobileBottomNavigation active={view} onChange={navigateTo} hiddenTabs={hiddenWorkspaceTabs} />
+      <MobileBottomNavigation
+        active={view}
+        onChange={navigateTo}
+        hiddenTabs={hiddenWorkspaceTabs}
+        showAppDownload={showAppDownload}
+      />
 
       <QuickVerificationModal
         open={reauthOpen}

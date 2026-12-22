@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { PageHeader } from '../components/ui/PageHeader';
 
 type Course = {
   code: string;
@@ -120,45 +121,44 @@ export default memo(function CGPAScreen() {
 
   return (
     <div className="at-cgpa">
-      <div className="at-cgpa-toolbar">
-        <div>
-          <div className="at-section-label">
-            <span className="at-label-dot" /> OFFICIAL ERP RESULTS
-          </div>
-          <h1>My CGPA &amp; Grades</h1>
-          <p>Your cumulative GPA, credits and semester-wise grades straight from ERP.</p>
-        </div>
-        <div className="at-cgpa-toolbar-actions">
-          {syncMeta && (
+      <PageHeader
+        title="CGPA & Grades"
+        subtitle="Cumulative GPA, credit progress, and semester-wise results."
+        meta={
+          syncMeta ? (
             <span className={'at-sync-chip ' + (syncMeta.isStale ? 'is-stale' : '')} title="Last synchronized">
               {syncMeta.label}{syncMeta.isStale ? ' · Stale' : ''}
             </span>
-          )}
-          <button
-            type="button"
-            className="at-btn at-btn-outline"
-            aria-pressed={masked}
-            onClick={() => setMasked((v) => !v)}>
-            {masked ? (
-              <>
-                <Eye size={16} /> Reveal values
-              </>
-            ) : (
-              <>
-                <EyeOff size={16} /> Hide values
-              </>
-            )}
-          </button>
-          <button
-            className="at-btn at-btn-primary"
-            type="button"
-            disabled={loading}
-            onClick={() => setRefetch((v) => v + 1)}>
-            <RefreshCw size={16} className={loading ? 'at-spin-icon' : ''} />
-            {loading ? 'Loading…' : 'Refresh CGPA'}
-          </button>
-        </div>
-      </div>
+          ) : undefined
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              className="at-btn at-btn-outline at-btn-sm"
+              aria-pressed={masked}
+              onClick={() => setMasked((v) => !v)}>
+              {masked ? (
+                <>
+                  <Eye size={15} /> Reveal values
+                </>
+              ) : (
+                <>
+                  <EyeOff size={15} /> Hide values
+                </>
+              )}
+            </button>
+            <button
+              className="at-btn at-btn-primary at-btn-sm"
+              type="button"
+              disabled={loading}
+              onClick={() => setRefetch((v) => v + 1)}>
+              <RefreshCw size={15} className={loading ? 'at-spin-icon' : ''} />
+              {loading ? 'Loading…' : 'Refresh CGPA'}
+            </button>
+          </>
+        }
+      />
 
       {error && (
         <div role="alert" className="at-message at-message-error">
@@ -166,7 +166,7 @@ export default memo(function CGPAScreen() {
         </div>
       )}
 
-      {loading && !report && <LoadingSkeleton variant="cards" rows={3} label="Loading CGPA" />}
+      {loading && !report && <LoadingSkeleton variant="table" rows={4} label="Loading CGPA" />}
 
       {report && (
         <>
@@ -177,7 +177,7 @@ export default memo(function CGPAScreen() {
                 <GraduationCap size={16} /> CUMULATIVE GRADE POINT AVERAGE
               </div>
               <strong>{masked ? '••••' : report.cgpa.toFixed(2)}</strong>
-              <span>Out of 10.00 · Official ERP record</span>
+              <span>Out of 10.00</span>
             </section>
 
             <section className="at-panel">

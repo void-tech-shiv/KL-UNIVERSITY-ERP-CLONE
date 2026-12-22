@@ -39,7 +39,20 @@ export {
   type ProfileSubTabId,
 } from './mobile_navigation_core.mjs';
 
-export type WorkspaceNavGroupId = 'MAIN' | 'FINANCIAL' | 'HOSTEL SERVICES' | 'ACCOUNT';
+export type WorkspaceNavGroupId =
+  | 'WORKSPACE'
+  | 'ACADEMICS'
+  | 'SERVICES'
+  | 'HOSTEL SERVICES'
+  | 'ACCOUNT';
+
+export const PRIMARY_MOBILE_DOCK_TABS: readonly MainWorkspaceTabId[] = [
+  'overview',
+  'timetable',
+  'attendance',
+  'bunk-planner',
+  'internals',
+];
 
 export type WorkspaceNavItem = {
   id: MainWorkspaceTabId;
@@ -56,56 +69,56 @@ const NAV_METADATA: Record<
 > = {
   overview: {
     label: 'Overview',
-    hint: 'Dashboard summary & today',
-    group: 'MAIN',
+    hint: 'Attendance, schedule & alerts',
+    group: 'WORKSPACE',
     icon: LayoutDashboard,
   },
   timetable: {
     label: 'Timetable',
     hint: 'Weekly schedule & rooms',
-    group: 'MAIN',
+    group: 'WORKSPACE',
     icon: Clock3,
   },
   attendance: {
     label: 'Attendance',
-    hint: 'LTPS counts & target planner',
-    group: 'MAIN',
+    hint: 'LTPS breakdown & register',
+    group: 'WORKSPACE',
     icon: BookOpen,
   },
   'bunk-planner': {
     label: 'Bunk Planner',
     hint: 'Multi-day attendance simulator',
-    group: 'MAIN',
+    group: 'WORKSPACE',
     icon: CalendarRange,
   },
   internals: {
     label: 'Internal Marks',
-    hint: 'Course internals & components',
-    group: 'MAIN',
+    hint: 'Course assessments & scores',
+    group: 'ACADEMICS',
     icon: ClipboardList,
   },
   handouts: {
     label: 'Course Handouts',
     hint: 'Syllabus, COs, plan & faculty',
-    group: 'MAIN',
+    group: 'ACADEMICS',
     icon: BookText,
   },
   cgpa: {
     label: 'CGPA',
     hint: 'Grades & credit progress',
-    group: 'MAIN',
+    group: 'ACADEMICS',
     icon: GraduationCap,
   },
   seating: {
     label: 'Exam Seating',
     hint: 'Exam dates, slots & rooms',
-    group: 'MAIN',
+    group: 'ACADEMICS',
     icon: CalendarDays,
   },
   payments: {
     label: 'Fee Payments',
-    hint: 'Fee orders, status & receipts',
-    group: 'FINANCIAL',
+    hint: 'Fee orders, structure & receipts',
+    group: 'SERVICES',
     icon: Wallet,
   },
   outpass: {
@@ -122,7 +135,7 @@ const NAV_METADATA: Record<
   },
   settings: {
     label: 'Settings',
-    hint: 'Profile, semester & theme',
+    hint: 'Semester, preferences & theme',
     group: 'ACCOUNT',
     icon: Settings2,
   },
@@ -138,7 +151,7 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = MAIN_WORKSPACE_T
 export const WORKSPACE_NAV_GROUPS: ReadonlyArray<{
   group: WorkspaceNavGroupId;
   items: readonly WorkspaceNavItem[];
-}> = (['MAIN', 'FINANCIAL', 'HOSTEL SERVICES', 'ACCOUNT'] as const)
+}> = (['WORKSPACE', 'ACADEMICS', 'SERVICES', 'HOSTEL SERVICES', 'ACCOUNT'] as const)
   .map((group) => ({
     group,
     items: WORKSPACE_NAV_ITEMS.filter((item) => item.group === group),
