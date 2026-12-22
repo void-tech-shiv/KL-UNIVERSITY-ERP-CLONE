@@ -2,15 +2,21 @@
 
 import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from '../lib/client/cache_policy';
 import { dashboardJsonFetch } from '../lib/client/sessionExpiry';
-import { fetchWithErpCache, getCacheSyncMeta } from '../lib/client/erp_memory_cache';
+import {
+  fetchWithErpCache,
+  findCachedMemoryEntriesByPrefix,
+  getCacheSyncMeta,
+} from '../lib/client/erp_memory_cache';
+import { formatCourseTitle, formatGreetingName } from '../lib/text_format';
+import type { InternalMarksResponse } from '../lib/internal_marks_types';
 import { useVisibleMinuteClock } from '../lib/client/use_visible_clock';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildCourseNames } from '../lib/course_catalog';
 
 
 import {
-  ArrowRight, BookOpen, CalendarDays, Clock3, Eye, EyeOff,
-  GraduationCap, RefreshCw, Target, Ticket,
+  ArrowRight, BookOpen, CalendarDays, ChevronDown, ChevronUp, ClipboardList,
+  Clock3, Eye, EyeOff, GraduationCap, Target, Ticket,
 } from 'lucide-react';
 import { fmt, PARTS, projection, totals, type Course, type Part } from '../lib/calculator';
 import {
@@ -60,6 +66,7 @@ type TimetableOptions = {
 type View = 'attendance' | 'bunk-planner' | 'internals' | 'cgpa' | 'seating' | 'timetable' | 'settings';
 type Props = {
   studentId: string;
+  sessionOnline?: boolean;
   nickname: string;
   studentName?: string;
   showCgpa: boolean;
@@ -77,7 +84,9 @@ type Props = {
   attendance: Snapshot | null;
   attendanceBusy: boolean;
   attendanceError: string;
+  refreshSignal?: number;
   onRefreshAttendance: () => Promise<void>;
+  onInspectSubject?: (courseCode: string) => void;
   onNavigate: (view: View) => void;
   ads?: readonly PublicAdItem[];
 };
@@ -165,6 +174,7 @@ function resolveSubjectName(
 
 export default memo(function OverviewScreen({
   studentId,
+  sessionOnline = true,
   terms,
   year,
   semester,
@@ -182,10 +192,13 @@ export default memo(function OverviewScreen({
   attendance,
   attendanceBusy,
   attendanceError,
+  refreshSignal = 0,
   onRefreshAttendance,
+  onInspectSubject,
   onNavigate,
   ads = [],
 }: Props) {
+  const [showCompletedClasses, setShowCompletedClasses] = useState(false);
   const [nextBoundaryMs, setNextBoundaryMs] = useState<number | null>(null);
   const now = useVisibleMinuteClock(studentId, nextBoundaryMs);
   const [timetable, setTimetable] = useState<{ key: string; value: TimetablePayload } | null>(null);
@@ -373,11 +386,19 @@ export default memo(function OverviewScreen({
     refreshOverview,
   ]);
 
+  const lastHandledRefreshSignal = useRef(refreshSignal);
+  useEffect(() => {
+    if (refreshSignal > 0 && refreshSignal !== lastHandledRefreshSignal.current) {
+      lastHandledRefreshSignal.current = refreshSignal;
+      void refreshOverview();
+    }
+  }, [refreshSignal, refreshOverview]);
+
   const awaitingTerms = attendanceBusy && !terms;
 
   useEffect(() => {
     if(!cgpaVisible||!readyForCGPA)return;
-    if (awaitingTerms) return;
+    if (!sessionOnline || awaitingTerms) return;
     const controller = new AbortController();
     async function fetchCGPA() {
       setCgpa(null);
@@ -415,13 +436,13 @@ export default memo(function OverviewScreen({
     }
     void fetchCGPA();
     return () => controller.abort();
-  }, [cgpaVisible, readyForCGPA, studentId, awaitingTerms]);
+  }, [cgpaVisible, readyForCGPA, studentId, awaitingTerms, sessionOnline]);
 
   const onSeatingLoadedRef = useRef(onSeatingLoaded);
   onSeatingLoadedRef.current = onSeatingLoaded;
 
   useEffect(() => {
-    if (!readyForCGPA || cgpaLoading || seatingLoaded) return;
+    if (!sessionOnline || !readyForCGPA || cgpaLoading || seatingLoaded) return;
     const controller = new AbortController();
     void fetchWithErpCache<unknown>(
       'erp:seating',
@@ -444,7 +465,7 @@ export default memo(function OverviewScreen({
         if (!controller.signal.aborted) setSeatingLoaded(true);
       });
     return () => controller.abort();
-  }, [readyForCGPA, cgpaLoading, seatingLoaded]);
+  }, [sessionOnline, readyForCGPA, cgpaLoading, seatingLoaded]);
 
   function toggleCGPA() {
     if (cgpaVisible) {
@@ -492,9 +513,59 @@ export default memo(function OverviewScreen({
       }).format(now)
     : 'Academic Workspace';
 
-  const attentionPool = coursesBelowTarget.length > 0 ? coursesBelowTarget : sortedCourses;
-  const attentionRows = attentionPool.slice(0, 6);
-  const overviewScheduleRows = todaySessions.slice(0, 5);
+  const hasBelowTarget = coursesBelowTarget.length > 0;
+  const attentionRows = (hasBelowTarget ? coursesBelowTarget : sortedCourses).slice(0, 5);
+  const measuredCourseCount = sortedCourses.filter(
+    (c) => totals(c).percentage !== null,
+  ).length;
+  const missingAttendanceCount = sortedCourses.length - measuredCourseCount;
+
+  const cachedMarksSummary = useMemo(() => {
+    const entries = findCachedMemoryEntriesByPrefix<InternalMarksResponse>('internal-marks:report:');
+    if (!entries.length) return null;
+    const latest = entries[entries.length - 1]?.data;
+    if (!latest || !Array.isArray(latest.courses)) return null;
+    let totalComponents = 0;
+    let publishedComponents = 0;
+    for (const c of latest.courses) {
+      for (const comp of c.evaluationComponents || []) {
+        totalComponents += 1;
+        if (comp.obtainedMarks !== null && comp.obtainedMarks !== undefined) {
+          publishedComponents += 1;
+        }
+      }
+    }
+    return {
+      subjects: latest.courses.length,
+      totalComponents,
+      publishedComponents,
+    };
+  }, [year, semester, attendanceBusy]);
+
+  const evaluatedToday = useMemo(() => {
+    return todaySessions.map((item) => {
+      const sessionKey = `${item.day}:${item.startPeriod}:${item.endPeriod}:${item.courseCode || item.raw}`;
+      const evalItem = classEvalByKey.get(sessionKey);
+      return { item, sessionKey, evalItem };
+    });
+  }, [todaySessions, classEvalByKey]);
+
+  const activeOrUnresolvedClasses = useMemo(
+    () => evaluatedToday.filter((entry) => entry.evalItem?.status !== 'COMPLETED'),
+    [evaluatedToday],
+  );
+  const completedClasses = useMemo(
+    () => evaluatedToday.filter((entry) => entry.evalItem?.status === 'COMPLETED'),
+    [evaluatedToday],
+  );
+  const visibleScheduleRows = useMemo(() => {
+    if (showCompletedClasses || activeOrUnresolvedClasses.length === 0) {
+      return (showCompletedClasses ? [...activeOrUnresolvedClasses, ...completedClasses] : activeOrUnresolvedClasses).slice(0, 6);
+    }
+    return activeOrUnresolvedClasses.slice(0, 5);
+  }, [showCompletedClasses, activeOrUnresolvedClasses, completedClasses]);
+
+  const displayGreetingName = formatGreetingName(nickname, studentName);
 
   const recentUpdates: Array<{
     id: string;
@@ -505,14 +576,14 @@ export default memo(function OverviewScreen({
   if (todayExamItem) {
     recentUpdates.push({
       id: 'exam-today',
-      title: `Exam today: ${resolveSubjectName(todayExamItem.exam.courseCode, todayExamItem.exam.courseCode, courseNames)}`,
+      title: `Exam today: ${formatCourseTitle(resolveSubjectName(todayExamItem.exam.courseCode, todayExamItem.exam.courseCode, courseNames))}`,
       detail: `${todayExamItem.exam.examSlot.toUpperCase()} · Room ${todayExamItem.exam.roomNo}`,
       targetTab: 'seating',
     });
   } else if (nextUpcomingExam) {
     recentUpdates.push({
       id: 'exam-upcoming',
-      title: `Upcoming exam: ${resolveSubjectName(nextUpcomingExam.exam.courseCode, nextUpcomingExam.exam.courseCode, courseNames)}`,
+      title: `Upcoming exam: ${formatCourseTitle(resolveSubjectName(nextUpcomingExam.exam.courseCode, nextUpcomingExam.exam.courseCode, courseNames))}`,
       detail: `${nextUpcomingExam.dateFormatted} · Room ${nextUpcomingExam.exam.roomNo}`,
       targetTab: 'seating',
     });
@@ -522,21 +593,21 @@ export default memo(function OverviewScreen({
     recentUpdates.push({
       id: 'att-alert',
       title: `${coursesBelowTarget.length} ${coursesBelowTarget.length === 1 ? 'subject requires' : 'subjects require'} attendance focus`,
-      detail: `${lowest.name} is currently at ${fmt(totals(lowest).percentage)}.`,
+      detail: `${formatCourseTitle(lowest.name)} is currently at ${fmt(totals(lowest).percentage)}.`,
       targetTab: 'attendance',
     });
   }
   if (currentClass) {
     recentUpdates.push({
       id: 'class-live',
-      title: `In progress: ${resolveSubjectName(currentClass.session.courseCode, currentClass.session.raw, courseNames)}`,
+      title: `In progress: ${formatCourseTitle(resolveSubjectName(currentClass.session.courseCode, currentClass.session.raw, courseNames))}`,
       detail: `${currentClass.timeRangeLabel || 'Live session'}${currentClass.session.room ? ` · Room ${currentClass.session.room}` : ''}`,
       targetTab: 'timetable',
     });
   } else if (nextClassItem) {
     recentUpdates.push({
       id: 'class-next',
-      title: `Next up: ${resolveSubjectName(nextClassItem.session.courseCode, nextClassItem.session.raw, courseNames)}`,
+      title: `Next up: ${formatCourseTitle(resolveSubjectName(nextClassItem.session.courseCode, nextClassItem.session.raw, courseNames))}`,
       detail: `${nextClassItem.countdown}${nextClassItem.session.room ? ` · Room ${nextClassItem.session.room}` : ''}`,
       targetTab: 'timetable',
     });
@@ -548,25 +619,13 @@ export default memo(function OverviewScreen({
       <header className="at-ov-v10-header">
         <div>
           <h1>
-            {now ? greeting(now.getHours()) : 'Welcome back'}, {nickname || studentName || 'Student'}.
+            {now ? greeting(now.getHours()) : 'Welcome back'}, {displayGreetingName}.
           </h1>
           <p>{formattedDateLine}</p>
         </div>
-        <div className="at-v10-page-actions">
-          {shownAttendance && (
-            <span className="at-topbar-sync-meta">
-              {shownAttendance.cached?'Saved snapshot':'Updated'}
-            </span>
-          )}
-          <button
-            type="button"
-            className="at-btn at-btn-primary at-btn-sm"
-            disabled={!canSync||overviewBusy}
-            onClick={()=>void refreshOverview()}>
-            <RefreshCw size={14} className={overviewBusy ? 'at-spin-icon' : ''} />
-            {overviewBusy ? 'Syncing…' : 'Refresh'}
-          </button>
-        </div>
+        {shownAttendance?.cached && (
+          <span className="at-v10-badge at-v10-badge--neutral">Saved snapshot</span>
+        )}
       </header>
 
       {attendanceError && (
@@ -580,408 +639,432 @@ export default memo(function OverviewScreen({
         </div>
       )}
 
-      {/* SECTION B — 60/40 Asymmetric Primary Grid */}
+      {/* SECTION B — Independent 58% / 42% Two-Column Dashboard */}
       <div className="at-ov-v10-grid">
-        {/* LEFT (~60%) — Attendance Overview */}
-        <section className="at-panel at-ov-v10-hero" aria-label="Attendance Overview">
-          <div className="at-ov-v10-hero-top">
-            <div>
-              <span className="at-v10-eyebrow">Overall Attendance</span>
-              <div className="at-ov-v10-pct-row">
-                <strong className="at-ov-v10-pct">
-                  {attendanceTotals ? fmt(attendanceTotals.percent) : '—'}
-                </strong>
-                <StatusBadge
-                  tone={attendanceStatusTone === 'danger' ? 'danger' : attendanceStatusTone === 'warning' ? 'warning' : attendanceStatusTone === 'success' ? 'success' : 'neutral'}
-                  dot>
-                  {attendanceStatusLabel}
-                </StatusBadge>
+        {/* LEFT COLUMN (~58%) — Overall Attendance, Academic Summary, Subject-wise Attendance */}
+        <div className="at-ov-v10-col-main">
+          <section className="at-panel at-ov-v10-hero" aria-label="Attendance Overview">
+            <div className="at-ov-v10-hero-top">
+              <div>
+                <span className="at-v10-eyebrow">Overall Attendance</span>
+                <div className="at-ov-v10-pct-row">
+                  <strong className="at-ov-v10-pct">
+                    {attendanceTotals ? fmt(attendanceTotals.percent) : '—'}
+                  </strong>
+                  <StatusBadge
+                    tone={attendanceStatusTone === 'danger' ? 'danger' : attendanceStatusTone === 'warning' ? 'warning' : attendanceStatusTone === 'success' ? 'success' : 'neutral'}
+                    dot>
+                    {attendanceStatusLabel}
+                  </StatusBadge>
+                </div>
               </div>
-            </div>
-            <span className="at-v10-badge at-v10-badge--neutral">
-              Target {localTarget}%
-            </span>
-          </div>
-
-          <div>
-            <div
-              className="at-ov-v10-target-wrap"
-              role="progressbar"
-              aria-label="Overall attendance vs target"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(attendancePct || 0)}>
-              <div
-                className={`at-ov-v10-target-fill at-fill-${attendanceStatusTone}`}
-                style={{ width: `${Math.min(100, Math.max(0, attendancePct || 0))}%` }}
-              />
-              <span
-                className="at-ov-v10-target-marker"
-                style={{ left: `${localTarget}%` }}
-                title={`${localTarget}% target`}
-              />
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                marginTop: 6,
-                fontSize: 12,
-                color: 'var(--text-secondary)',
-              }}>
-              <span>
-                {attendanceTotals
-                  ? `${attendanceTotals.attended.toFixed(1)} / ${attendanceTotals.conducted.toFixed(1)} weighted units`
-                  : 'Sync your current semester to calculate attendance'}
+              <span className="at-v10-badge at-v10-badge--neutral">
+                Target {localTarget}%
               </span>
-              <span>Target {localTarget}%</span>
             </div>
-          </div>
 
-          <div className="at-ov-v10-insights">
-            {attendancePct !== null && deltaPoints !== null ? (
-              <>
-                <p>
-                  Your attendance is{' '}
-                  <strong>
-                    {deltaPoints} percentage points{' '}
-                    {attendancePct >= localTarget ? 'above' : 'below'}
-                  </strong>{' '}
-                  target.
-                </p>
-                <p>
-                  {coursesBelowTarget.length > 0 ? (
-                    <>
-                      <strong>{coursesBelowTarget.length}</strong>{' '}
-                      {coursesBelowTarget.length === 1 ? 'subject needs' : 'subjects need'} your
-                      attention.
-                    </>
-                  ) : (
-                    'All synced subjects meet your attendance target.'
-                  )}{' '}
-                  {attendancePct >= localTarget
-                    ? plan.canMiss > 0
-                      ? `You can miss up to ${plan.canMiss} lecture ${plan.canMiss === 1 ? 'class' : 'classes'} overall.`
-                      : 'Margin above target is tight.'
-                    : plan.mustAttend
-                      ? `You need ${plan.mustAttend} consecutive lecture ${plan.mustAttend === 1 ? 'class' : 'classes'} to reach target.`
-                      : null}
-                </p>
-              </>
-            ) : (
-              <p>
-                {canSync
-                  ? 'Sync attendance for your active semester to see target margin and insights.'
-                  : 'Select your current academic year and semester in Settings to start tracking.'}
-              </p>
-            )}
-          </div>
-
-          <div className="at-ov-v10-actions">
-            <button
-              type="button"
-              className="at-btn at-btn-primary at-btn-sm"
-              onClick={() => onNavigate('bunk-planner')}>
-              <Target size={15} /> Open Bunk Planner
-            </button>
-            <button
-              type="button"
-              className="at-btn at-btn-outline at-btn-sm"
-              onClick={() => onNavigate('attendance')}>
-              View detailed attendance <ArrowRight size={14} />
-            </button>
-          </div>
-        </section>
-
-        {/* RIGHT (~40%) — Today's Schedule */}
-        <section className="at-panel at-ov-v10-schedule" aria-label="Today's Schedule">
-          <div className="at-panel-head" style={{ marginBottom: 4 }}>
             <div>
-              <h2>Today&apos;s schedule</h2>
-              <p>
-                {liveTimetable
-                  ? `${localDay ? DAY_NAMES[localDay] || localDay : 'Today'} · ${todaySessions.length} ${todaySessions.length === 1 ? 'class' : 'classes'}`
-                  : 'Classes scheduled for today'}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="at-text-button"
-              onClick={() => onNavigate('timetable')}>
-              View full timetable <ArrowRight size={14} />
-            </button>
-          </div>
-
-          {loadingTimetable ? (
-            <LoadingSkeleton rows={3} label="Loading today's schedule" />
-          ) : liveTimetable && overviewScheduleRows.length > 0 ? (
-            <>
-              <div className="at-ov-timeline">
-                {overviewScheduleRows.map((item) => {
-                  const name = item.courseCode
-                    ? courseNames.get(item.courseCode.trim().toUpperCase())
-                    : undefined;
-                  const sessionKey = `${item.day}:${item.startPeriod}:${item.endPeriod}:${item.courseCode || item.raw}`;
-                  const evalItem = classEvalByKey.get(sessionKey);
-                  const status = evalItem
-                    ? mapScheduleStatusToClassLiveStatus(
-                        evalItem.status,
-                        nextClassItem?.sessionKey === sessionKey,
-                      )
-                    : null;
-                  return (
-                    <TimetableCard
-                      key={item.day + '-' + item.startPeriod + '-' + item.endPeriod + '-' + item.raw}
-                      session={item}
-                      subjectName={name}
-                      periodsInferred={liveTimetable.periodsInferred}
-                      referenceLabel={sessionReferenceTime(item,liveTimetable.periodsInferred)}
-                      liveStatus={status}
-                      countdown={evalItem?.countdown}
-                      isOverlapping={evalItem?.isOverlapping}
-                    />
-                  );
-                })}
+              <div
+                className="at-ov-v10-target-wrap"
+                role="progressbar"
+                aria-label="Overall attendance vs target"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(attendancePct || 0)}>
+                <div
+                  className={`at-ov-v10-target-fill at-fill-${attendanceStatusTone}`}
+                  style={{ width: `${Math.min(100, Math.max(0, attendancePct || 0))}%` }}
+                />
+                <span
+                  className="at-ov-v10-target-marker"
+                  style={{ left: `${localTarget}%` }}
+                  title={`${localTarget}% target`}
+                />
               </div>
-              {classEvaluation.allCompleted && (
-                <p style={{ fontSize: 13, fontWeight: 500, color: 'var(--success)' }}>
-                  You&apos;re done for today.
+              <div className="at-ov-v10-units-row">
+                <span>
+                  {attendanceTotals
+                    ? `${attendanceTotals.attended.toFixed(1)} / ${attendanceTotals.conducted.toFixed(1)} weighted units`
+                    : 'Sync your current semester to calculate attendance'}
+                </span>
+              </div>
+            </div>
+
+            <div className="at-ov-v10-insights">
+              {attendancePct !== null && deltaPoints !== null ? (
+                <>
+                  <p>
+                    <strong>{deltaPoints} percentage points</strong>{' '}
+                    {attendancePct >= localTarget ? 'above' : 'below'} your target.
+                  </p>
+                  <p>
+                    {attendancePct >= localTarget
+                      ? plan.canMiss > 0
+                        ? `${plan.canMiss} lecture ${plan.canMiss === 1 ? 'class' : 'classes'} available overall.`
+                        : 'Overall margin above target is tight.'
+                      : plan.mustAttend
+                        ? `${plan.mustAttend} consecutive lecture ${plan.mustAttend === 1 ? 'class' : 'classes'} needed to reach target.`
+                        : null}{' '}
+                    <span className="at-ov-v10-insight-note">
+                      Overall estimate only; subject limits vary.
+                    </span>
+                  </p>
+                </>
+              ) : (
+                <p>
+                  {canSync
+                    ? 'Sync attendance for your active semester to see target margin and insights.'
+                    : (
+                      <>
+                        Select your current academic year and semester in{' '}
+                        <button
+                          type="button"
+                          className="at-text-button"
+                          style={{ display: 'inline', padding: 0 }}
+                          onClick={() => onNavigate('settings')}>
+                          Settings
+                        </button>{' '}
+                        to start tracking.
+                      </>
+                    )}
                 </p>
               )}
-              {!classEvaluation.allCompleted && remainingClassCount > overviewScheduleRows.length && (
-                <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                  Showing first {overviewScheduleRows.length} of {todaySessions.length} classes today.
-                </p>
-              )}
-            </>
-          ) : liveTimetable ? (
-            <EmptyState
-              compact
-              icon={<CalendarDays size={18} />}
-              title="No classes scheduled today."
-              description="Enjoy your day off or review upcoming sessions in your weekly timetable."
-            />
-          ) : (
-            <EmptyState
-              compact
-              icon={<Clock3 size={18} />}
-              title="Schedule not loaded yet"
-              description={
-                canSync
-                  ? timetableError
-                    ? 'Unable to load today’s classes right now.'
-                    : 'Loading your current-semester timetable…'
-                  : 'Choose your active semester in Settings to view today’s classes.'
-              }
-            />
-          )}
+            </div>
 
-          {liveTimetable?.periodsInferred && (
-            <p style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              Period column times were inferred from slot order.
-            </p>
-          )}
-        </section>
-      </div>
-
-      {/* SECTION C — Compact Academic Summary Row */}
-      <section className="at-ov-v10-summary-row" aria-label="Academic Summary">
-        <div className="at-ov-v10-mini">
-          <div className="at-ov-v10-mini-head">
-            <span>Current CGPA</span>
-            <GraduationCap size={15} />
-          </div>
-          <strong className="at-ov-v10-mini-val" aria-live="polite">
-            {!cgpaVisible?'••••':cgpaLoading?'…':cgpa!==null?cgpa.toFixed(2):'—'}
-          </strong>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <button
-              type="button"
-              className="at-text-button"
-              aria-label={cgpaVisible?'Hide CGPA':'Show CGPA'}
-              disabled={!cgpaVisible && overviewBusy}
-              aria-pressed={cgpaVisible}
-              onClick={toggleCGPA}>
-              {cgpaVisible ? <><EyeOff size={13} /> Hide</> : <><Eye size={13} /> Show</>}
-            </button>
-            {cgpaVisible && (
+            <div className="at-ov-v10-actions">
               <button
                 type="button"
-                className="at-text-button"
-                onClick={() => onNavigate('cgpa')}>
-                Details <ArrowRight size={13} />
+                className="at-btn at-btn-primary at-btn-sm"
+                onClick={() => onNavigate('bunk-planner')}>
+                <Target size={15} /> Bunk Planner
               </button>
-            )}
-          </div>
-          {cgpaVisible && cgpaError && (
-            <small role="alert" className="at-home-inline-error">{cgpaError}</small>
-          )}
-        </div>
+              <button
+                type="button"
+                className="at-btn at-btn-outline at-btn-sm"
+                onClick={() => onNavigate('attendance')}>
+                View attendance <ArrowRight size={14} />
+              </button>
+            </div>
+          </section>
 
-        <div className="at-ov-v10-mini">
-          <div className="at-ov-v10-mini-head">
-            <span>{todayExamItem ? "Today's Exam" : 'Upcoming Examinations'}</span>
-            <Ticket size={15} />
-          </div>
-          <strong className="at-ov-v10-mini-val">
-            {seating !== null
-              ? todayExamItem
-                ? `${examEvaluation.summary.todayCount} today`
-                : examEvaluation.summary.upcomingCount > 0
-                  ? `${examEvaluation.summary.upcomingCount} upcoming`
-                  : 'No upcoming exams'
-              : '—'}
-          </strong>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              {todayExamItem
-                ? `${todayExamItem.exam.examSlot.toUpperCase()} · Room ${todayExamItem.exam.roomNo}`
-                : nextUpcomingExam
-                  ? `${nextUpcomingExam.dateFormatted} · Room ${nextUpcomingExam.exam.roomNo}`
-                  : seating !== null
-                    ? 'You’re all caught up.'
-                    : 'Loading seating…'}
-            </span>
-            <button
-              type="button"
-              className="at-text-button"
-              onClick={() => onNavigate('seating')}>
-              Seating <ArrowRight size={13} />
-            </button>
-          </div>
-        </div>
-
-        <section className="at-ov-v10-mini" aria-label="Current academic session">
-          <div className="at-ov-v10-mini-head">
-            <span>Your saved semester from Settings</span>
-            <CalendarDays size={15} />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-            <span className="at-home-session-value" style={{ padding: 0, border: 0, background: 'transparent' }}>
-              <strong style={{ fontSize: 15 }}>{year||'Not configured'}</strong>
-            </span>
-            <span style={{ color: 'var(--text-secondary)' }}>·</span>
-            <span className="at-home-session-value" style={{ padding: 0, border: 0, background: 'transparent' }}>
-              <strong style={{ fontSize: 15 }}>{semester||'Not configured'}</strong>
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              {autoLoadCurrentSession && loadingTimetable
-                ? 'Syncing current session…'
-                : canSync
-                  ? 'Active term'
-                  : 'Configure in Settings'}
-            </span>
-            <button
-              type="button"
-              className="at-text-button"
-              onClick={() => onNavigate('settings')}>
-              Edit Settings <ArrowRight size={13} />
-            </button>
-          </div>
-        </section>
-      </section>
-
-      {ads.length > 0 && (
-        <div className="at-ov-ads-row">
-          <SponsoredAdSlot ads={ads} placement="overview_banner" />
-          <SponsoredAdSlot ads={ads} placement="sponsored_announcement" compact />
-        </div>
-      )}
-
-      {/* SECTION D — Subjects Requiring Attention */}
-      <section className="at-panel" aria-label="Subjects Requiring Attention">
-        <div className="at-panel-head">
-          <div>
-            <h2>Subjects requiring attention</h2>
-            <p>
-              {coursesBelowTarget.length > 0
-                ? `Sorted by lowest attendance relative to ${localTarget}%`
-                : 'Lowest attendance subjects first'}
-            </p>
-          </div>
-          <button
-            type="button"
-            className="at-text-button"
-            onClick={() => onNavigate('attendance')}>
-            View all subjects <ArrowRight size={14} />
-          </button>
-        </div>
-
-        {attendanceBusy && !attentionRows.length ? (
-          <LoadingSkeleton rows={4} label="Loading subjects" />
-        ) : attentionRows.length > 0 ? (
-          <div className="at-ov-v10-attn-list">
-            {attentionRows.map((course) => {
-              const s = totals(course);
-              const tone = attendanceTone(s.percentage, localTarget);
-              const activeParts = PARTS.filter((p) => Boolean(course.components[p]));
-              return (
-                <div key={course.code} className="at-ov-v10-attn-row">
-                  <div className="at-ov-v10-attn-name">
-                    <strong>{course.name}</strong>
-                    <small>
-                      {course.code} · {activeParts.join('/')}
-                    </small>
-                  </div>
-                  <span
-                    className="at-progress"
-                    role="progressbar"
-                    aria-label={`${course.name} attendance`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round(s.percentage || 0)}>
-                    <span
-                      className={`at-progress-fill at-fill-${tone}`}
-                      style={{ width: `${Math.min(100, Math.max(0, s.percentage || 0))}%` }}
-                    />
-                  </span>
-                  <strong className={`at-text-${tone} at-v10-tabular`} style={{ fontSize: 14 }}>
-                    {fmt(s.percentage)}
-                  </strong>
+          {/* Compact 3-Item Academic Summary */}
+          <section className="at-ov-v10-summary-row" aria-label="Academic Summary">
+            <div className="at-ov-v10-mini">
+              <div className="at-ov-v10-mini-head">
+                <span>Current CGPA</span>
+                <GraduationCap size={15} />
+              </div>
+              <strong className="at-ov-v10-mini-val" aria-live="polite">
+                {!cgpaVisible?'••••':cgpaLoading?'…':cgpa!==null?cgpa.toFixed(2):'—'}
+              </strong>
+              <div className="at-ov-v10-mini-foot">
+                <button
+                  type="button"
+                  className="at-text-button"
+                  aria-label={cgpaVisible?'Hide CGPA':'Show CGPA'}
+                  disabled={!cgpaVisible && overviewBusy}
+                  aria-pressed={cgpaVisible}
+                  onClick={toggleCGPA}>
+                  {cgpaVisible ? <><EyeOff size={13} /> Hide</> : <><Eye size={13} /> Show</>}
+                </button>
+                {cgpaVisible && (
                   <button
                     type="button"
                     className="at-text-button"
-                    onClick={() => onNavigate('attendance')}>
-                    Inspect
+                    onClick={() => onNavigate('cgpa')}>
+                    Details <ArrowRight size={13} />
                   </button>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <EmptyState
-            compact
-            icon={<BookOpen size={18} />}
-            title="No subjects synced yet"
-            description="Sync attendance in your current semester to inspect subject-wise progress."
-          />
-        )}
-      </section>
-
-      {/* SECTION E — Recent Updates (rendered only when real items exist) */}
-      {recentUpdates.length > 0 && (
-        <section className="at-panel" aria-label="Recent Updates">
-          <div className="at-panel-head" style={{ marginBottom: 10 }}>
-            <div>
-              <h2>Recent updates</h2>
+                )}
+              </div>
+              {cgpaVisible && cgpaError && (
+                <small role="alert" className="at-home-inline-error">{cgpaError}</small>
+              )}
             </div>
-          </div>
-          <div className="at-ov-v10-updates">
-            {recentUpdates.map((item) => (
+
+            <div className="at-ov-v10-mini">
+              <div className="at-ov-v10-mini-head">
+                <span>Internal Marks</span>
+                <ClipboardList size={15} />
+              </div>
+              <strong className="at-ov-v10-mini-val">
+                {cachedMarksSummary
+                  ? cachedMarksSummary.publishedComponents > 0
+                    ? `${cachedMarksSummary.publishedComponents} results`
+                    : `${cachedMarksSummary.totalComponents} items`
+                  : 'View'}
+              </strong>
+              <div className="at-ov-v10-mini-foot">
+                <span className="at-ov-v10-mini-sub">
+                  {cachedMarksSummary
+                    ? `${cachedMarksSummary.subjects} subjects cached`
+                    : 'Scores'}
+                </span>
+                <button
+                  type="button"
+                  className="at-text-button"
+                  onClick={() => onNavigate('internals')}>
+                  Open <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
+
+            <div className="at-ov-v10-mini">
+              <div className="at-ov-v10-mini-head">
+                <span>{todayExamItem ? "Today's Exam" : 'Upcoming Exams'}</span>
+                <Ticket size={15} />
+              </div>
+              <strong className="at-ov-v10-mini-val">
+                {seating !== null
+                  ? todayExamItem
+                    ? `${examEvaluation.summary.todayCount} today`
+                    : examEvaluation.summary.upcomingCount > 0
+                      ? `${examEvaluation.summary.upcomingCount} upcoming`
+                      : 'None'
+                  : '—'}
+              </strong>
+              <div className="at-ov-v10-mini-foot">
+                <span className="at-ov-v10-mini-sub">
+                  {todayExamItem
+                    ? `${todayExamItem.exam.examSlot.toUpperCase()} · Room ${todayExamItem.exam.roomNo}`
+                    : nextUpcomingExam
+                      ? `${nextUpcomingExam.dateFormatted} · ${nextUpcomingExam.exam.roomNo}`
+                      : seating !== null
+                        ? 'None scheduled'
+                        : 'Checking seating…'}
+                </span>
+                <button
+                  type="button"
+                  className="at-text-button"
+                  onClick={() => onNavigate('seating')}>
+                  Seating <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {ads.length > 0 && (
+            <div className="at-ov-ads-row">
+              <SponsoredAdSlot ads={ads} placement="overview_banner" />
+              <SponsoredAdSlot ads={ads} placement="sponsored_announcement" compact />
+            </div>
+          )}
+
+          {/* Subject-wise Attendance / Subjects Requiring Attention */}
+          <section
+            className="at-panel"
+            aria-label={hasBelowTarget ? 'Subjects requiring attention' : 'Subject-wise attendance'}>
+            <div className="at-panel-head">
+              <div>
+                <h2>
+                  {hasBelowTarget
+                    ? 'Subjects requiring attention'
+                    : 'Subject-wise attendance'}
+                </h2>
+                <p>
+                  {hasBelowTarget
+                    ? `${coursesBelowTarget.length} ${coursesBelowTarget.length === 1 ? 'subject' : 'subjects'} below ${localTarget}% · Sorted by lowest first`
+                    : measuredCourseCount > 0
+                      ? `All ${measuredCourseCount} measured subjects meet your ${localTarget}% target`
+                      : 'Lowest attendance subjects first'}
+                  {missingAttendanceCount > 0
+                    ? ` · ${missingAttendanceCount} unrecorded`
+                    : ''}
+                </p>
+              </div>
               <button
-                key={item.id}
                 type="button"
-                className="at-ov-v10-update-item"
-                onClick={() => onNavigate(item.targetTab)}>
-                <strong>{item.title}</strong>
-                <span>{item.detail}</span>
+                className="at-text-button"
+                onClick={() => onNavigate('attendance')}>
+                View all subjects <ArrowRight size={14} />
               </button>
-            ))}
-          </div>
-        </section>
-      )}
+            </div>
+
+            {attendanceBusy && !attentionRows.length ? (
+              <LoadingSkeleton rows={4} label="Loading subjects" />
+            ) : attentionRows.length > 0 ? (
+              <div className="at-ov-v10-attn-list">
+                {attentionRows.map((course) => {
+                  const s = totals(course);
+                  const tone = attendanceTone(s.percentage, localTarget);
+                  const activeParts = PARTS.filter((p) => Boolean(course.components[p]));
+                  const title = formatCourseTitle(course.name);
+                  return (
+                    <div key={course.code} className="at-ov-v10-attn-row">
+                      <div className="at-ov-v10-attn-name">
+                        <strong>{title}</strong>
+                        <small>
+                          {course.code} · {activeParts.join('/')}
+                        </small>
+                      </div>
+                      <span
+                        className="at-progress"
+                        role="progressbar"
+                        aria-label={`${title} attendance`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(s.percentage || 0)}>
+                        <span
+                          className={`at-progress-fill at-fill-${tone}`}
+                          style={{ width: `${Math.min(100, Math.max(0, s.percentage || 0))}%` }}
+                        />
+                      </span>
+                      <strong className={`at-text-${tone} at-v10-tabular`} style={{ fontSize: 14 }}>
+                        {fmt(s.percentage)}
+                      </strong>
+                      <button
+                        type="button"
+                        className="at-text-button"
+                        onClick={() =>
+                          onInspectSubject
+                            ? onInspectSubject(course.code)
+                            : onNavigate('attendance')
+                        }>
+                        View details
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <EmptyState
+                compact
+                icon={<BookOpen size={18} />}
+                title="No subjects synced yet"
+                description="Sync attendance in your current semester to inspect subject-wise progress."
+              />
+            )}
+          </section>
+        </div>
+
+        {/* RIGHT COLUMN (~42%) — Today's Schedule & Recent Updates */}
+        <div className="at-ov-v10-col-side">
+          <section className="at-panel at-ov-v10-schedule" aria-label="Today's Schedule">
+            <div className="at-panel-head" style={{ marginBottom: 4 }}>
+              <div>
+                <h2>Today&apos;s schedule</h2>
+                <p>
+                  {liveTimetable
+                    ? `${localDay ? DAY_NAMES[localDay] || localDay : 'Today'} · ${todaySessions.length} ${todaySessions.length === 1 ? 'class' : 'classes'}`
+                    : 'Classes scheduled for today'}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="at-text-button"
+                onClick={() => onNavigate('timetable')}>
+                View full timetable <ArrowRight size={14} />
+              </button>
+            </div>
+
+            {loadingTimetable ? (
+              <LoadingSkeleton rows={3} label="Loading today's schedule" />
+            ) : liveTimetable && todaySessions.length > 0 ? (
+              <>
+                {classEvaluation.allCompleted && activeOrUnresolvedClasses.length === 0 && (
+                  <p style={{ fontSize: 13, fontWeight: 500, color: 'var(--success)' }}>
+                    All classes completed for today.
+                  </p>
+                )}
+
+                {visibleScheduleRows.length > 0 && (
+                  <div className="at-ov-timeline at-ov-timeline--divided">
+                    {visibleScheduleRows.map(({ item, sessionKey, evalItem }) => {
+                      const name = item.courseCode
+                        ? courseNames.get(item.courseCode.trim().toUpperCase())
+                        : undefined;
+                      const status = evalItem
+                        ? mapScheduleStatusToClassLiveStatus(
+                            evalItem.status,
+                            nextClassItem?.sessionKey === sessionKey,
+                          )
+                        : null;
+                      return (
+                        <TimetableCard
+                          key={item.day + '-' + item.startPeriod + '-' + item.endPeriod + '-' + item.raw}
+                          variant="timeline"
+                          session={item}
+                          subjectName={name}
+                          periodsInferred={liveTimetable.periodsInferred}
+                          referenceLabel={sessionReferenceTime(item,liveTimetable.periodsInferred)}
+                          liveStatus={status}
+                          countdown={evalItem?.countdown}
+                          isOverlapping={evalItem?.isOverlapping}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+
+                {completedClasses.length > 0 && activeOrUnresolvedClasses.length > 0 && (
+                  <button
+                    type="button"
+                    className="at-text-button"
+                    style={{ alignSelf: 'flex-start', paddingLeft: 0 }}
+                    onClick={() => setShowCompletedClasses((prev) => !prev)}>
+                    {showCompletedClasses ? (
+                      <>
+                        <ChevronUp size={14} /> Hide completed ({completedClasses.length})
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown size={14} /> Show completed ({completedClasses.length})
+                      </>
+                    )}
+                  </button>
+                )}
+              </>
+            ) : liveTimetable ? (
+              <EmptyState
+                compact
+                icon={<CalendarDays size={18} />}
+                title="No classes scheduled today."
+                description="Enjoy your day off or review upcoming sessions in your weekly timetable."
+              />
+            ) : (
+              <EmptyState
+                compact
+                icon={<Clock3 size={18} />}
+                title="Schedule not loaded yet"
+                description={
+                  canSync
+                    ? timetableError
+                      ? 'Unable to load today’s classes right now.'
+                      : 'Loading your current-semester timetable…'
+                    : 'Choose your active semester in Settings to view today’s classes.'
+                }
+              />
+            )}
+
+            {liveTimetable?.periodsInferred && (
+              <p style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                Period column times were inferred from slot order.
+              </p>
+            )}
+          </section>
+
+          {recentUpdates.length > 0 && (
+            <section className="at-panel" aria-label="Recent Updates">
+              <div className="at-panel-head" style={{ marginBottom: 10 }}>
+                <div>
+                  <h2>Recent updates</h2>
+                </div>
+              </div>
+              <div className="at-ov-v10-updates">
+                {recentUpdates.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="at-ov-v10-update-item"
+                    onClick={() => onNavigate(item.targetTab)}>
+                    <strong>{item.title}</strong>
+                    <span>{item.detail}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
     </div>
   );
 });

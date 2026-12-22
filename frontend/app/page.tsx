@@ -567,7 +567,6 @@ export default function Home() {
 
           <section className="at-auth-card-col">
             <div className="at-auth-mobile-hero">
-              <Logo />
               <h1>Welcome to KLAttendly</h1>
               <p>Sign in with your KL University ERP account.</p>
             </div>
@@ -849,7 +848,7 @@ export default function Home() {
                     className="at-apk-download-btn at-apk-download-btn-beta">
                     <Download size={16} aria-hidden="true" />
                     <span>Download Latest Beta</span>
-                    <span className="at-beta-badge">v1.1.0</span>
+                    <span className="at-beta-badge">BETA</span>
                   </a>
                 </div>
               )}

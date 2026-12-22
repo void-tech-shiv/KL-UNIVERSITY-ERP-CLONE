@@ -133,7 +133,7 @@ export const MobileBottomNavigation = memo(function MobileBottomNavigation({
                   onClick={() => setMoreOpen(false)}>
                   <Download size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
                   <div>
-                    <strong>Download Latest Beta</strong>
+                    <strong>Download App</strong>
                     <small>Native Android APK</small>
                   </div>
                 </a>

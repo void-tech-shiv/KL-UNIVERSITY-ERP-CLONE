@@ -222,7 +222,7 @@ export function useSmartNotifications({
 
   // Hydrate centralized KLAttendly announcements & cross-device read status
   useEffect(() => {
-    if (!studentId || !adminAnnouncementsEnabled || prefs.adminAnnouncements === false) return;
+    if (!studentId || !csrfToken || !adminAnnouncementsEnabled || prefs.adminAnnouncements === false) return;
     let cancelled = false;
     void fetchAuthenticatedAnnouncements().then((list) => {
       if (cancelled || !list.length) return;
@@ -248,7 +248,7 @@ export function useSmartNotifications({
     return () => {
       cancelled = true;
     };
-  }, [studentId, adminAnnouncementsEnabled, prefs.adminAnnouncements]);
+  }, [studentId, csrfToken, adminAnnouncementsEnabled, prefs.adminAnnouncements]);
 
   // Keep local storage synchronized for this authenticated account only
   useEffect(() => {

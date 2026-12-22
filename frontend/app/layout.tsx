@@ -24,6 +24,13 @@ export const metadata: Metadata = {
   description:
     'A calm, intelligent academic workspace for LTPS attendance, timetable, internal marks, CGPA, exam seating and fee records.',
   robots: { index: false, follow: false },
+  icons: {
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/favicon.ico', sizes: 'any' },
+    ],
+    shortcut: '/favicon.ico',
+  },
 };
 
 export const viewport: Viewport = {

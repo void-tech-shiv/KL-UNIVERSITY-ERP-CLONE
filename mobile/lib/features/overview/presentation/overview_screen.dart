@@ -6,6 +6,7 @@ import '../../../core/domain/ltps_calculator.dart';
 import '../../../core/domain/scheduling_engine.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/attendly_tokens.dart';
+import '../../../core/utils/text_format.dart';
 import '../../../core/widgets/attendly_avatar.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/state_views.dart';
@@ -79,9 +80,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
     final seatingReport = ref.watch(seatingControllerProvider.select((s) => s.report));
 
     final fullName = (profile?.fullName ?? '').trim();
-    final displayName = nickname.isNotEmpty
-        ? nickname
-        : (fullName.isNotEmpty ? fullName : 'Student');
+    final displayName = AttendlyTextFormat.formatGreetingName(nickname, fullName);
 
     double? overallPct;
     double sumAttended = 0;
@@ -241,16 +240,16 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                   if (overallPct != null && marginPct != null) ...[
                     Text(
                       overallPct >= targetPercent
-                          ? 'Your attendance is $marginPct percentage points above ${targetPercent.round()}% target.'
-                          : 'Your attendance is $marginPct percentage points below ${targetPercent.round()}% target.',
+                          ? '$marginPct percentage points above target.'
+                          : '$marginPct percentage points below target.',
                       style: TextStyle(fontSize: 13, color: c.textSecondary),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       belowTargetCount > 0
-                          ? '$belowTargetCount ${belowTargetCount == 1 ? 'subject needs' : 'subjects need'} attention.'
+                          ? '$belowTargetCount ${belowTargetCount == 1 ? 'subject needs' : 'subjects need'} attention. Overall estimate only; subject limits vary.'
                           : (overallPlan != null && overallPlan.canMiss > 0
-                              ? 'You can miss up to ${overallPlan.canMiss} lecture classes overall.'
+                              ? '${overallPlan.canMiss} lecture classes available overall. Overall estimate only.'
                               : 'All subjects meet your target.'),
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.textPrimary),
                     ),
@@ -323,9 +322,11 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                             endPeriod: item.endPeriod,
                             periodsInferred: ttReport?.periodsInferred ?? true,
                           );
-                          final name = subjectNames[(item.courseCode ?? '').toUpperCase()] ??
+                          final rawName = subjectNames[(item.courseCode ?? '').toUpperCase()] ??
                               item.courseCode ??
                               'Class';
+                          final name = AttendlyTextFormat.formatCourseTitle(rawName);
+                          final timeText = item.timeLabel(ttReport?.periodsInferred ?? true) ?? 'Time unavailable';
                           return Container(
                             margin: const EdgeInsets.only(bottom: 8),
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -365,8 +366,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                                       ),
                                       Text(
                                         [
-                                          if (item.timeLabel(ttReport?.periodsInferred ?? true) != null)
-                                            item.timeLabel(ttReport?.periodsInferred ?? true)!,
+                                          timeText,
                                           if ((item.room ?? '').isNotEmpty) 'Room ${item.room}',
                                         ].join(' · '),
                                         style: Theme.of(context).textTheme.bodySmall,
@@ -375,9 +375,10 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                                   ),
                                 ),
                                 const SizedBox(width: 6),
-                                status == ScheduleEventStatus.ongoing
-                                    ? StatusPill.success(context, status.label)
-                                    : StatusPill.info(context, status.label),
+                                if (status != ScheduleEventStatus.timeUnavailable)
+                                  status == ScheduleEventStatus.ongoing
+                                      ? StatusPill.success(context, status.label)
+                                      : StatusPill.info(context, status.label),
                               ],
                             ),
                           );
@@ -424,7 +425,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
           ),
           const SizedBox(height: 12),
 
-          // Section D — Subjects Requiring Attention
+          // Section D — Subject-Wise Attendance / Subjects Requiring Attention
           if (sortedCourses.isNotEmpty)
             AttendlyCard(
               padding: const EdgeInsets.all(16),
@@ -432,14 +433,22 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   AttendlySectionHeader(
-                    title: 'Subjects Requiring Attention',
+                    title: belowTargetCount > 0
+                        ? 'Subjects Requiring Attention'
+                        : 'Subject-Wise Attendance',
+                    subtitle: belowTargetCount > 0
+                        ? '$belowTargetCount ${belowTargetCount == 1 ? 'subject' : 'subjects'} below ${targetPercent.round()}%'
+                        : 'All subjects meet your ${targetPercent.round()}% target',
                     trailing: TextButton(
                       onPressed: () => widget.onNavigateTab('attendance'),
                       child: const Text('View All'),
                     ),
                   ),
                   const SizedBox(height: 8),
-                  for (final row in sortedCourses.take(5))
+                  for (final row in (belowTargetCount > 0
+                          ? sortedCourses.where((r) => (r.pct ?? 100) < targetPercent)
+                          : sortedCourses)
+                      .take(5))
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Row(
@@ -449,7 +458,7 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  row.name,
+                                  AttendlyTextFormat.formatCourseTitle(row.name),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
