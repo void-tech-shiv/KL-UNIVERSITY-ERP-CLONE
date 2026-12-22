@@ -10,7 +10,9 @@ class FeatureFlags {
 class RemoteFeatureFlags {
   const RemoteFeatureFlags({
     this.hostelOutpass = FeatureFlags.HOSTEL_OUTPASS_ENABLED,
+    this.attendanceRegister = true,
     this.internalMarksBeta = true,
+    this.courseHandouts = true,
     this.advertisements = false,
     this.adminAnnouncements = true,
     this.cloudSettingsSync = true,
@@ -20,7 +22,9 @@ class RemoteFeatureFlags {
   });
 
   final bool hostelOutpass;
+  final bool attendanceRegister;
   final bool internalMarksBeta;
+  final bool courseHandouts;
   final bool advertisements;
   final bool adminAnnouncements;
   final bool cloudSettingsSync;
@@ -34,7 +38,9 @@ class RemoteFeatureFlags {
         : json;
     return RemoteFeatureFlags(
       hostelOutpass: flags['hostel_outpass'] == true,
+      attendanceRegister: flags['attendance_register'] != false,
       internalMarksBeta: flags['internal_marks_beta'] != false,
+      courseHandouts: flags['course_handouts'] != false,
       advertisements: flags['advertisements'] == true,
       adminAnnouncements: flags['admin_announcements'] != false,
       cloudSettingsSync: flags['cloud_settings_sync'] != false,

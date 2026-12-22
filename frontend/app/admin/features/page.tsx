@@ -11,10 +11,12 @@ import { AdminShell, type AdminSessionClientState } from '../../../components/ad
 
 const FLAG_DESCRIPTIONS: Record<FeatureFlagKey, string> = {
   hostel_outpass: 'Hostel Outpass module across Web, Flutter Android, and server ERP routes (Default: false).',
-  internal_marks_beta: 'Internal Marks BETA visibility and status badge.',
+  attendance_register: 'Detailed date-wise and hour-wise Attendance Register modal and API routes.',
+  internal_marks_beta: 'Internal Marks BETA module visibility, component details, and BETA badge.',
+  course_handouts: 'Course Handouts module (syllabus, COs/COIs, delivery plans, evaluation, and faculty).',
   advertisements: 'Sponsored advertisement slots across Web and Android (Default: false).',
   admin_announcements: 'Centralized KLAttendly administrator announcements in Notification Center.',
-  cloud_settings_sync: 'Cross-device low-sensitivity student preference synchronization via D1.',
+  cloud_settings_sync: 'Cross-device low-sensitivity student preference synchronization via MongoDB.',
   maintenance_mode: 'Displays a maintenance notice banner across student clients without blocking admin access.',
 };
 
