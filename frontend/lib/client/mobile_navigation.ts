@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  BookText,
   CalendarDays,
   CalendarRange,
   ClipboardList,
@@ -83,6 +84,12 @@ const NAV_METADATA: Record<
     group: 'MAIN',
     icon: ClipboardList,
     badge: 'BETA',
+  },
+  handouts: {
+    label: 'Course Handouts',
+    hint: 'Syllabus, COs, plan & faculty',
+    group: 'MAIN',
+    icon: BookText,
   },
   cgpa: {
     label: 'CGPA',
