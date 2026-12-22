@@ -8,9 +8,11 @@ import '../../../core/widgets/skeleton_loader.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../../ads/presentation/sponsored_ad_card.dart';
+import '../../cloud_sync/presentation/cloud_v8_providers.dart';
 import '../../notifications/presentation/notifications_controller.dart';
 import '../domain/attendance_models.dart';
 import 'attendance_controller.dart';
+import 'attendance_register_sheet.dart';
 
 class AttendanceScreen extends ConsumerStatefulWidget {
   const AttendanceScreen({super.key});
@@ -320,11 +322,16 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
           }
 
           final course = filtered[index - 3];
+          final registerEnabled =
+              ref.watch(remoteFeatureFlagsProvider).attendanceRegister;
           return Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: _SubjectAttendanceCard(
               course: course,
+              academicYear: state.selectedYear,
+              semester: state.selectedSemester,
               targetPercent: state.targetPercent,
+              registerEnabled: registerEnabled,
             ),
           );
         },
@@ -336,11 +343,17 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
 class _SubjectAttendanceCard extends StatefulWidget {
   const _SubjectAttendanceCard({
     required this.course,
+    required this.academicYear,
+    required this.semester,
     required this.targetPercent,
+    required this.registerEnabled,
   });
 
   final AttendanceCourse course;
+  final String academicYear;
+  final String semester;
   final double targetPercent;
+  final bool registerEnabled;
 
   @override
   State<_SubjectAttendanceCard> createState() => _SubjectAttendanceCardState();
@@ -450,39 +463,120 @@ class _SubjectAttendanceCardState extends State<_SubjectAttendanceCard> {
               if (_expanded) ...[
                 const Divider(height: 16),
                 for (final part in LtpsPart.values)
-                  if (widget.course.components.containsKey(part)) ...[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 105,
-                            child: Text(
-                              '${part.code} • ${part.fullName}',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: c.textSecondary,
-                              ),
-                            ),
+                  if (widget.course.components.containsKey(part))
+                    ...() {
+                      final sections = widget.course.registerDetails[part];
+                      if (sections != null && sections.length > 1) {
+                        return sections.map(
+                          (sec) => _ComponentRegisterRow(
+                            label: '${part.code} • ${part.fullName} (${sec.section})',
+                            countText: '${sec.attended} / ${sec.conducted}',
+                            weightText: 'Wt ${part.weight}',
+                            onTap: widget.registerEnabled
+                                ? () => showAttendanceRegisterSheet(
+                                      context,
+                                      academicYear: widget.academicYear,
+                                      semester: widget.semester,
+                                      course: widget.course,
+                                      part: part,
+                                      section: sec.section,
+                                      registerToken: sec.registerToken,
+                                      targetPercent: widget.targetPercent,
+                                    )
+                                : null,
                           ),
-                          Expanded(
-                            child: Text(
+                        );
+                      }
+                      final single = sections?.firstOrNull;
+                      return [
+                        _ComponentRegisterRow(
+                          label: single != null && single.section.isNotEmpty
+                              ? '${part.code} • ${part.fullName} (${single.section})'
+                              : '${part.code} • ${part.fullName}',
+                          countText:
                               '${widget.course.components[part]!.attended} / ${widget.course.components[part]!.conducted}',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            'Wt ${part.weight}',
-                            style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                          weightText: 'Wt ${part.weight}',
+                          onTap: widget.registerEnabled
+                              ? () => showAttendanceRegisterSheet(
+                                    context,
+                                    academicYear: widget.academicYear,
+                                    semester: widget.semester,
+                                    course: widget.course,
+                                    part: part,
+                                    section: single?.section ?? '',
+                                    registerToken: single?.registerToken,
+                                    targetPercent: widget.targetPercent,
+                                  )
+                              : null,
+                        ),
+                      ];
+                    }(),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ComponentRegisterRow extends StatelessWidget {
+  const _ComponentRegisterRow({
+    required this.label,
+    required this.countText,
+    required this.weightText,
+    required this.onTap,
+  });
+
+  final String label;
+  final String countText;
+  final String weightText;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 5,
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.textSecondary,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                countText,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                weightText,
+                style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: c.textSecondary,
+                ),
               ],
             ],
           ),

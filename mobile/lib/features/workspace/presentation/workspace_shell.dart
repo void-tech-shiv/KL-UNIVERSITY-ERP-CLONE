@@ -17,6 +17,7 @@ import '../../cgpa/presentation/cgpa_screen.dart';
 import '../../cloud_sync/presentation/cloud_v8_providers.dart';
 import '../../exam_seating/presentation/exam_seating_screen.dart';
 import '../../fee_payments/presentation/fee_payments_screen.dart';
+import '../../handouts/presentation/handouts_screen.dart';
 import '../../internal_marks/presentation/internal_marks_screen.dart';
 import '../../notifications/data/push_token_service.dart';
 import '../../notifications/presentation/notification_center_sheet.dart';
@@ -88,7 +89,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
               .syncDeviceRegistration(
                 studentId: session.activeStudentId,
                 pushConsent: consent,
-                appVersion: '1.2.0-beta',
+                appVersion: '1.3.0-beta',
               )
               .then((st) {
             if (mounted) ref.read(pushStatusProvider.notifier).state = st;
@@ -127,8 +128,13 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   }
 
   void _navigateToTab(String tabId, {int subTab = 0, bool recordHistory = true}) {
-    final safeTabId =
-        !FeatureFlags.HOSTEL_OUTPASS_ENABLED && tabId == 'outpass' ? 'overview' : tabId;
+    final flags = ref.read(remoteFeatureFlagsProvider);
+    final safeTabId = ((!FeatureFlags.HOSTEL_OUTPASS_ENABLED && !flags.hostelOutpass) &&
+                tabId == 'outpass') ||
+            (!flags.courseHandouts && tabId == 'handouts') ||
+            (!flags.internalMarksBeta && tabId == 'internals')
+        ? 'overview'
+        : tabId;
     final nextIdx = NavHistoryStack.indexOfTab(safeTabId);
     if (recordHistory) {
       _history.push(NavHistoryEntry(
@@ -263,6 +269,16 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                     _navigateToTab('internals');
                   },
                 ),
+                if (ref.watch(remoteFeatureFlagsProvider).courseHandouts)
+                  _MoreTile(
+                    icon: Icons.library_books_outlined,
+                    title: 'Course Handouts',
+                    subtitle: 'Syllabus, COs, delivery plans & faculty',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _navigateToTab('handouts');
+                    },
+                  ),
                 _MoreTile(
                   icon: Icons.school_outlined,
                   title: 'CGPA & Credits',
@@ -427,6 +443,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
           displayName: displayName,
           studentId: session.activeStudentId,
           photoUrl: profile?.photoUrl,
+          flags: ref.watch(remoteFeatureFlagsProvider),
           onSelectTab: (id) {
             Navigator.of(context).pop();
             _navigateToTab(id);
@@ -465,6 +482,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                   const AttendanceScreen(),
                   const BunkPlannerScreen(),
                   const InternalMarksScreen(),
+                  const HandoutsScreen(),
                   const CgpaScreen(),
                   const ExamSeatingScreen(),
                   FeePaymentsScreen(initialSubTab: _paymentsSubTab),
@@ -678,6 +696,7 @@ class _WorkspaceDrawer extends StatelessWidget {
     required this.displayName,
     required this.studentId,
     required this.photoUrl,
+    required this.flags,
     required this.onSelectTab,
     required this.onLogout,
   });
@@ -686,8 +705,15 @@ class _WorkspaceDrawer extends StatelessWidget {
   final String displayName;
   final String studentId;
   final String? photoUrl;
+  final RemoteFeatureFlags flags;
   final void Function(String tabId) onSelectTab;
   final VoidCallback onLogout;
+
+  bool _isVisible(WorkspaceTabMeta tab) {
+    if (tab.id == 'handouts') return flags.courseHandouts;
+    if (tab.id == 'internals') return flags.internalMarksBeta;
+    return true;
+  }
 
   IconData _iconFor(String id) => switch (id) {
         'overview' => Icons.dashboard_rounded,
@@ -695,6 +721,7 @@ class _WorkspaceDrawer extends StatelessWidget {
         'attendance' => Icons.menu_book_rounded,
         'bunk-planner' => Icons.calculate_rounded,
         'internals' => Icons.assignment_rounded,
+        'handouts' => Icons.library_books_rounded,
         'cgpa' => Icons.school_rounded,
         'seating' => Icons.event_seat_rounded,
         'payments' => Icons.account_balance_wallet_rounded,
@@ -764,7 +791,7 @@ class _WorkspaceDrawer extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 children: [
                   for (final group in WorkspaceGroup.values)
-                    if (kWorkspaceTabs.any((t) => t.group == group)) ...[
+                    if (kWorkspaceTabs.any((t) => t.group == group && _isVisible(t))) ...[
                       Padding(
                         padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
                         child: Text(
@@ -777,7 +804,7 @@ class _WorkspaceDrawer extends StatelessWidget {
                           ),
                         ),
                       ),
-                      for (final tab in kWorkspaceTabs.where((t) => t.group == group))
+                      for (final tab in kWorkspaceTabs.where((t) => t.group == group && _isVisible(t)))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 3),
                         child: ListTile(

@@ -38,6 +38,7 @@ const List<WorkspaceTabMeta> kWorkspaceTabs = [
     group: WorkspaceGroup.main,
     badge: 'BETA',
   ),
+  WorkspaceTabMeta(id: 'handouts', label: 'Course Handouts', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'cgpa', label: 'CGPA', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'seating', label: 'Exam Seating', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'payments', label: 'Fee Payments', group: WorkspaceGroup.financial),

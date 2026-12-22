@@ -45,4 +45,37 @@ class AttendanceRepository {
       parse: AttendanceReport.fromJson,
     );
   }
+
+  Future<SyncedData<AttendanceRegisterDetail>> fetchRegister({
+    required String academicYear,
+    required String semester,
+    required String courseCode,
+    required String component,
+    String section = '',
+    String? registerToken,
+    bool forceRefresh = false,
+    CancelToken? cancelToken,
+  }) {
+    return _loader.load<AttendanceRegisterDetail>(
+      module: CacheModule.attendanceRegister,
+      cacheKey: 'att_reg:$academicYear:$semester:$courseCode:$component:$section',
+      forceRefresh: forceRefresh,
+      cancelToken: cancelToken,
+      fetchRemoteJson: (token) => _api.postJson(
+        '/api/attendance/register',
+        body: {
+          'academicYear': academicYear,
+          'semester': semester,
+          'courseCode': courseCode,
+          'component': component,
+          if (section.isNotEmpty) 'section': section,
+          if (registerToken != null && registerToken.isNotEmpty)
+            'registerToken': registerToken,
+          if (forceRefresh) 'refresh': true,
+        },
+        cancelToken: token,
+      ),
+      parse: AttendanceRegisterDetail.fromJson,
+    );
+  }
 }

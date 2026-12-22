@@ -7,6 +7,7 @@ import '../../features/auth/domain/auth_models.dart';
 import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/splash_screen.dart';
+import '../../features/cloud_sync/presentation/cloud_v8_providers.dart';
 import '../../features/workspace/presentation/workspace_shell.dart';
 
 class _RouterRefreshNotifier extends ChangeNotifier {
@@ -44,6 +45,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           (loc == '/outpass' ||
               loc.startsWith('/outpass/') ||
               loc == '/app/outpass')) {
+        return '/app/overview';
+      }
+      final flags = ref.read(remoteFeatureFlagsProvider);
+      if ((!flags.courseHandouts && loc == '/app/handouts') ||
+          (!flags.internalMarksBeta && loc == '/app/internals')) {
         return '/app/overview';
       }
       return null;
