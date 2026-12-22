@@ -226,7 +226,9 @@ class _InternalMarksScreenState extends ConsumerState<InternalMarksScreen>
               course: course,
               detailsByToken: state.detailsByToken,
               loadingTokens: state.loadingTokens,
+              failedTokens: state.failedTokens,
               onExpand: () => ctrl.loadDetailsForCourse(course),
+              onRetryComponent: (comp) => ctrl.retryComponentDetail(course, comp),
             ),
           );
         },
@@ -240,13 +242,17 @@ class _InternalMarksCourseCard extends StatefulWidget {
     required this.course,
     required this.detailsByToken,
     required this.loadingTokens,
+    required this.failedTokens,
     required this.onExpand,
+    required this.onRetryComponent,
   });
 
   final InternalMarksCourse course;
   final Map<String, AssessmentDetail> detailsByToken;
   final Set<String> loadingTokens;
+  final Set<String> failedTokens;
   final VoidCallback onExpand;
+  final void Function(EvaluationComponent component) onRetryComponent;
 
   @override
   State<_InternalMarksCourseCard> createState() =>
@@ -315,8 +321,18 @@ class _InternalMarksCourseCardState extends State<_InternalMarksCourseCard> {
                           : null;
                       final isLoading = comp.detailToken != null &&
                           widget.loadingTokens.contains(comp.detailToken!);
+                      final isFailed = comp.detailToken != null &&
+                          widget.failedTokens.contains(comp.detailToken!);
                       final obtained = comp.obtainedMarks ?? detail?.obtainedMarks;
                       final maximum = comp.maximumMarks ?? detail?.maximumMarks;
+                      final detailState = detail?.detailState ?? '';
+                      final statusLabel = detailState == 'pending' ||
+                              comp.publicationStatus == 'pending'
+                          ? 'Pending'
+                          : detailState == 'not_published' ||
+                                  comp.publicationStatus == 'unpublished'
+                              ? 'Not published'
+                              : 'Marks unavailable';
 
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -349,9 +365,36 @@ class _InternalMarksCourseCardState extends State<_InternalMarksCourseCard> {
                                   color: c.accentDark,
                                 ),
                               )
+                            else if (isFailed)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => widget.onRetryComponent(comp),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.refresh_rounded,
+                                          size: 14, color: c.warning),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Retry',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: c.warning,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
                             else
                               Text(
-                                'Marks unavailable',
+                                statusLabel,
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,

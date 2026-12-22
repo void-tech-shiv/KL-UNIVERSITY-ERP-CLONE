@@ -28,6 +28,7 @@ class InternalMarksState {
     this.report,
     this.detailsByToken = const {},
     this.loadingTokens = const {},
+    this.failedTokens = const {},
     this.syncedAtMs,
     this.isOfflineStale = false,
     this.error,
@@ -41,6 +42,7 @@ class InternalMarksState {
   final InternalMarksReport? report;
   final Map<String, AssessmentDetail> detailsByToken;
   final Set<String> loadingTokens;
+  final Set<String> failedTokens;
   final int? syncedAtMs;
   final bool isOfflineStale;
   final Object? error;
@@ -54,6 +56,7 @@ class InternalMarksState {
     InternalMarksReport? report,
     Map<String, AssessmentDetail>? detailsByToken,
     Set<String>? loadingTokens,
+    Set<String>? failedTokens,
     int? syncedAtMs,
     bool? isOfflineStale,
     Object? error,
@@ -68,6 +71,7 @@ class InternalMarksState {
       report: report ?? this.report,
       detailsByToken: detailsByToken ?? this.detailsByToken,
       loadingTokens: loadingTokens ?? this.loadingTokens,
+      failedTokens: failedTokens ?? this.failedTokens,
       syncedAtMs: syncedAtMs ?? this.syncedAtMs,
       isOfflineStale: isOfflineStale ?? this.isOfflineStale,
       error: clearError ? null : (error ?? this.error),
@@ -189,6 +193,7 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
         selectedYear: targetYear,
         selectedSemester: targetSem,
         report: res.value,
+        failedTokens: const {},
         syncedAtMs: res.syncedAtMs,
         isOfflineStale: res.isStale,
       );
@@ -199,49 +204,142 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
     }
   }
 
-  Future<void> loadDetailsForCourse(InternalMarksCourse course) async {
+  Future<InternalMarksReport?>? _parentRefreshInFlight;
+
+  Future<InternalMarksReport?> _refreshParentOnce() {
+    if (_parentRefreshInFlight != null) return _parentRefreshInFlight!;
+    final future = () async {
+      try {
+        final res = await _ref.read(internalMarksRepositoryProvider).fetchMarks(
+              year: state.selectedYear,
+              semester: state.selectedSemester,
+              forceRefresh: true,
+            );
+        if (mounted) {
+          state = state.copyWith(
+            report: res.value,
+            syncedAtMs: res.syncedAtMs,
+            isOfflineStale: res.isStale,
+          );
+        }
+        return res.value;
+      } catch (_) {
+        return null;
+      } finally {
+        _parentRefreshInFlight = null;
+      }
+    }();
+    _parentRefreshInFlight = future;
+    return future;
+  }
+
+  Future<void> loadDetailsForCourse(
+    InternalMarksCourse course, {
+    bool includeFailed = false,
+  }) async {
     final repo = _ref.read(internalMarksRepositoryProvider);
-    final tokensToFetch = course.components
+    final targets = course.components
         .where((c) =>
             !c.hasMarks &&
             c.hasDetailLink &&
             (c.detailToken ?? '').isNotEmpty &&
             !state.detailsByToken.containsKey(c.detailToken!) &&
-            !state.loadingTokens.contains(c.detailToken!))
-        .map((c) => c.detailToken!)
+            !state.loadingTokens.contains(c.detailToken!) &&
+            (includeFailed || !state.failedTokens.contains(c.detailToken!)))
         .toList();
 
-    if (tokensToFetch.isEmpty) return;
+    if (targets.isEmpty) return;
 
+    final tokens = targets.map((c) => c.detailToken!).toList();
     state = state.copyWith(
-      loadingTokens: {...state.loadingTokens, ...tokensToFetch},
+      loadingTokens: {...state.loadingTokens, ...tokens},
+      failedTokens: includeFailed
+          ? state.failedTokens.difference(tokens.toSet())
+          : state.failedTokens,
     );
 
-    final nextDetails = Map<String, AssessmentDetail>.from(state.detailsByToken);
-    final nextLoading = Set<String>.from(state.loadingTokens);
+    final queue = List<EvaluationComponent>.from(targets);
+    final workerCount = queue.length < 2 ? queue.length : 2;
 
-    for (final token in tokensToFetch) {
-      try {
-        final detail = await repo.fetchComponentDetail(token);
-        nextDetails[token] = detail;
-      } catch (e) {
-        if (e is ApiException && e.triggersLogout) {
-          await _ref
-              .read(authControllerProvider.notifier)
-              .handleSessionExpired(e.message);
-          break;
+    Future<void> worker() async {
+      while (mounted && queue.isNotEmpty) {
+        final comp = queue.removeAt(0);
+        final tok = comp.detailToken!;
+        try {
+          AssessmentDetail detail;
+          try {
+            detail = await repo.fetchComponentDetail(tok);
+          } on ApiException catch (e) {
+            if (e.triggersLogout) rethrow;
+            final retryable = e.statusCode == 400 ||
+                e.statusCode == 404 ||
+                e.statusCode == 409 ||
+                e.statusCode == 502;
+            if (!retryable) rethrow;
+            final freshReport = await _refreshParentOnce();
+            final freshComp = freshReport?.courses
+                .where((c) => c.courseCode.toUpperCase() == course.courseCode.toUpperCase())
+                .expand((c) => c.components)
+                .where((c) => c.componentName.toLowerCase() == comp.componentName.toLowerCase())
+                .firstOrNull;
+            final freshTok = freshComp?.detailToken;
+            if (freshTok == null || freshTok.isEmpty) rethrow;
+            detail = await repo.fetchComponentDetail(freshTok);
+            if (!mounted) return;
+            final nextDetails = Map<String, AssessmentDetail>.from(state.detailsByToken)
+              ..[tok] = detail
+              ..[freshTok] = detail;
+            final nextLoading = Set<String>.from(state.loadingTokens)..remove(tok);
+            final nextFailed = Set<String>.from(state.failedTokens)
+              ..remove(tok)
+              ..remove(freshTok);
+            state = state.copyWith(
+              detailsByToken: nextDetails,
+              loadingTokens: nextLoading,
+              failedTokens: nextFailed,
+            );
+            continue;
+          }
+          if (!mounted) return;
+          final nextDetails = Map<String, AssessmentDetail>.from(state.detailsByToken)
+            ..[tok] = detail;
+          final nextLoading = Set<String>.from(state.loadingTokens)..remove(tok);
+          final nextFailed = Set<String>.from(state.failedTokens)..remove(tok);
+          state = state.copyWith(
+            detailsByToken: nextDetails,
+            loadingTokens: nextLoading,
+            failedTokens: nextFailed,
+          );
+        } catch (e) {
+          if (e is ApiException && e.triggersLogout) {
+            await _ref
+                .read(authControllerProvider.notifier)
+                .handleSessionExpired(e.message);
+            break;
+          }
+          if (!mounted) return;
+          final nextLoading = Set<String>.from(state.loadingTokens)..remove(tok);
+          final nextFailed = Set<String>.from(state.failedTokens)..add(tok);
+          state = state.copyWith(
+            loadingTokens: nextLoading,
+            failedTokens: nextFailed,
+          );
         }
-        // Do not permanently cache transient failures so users can retry on re-expand.
-      } finally {
-        nextLoading.remove(token);
       }
     }
-    if (!mounted) return;
 
-    state = state.copyWith(
-      detailsByToken: nextDetails,
-      loadingTokens: nextLoading,
-    );
+    await Future.wait(List.generate(workerCount, (_) => worker()));
+  }
+
+  Future<void> retryComponentDetail(
+    InternalMarksCourse course,
+    EvaluationComponent component,
+  ) async {
+    final tok = component.detailToken;
+    if (tok == null || tok.isEmpty) return;
+    final nextFailed = Set<String>.from(state.failedTokens)..remove(tok);
+    state = state.copyWith(failedTokens: nextFailed);
+    await loadDetailsForCourse(course, includeFailed: true);
   }
 
   Future<void> applyGlobalAcademicSession() async {
