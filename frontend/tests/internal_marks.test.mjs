@@ -590,3 +590,141 @@ test('sanitized assessment-detail reports map Total Marks -> obtainedMarks and M
   assert.equal(comp.detailToken, null);
   assert.equal(comp.publicationStatus, 'unavailable');
 });
+
+test('V9 supports live examsection QP-wise & CO-wise detail routes, ERP -1/A pending markers, and No results found responses', () => {
+  const testSecret = 'b'.repeat(64);
+  process.env.ERP_SESSION_SECRET = testSecret;
+  try {
+    const qpPath =
+      '/index.php?r=examsection%2Fexamstudentcourseinternalsummativeqpwisemarksinfo%2Findex_student_marks&id=tok123';
+    const coPath =
+      '/index.php?r=examsection%2Fexamstudentcourseinternalformativecowisemarksinfo%2Findex_student_marks&id=tok456';
+    assert.equal(safeInternalMarksDetailPathFromUrl(qpPath), qpPath);
+    assert.equal(safeInternalMarksDetailPathFromUrl(coPath), coPath);
+
+    const liveParentHtml = `
+      <html><body>
+        <form method="post" action="/index.php?r=studentinfo%2Fstudentendexamresult%2Fgetstudentinternalmarks">
+          <input type="hidden" name="_csrf" value="csrf123" />
+          <select name="DynamicModel[academicyear]">
+            <option value="29">2026-2027</option>
+          </select>
+          <select name="DynamicModel[semester]">
+            <option value="1">Odd Sem</option>
+            <option value="2">Even Sem</option>
+          </select>
+        </form>
+        <table class="table table-striped table-bordered">
+          <thead>
+            <tr><th>#</th><th>Academic Year</th><th>Semester</th><th>Course Code</th><th>course Name</th><th>Evaluation Components</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td><td>2026-2027</td><td>Odd Sem</td><td>25FL2111E</td><td>French Language</td>
+              <td>
+                <a class="crudjax3" href="${qpPath}">Mid-Term Examination (Descriptive)</a>
+                <a class="crudjax3" href="${coPath}">Home Assignment and Textbook</a>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </body></html>
+    `;
+
+    const terms = parseInternalMarksTermsHtml(liveParentHtml);
+    assert.equal(terms.method, 'post');
+    assert.equal(terms.yearFieldName, 'DynamicModel[academicyear]');
+    assert.equal(terms.semesterFieldName, 'DynamicModel[semester]');
+
+    const report = parseInternalMarksHtml(liveParentHtml, STUDENT_ID, {
+      academicYear: '2026-2027',
+      semester: 'Odd Sem',
+    });
+    assert.equal(report.courses[0].evaluationComponents.length, 2);
+    assert.equal(report.courses[0].evaluationComponents[0].hasDetailLink, true);
+    assert.equal(report.courses[0].evaluationComponents[1].hasDetailLink, true);
+
+    // Live ERP QP-wise pending markers (-1, A) + Student Uniid spelling
+    const liveQpPendingHtml = `
+      <div class="exam-student-course-internal-summative-qp-wise-marks-info-index">
+        <div id="w0" class="mh-65">
+          <table class="table table-striped table-bordered">
+            <thead>
+              <tr class="CustomTableClass1">
+                <th>Sno</th><th>Coursecode</th><th>Coursedesc</th><th>Remarks</th><th>Student Uniid</th>
+                <th>14</th><th>15</th><th>1</th>
+                <th>Max Marks</th><th>Weight</th><th>Total Marks</th><th>Weighted Marks</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-key="1">
+                <td>1</td><td>25FL2111E</td><td>French Language</td><td></td><td>${STUDENT_ID}</td>
+                <td>5</td><td>6</td><td>4</td>
+                <td>-1</td><td>-1</td><td>A</td><td>A</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    const qpPending = parseAssessmentDetailHtml(liveQpPendingHtml, STUDENT_ID, {
+      componentName: 'Mid-Term Examination (Descriptive)',
+    });
+    assert.equal(qpPending.detailState, 'pending');
+    assert.equal(qpPending.obtainedMarks, null);
+    assert.equal(qpPending.questions.length, 3);
+
+    // Live ERP CO-wise published marks
+    const liveCoHtml = `
+      <div class="exam-student-course-internal-formative-co-wise-marks-info-index">
+        <div id="w0" class="grid-view">
+          <table class="table table-striped table-bordered">
+            <thead>
+              <tr>
+                <th>Sno</th><th>Coursecode</th><th>Coursedesc</th><th>Remarks</th><th>Student Uniid</th>
+                <th>Co1</th><th>Co2</th>
+                <th>Max Marks</th><th>Weight</th><th>Total Marks</th><th>Weighted Marks</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-key="1">
+                <td>1</td><td>25FL2111E</td><td>French Language</td><td>Good</td><td>${STUDENT_ID}</td>
+                <td>9</td><td>9.5</td>
+                <td>20</td><td>10</td><td>18.5</td><td>9.25</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    const coDetail = parseAssessmentDetailHtml(liveCoHtml, STUDENT_ID, {
+      componentName: 'Home Assignment and Textbook',
+    });
+    assert.equal(coDetail.detailState, 'available');
+    assert.equal(coDetail.obtainedMarks, 18.5);
+    assert.equal(coDetail.maximumMarks, 20);
+    assert.equal(coDetail.questions.length, 2);
+
+    // Cross-account rejection using ERP's exact "Student Uniid" header
+    assert.throws(
+      () => parseAssessmentDetailHtml(liveCoHtml, '2400099999'),
+      /another student account/i,
+    );
+
+    // Live ERP "No results found." returns cleanly as not_published instead of throwing 502
+    const noResultsHtml = `
+      <div class="exam-student-course-internal-summative-qp-wise-marks-info-index">
+        <div id="w0" class="grid-view"><div class="empty">No results found.</div></div>
+      </div>
+    `;
+    const unpub = parseAssessmentDetailHtml(noResultsHtml, STUDENT_ID, {
+      courseCode: '25FL2111E',
+      courseName: 'French Language',
+      componentName: 'Mid-Term Examination (Descriptive)',
+    });
+    assert.equal(unpub.detailState, 'not_published');
+    assert.equal(unpub.obtainedMarks, null);
+  } finally {
+    delete process.env.ERP_SESSION_SECRET;
+  }
+});

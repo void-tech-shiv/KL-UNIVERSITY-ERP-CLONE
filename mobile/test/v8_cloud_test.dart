@@ -82,7 +82,9 @@ void main() {
             'configured': true,
             'flags': {
               'hostel_outpass': false,
+              'attendance_register': true,
               'internal_marks_beta': true,
+              'course_handouts': true,
               'advertisements': false,
               'admin_announcements': true,
               'cloud_settings_sync': true,
@@ -161,9 +163,12 @@ void main() {
       expect(afterSync.performanceMode, 'high');
       expect(container.read(cloudSettingsVersionProvider), 3);
 
-      // Check maintenance flag from remote config
+      // Check maintenance & V9 feature flags from remote config
       final flags = container.read(remoteFeatureFlagsProvider);
       expect(flags.hostelOutpass, false);
+      expect(flags.attendanceRegister, true);
+      expect(flags.internalMarksBeta, true);
+      expect(flags.courseHandouts, true);
       expect(flags.maintenanceMode, true);
       expect(flags.maintenanceMessage, 'Planned D1 maintenance.');
 

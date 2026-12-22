@@ -16,13 +16,14 @@ import {
   resolveAdjacentSwipeTarget,
 } from '../lib/client/mobile_navigation_core.mjs';
 
-test('single source of truth main navigation tabs match exact 11-tab grouped order', () => {
+test('single source of truth main navigation tabs match exact 12-tab grouped order', () => {
   const expectedAll = [
     'overview',
     'timetable',
     'attendance',
     'bunk-planner',
     'internals',
+    'handouts',
     'cgpa',
     'seating',
     'payments',
