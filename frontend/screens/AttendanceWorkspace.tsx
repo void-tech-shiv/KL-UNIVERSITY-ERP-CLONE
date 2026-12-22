@@ -2,7 +2,12 @@
 
 import dynamic from 'next/dynamic';
 import { CACHE_FRESHNESS_MS, CACHE_RETENTION_MS } from '../lib/client/cache_policy';
-import { dashboardJsonFetch } from '../lib/client/sessionExpiry';
+import {
+  dashboardJsonFetch,
+  registerReauthHandler,
+  resetReauthCooldown,
+  type ReauthResult,
+} from '../lib/client/sessionExpiry';
 import {
   clearErpMemoryCache,
   fetchWithErpCache,
@@ -10,6 +15,8 @@ import {
   pruneErpMemoryCache,
   setErpMemoryCacheOwner,
 } from '../lib/client/erp_memory_cache';
+import { getLatestModuleSyncAt } from '../lib/client/offline_vault';
+import { QuickVerificationModal } from '../components/QuickVerificationModal';
 import { triggerLightHaptic } from '../lib/client/performance_mode';
 import { useDebouncedValue } from '../lib/client/use_debounced_value';
 import { buildCourseNames } from '../lib/course_catalog';
@@ -256,6 +263,10 @@ function resolveInitialWorkspaceRoute(
 export default function AttendanceWorkspace({
   studentId,
   csrfToken,
+  initialConnectivity = 'online',
+  hasSavedPassword = false,
+  onSessionRecovered,
+  onSwitchAccount,
   onLogout,
   loggingOut,
   logoutError,
@@ -264,12 +275,24 @@ export default function AttendanceWorkspace({
 }: {
   studentId: string;
   csrfToken: string;
+  initialConnectivity?: 'online' | 'offline' | 'reauth';
+  hasSavedPassword?: boolean;
+  onSessionRecovered?: (next: { studentId: string; csrfToken: string }) => void;
+  onSwitchAccount?: () => void;
   onLogout: () => void;
   loggingOut: boolean;
   logoutError?: string;
   initialView?: WorkspaceTab;
   initialOutpassSubView?: OutpassSubView;
 }) {
+  const [connectivityMode, setConnectivityMode] = useState<'online' | 'offline' | 'reauth'>(
+    initialConnectivity,
+  );
+  const [reauthOpen, setReauthOpen] = useState(initialConnectivity === 'reauth');
+  const [latestSyncAt, setLatestSyncAt] = useState<number | null>(null);
+  const reauthWaitersRef = useRef<Array<(result: ReauthResult) => void>>([]);
+  const connectivityRef = useRef(connectivityMode);
+  connectivityRef.current = connectivityMode;
   const [showAppDownload, setShowAppDownload] = useState(false);
   useEffect(() => {
     setShowAppDownload(
@@ -1013,6 +1036,107 @@ export default function AttendanceWorkspace({
   }, []);
 
   useEffect(() => {
+    setErpMemoryCacheOwner(studentId);
+  }, [studentId]);
+
+  useEffect(() => {
+    setConnectivityMode(initialConnectivity);
+    if (initialConnectivity === 'reauth') {
+      setReauthOpen(true);
+    }
+  }, [initialConnectivity]);
+
+  useEffect(() => {
+    let active = true;
+    void getLatestModuleSyncAt(studentId).then((ts) => {
+      if (active && ts) setLatestSyncAt(ts);
+    });
+    return () => {
+      active = false;
+    };
+  }, [studentId, display, profileData, paymentsData]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOffline = () => setConnectivityMode('offline');
+    const onOnline = async () => {
+      try {
+        const res = await fetch('/api/erp/session', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const body = (await res.json().catch(() => null)) as
+          | { active?: boolean; studentId?: string; csrfToken?: string }
+          | null;
+        if (body?.active && body.csrfToken) {
+          setConnectivityMode('online');
+          onSessionRecovered?.({
+            studentId: body.studentId || studentId,
+            csrfToken: body.csrfToken,
+          });
+        } else {
+          setConnectivityMode('reauth');
+          setReauthOpen(true);
+        }
+      } catch {
+        setConnectivityMode('offline');
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [studentId, onSessionRecovered]);
+
+  useEffect(() => {
+    return registerReauthHandler(async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setConnectivityMode('offline');
+        return { ok: false, dismissed: true, reason: 'offline' };
+      }
+      setConnectivityMode('reauth');
+      setReauthOpen(true);
+      return new Promise<ReauthResult>((resolve) => {
+        reauthWaitersRef.current.push(resolve);
+      });
+    });
+  }, []);
+
+  const handleQuickVerificationComplete = useCallback(
+    (res: { ok: true; studentId: string; csrfToken: string } | { ok: false; dismissed?: boolean; switchAccount?: boolean; reason?: string }) => {
+      const waiters = reauthWaitersRef.current.splice(0);
+      if (res.ok) {
+        resetReauthCooldown();
+        setReauthOpen(false);
+        setConnectivityMode('online');
+        onSessionRecovered?.({ studentId: res.studentId, csrfToken: res.csrfToken });
+        for (const resolve of waiters) {
+          resolve({ ok: true, csrfToken: res.csrfToken });
+        }
+        setProfileNonce((n) => n + 1);
+      } else if (res.switchAccount) {
+        setReauthOpen(false);
+        for (const resolve of waiters) {
+          resolve({ ok: false, switchAccount: true, reason: res.reason });
+        }
+        clearAccountNotificationState(studentId);
+        (onSwitchAccount || onLogout)();
+      } else {
+        setReauthOpen(false);
+        setConnectivityMode(
+          typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'reauth',
+        );
+        for (const resolve of waiters) {
+          resolve({ ok: false, dismissed: true, reason: res.reason });
+        }
+      }
+    },
+    [onSessionRecovered, onSwitchAccount, onLogout, studentId],
+  );
+
+  useEffect(() => {
     const controller = new AbortController();
     void loadTerms(controller.signal);
     return () => controller.abort();
@@ -1396,6 +1520,32 @@ export default function AttendanceWorkspace({
         />
 
         <main className="at-workspace" ref={workspaceRef}>
+          {connectivityMode !== 'online' && (
+            <div
+              className={
+                'at-connection-banner ' +
+                (connectivityMode === 'offline' ? 'is-offline' : 'is-reauth')
+              }
+              role="status">
+              <div className="at-connection-banner-copy">
+                <strong>
+                  {connectivityMode === 'offline'
+                    ? 'Offline · Viewing saved device data'
+                    : 'Session paused · Quick Verification required to sync'}
+                </strong>
+                {latestSyncAt && <small>Last updated {formatSyncedAgo(latestSyncAt)}</small>}
+              </div>
+              <button
+                type="button"
+                className="at-btn at-btn-outline at-btn-sm"
+                onClick={() => {
+                  resetReauthCooldown();
+                  setReauthOpen(true);
+                }}>
+                {connectivityMode === 'offline' ? 'Reconnect' : 'Verify'}
+              </button>
+            </div>
+          )}
           {cloudFlags.maintenance_mode && maintenanceMessage && (
             <div className="at-maintenance-banner" role="status">
               <strong>Scheduled Maintenance Notice:</strong> {maintenanceMessage}
@@ -1974,6 +2124,15 @@ export default function AttendanceWorkspace({
       </div>
 
       <MobileBottomNavigation active={view} onChange={navigateTo} hiddenTabs={hiddenWorkspaceTabs} />
+
+      <QuickVerificationModal
+        open={reauthOpen}
+        studentId={studentId}
+        displayName={sidebarDisplayName}
+        photoUrl={profilePhotoUrl}
+        hasSavedPassword={hasSavedPassword}
+        onComplete={handleQuickVerificationComplete}
+      />
 
       {registerModal && (
         <AttendanceRegisterModal

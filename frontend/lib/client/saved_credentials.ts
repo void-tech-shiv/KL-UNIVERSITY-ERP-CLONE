@@ -1,9 +1,21 @@
 /**
- * Device-local student identifier storage & session-only credential convenience.
- * Security hardening: plaintext ERP passwords are NEVER retained in persistent localStorage;
- * legacy plaintext entries in localStorage are automatically purged on access, and
- * active session re-auth conveniences stay scoped strictly to browser sessionStorage.
+ * Device-local student identifier storage & encrypted persistent credentials (V9.3).
+ *
+ * Security hardening:
+ * - Plaintext ERP passwords are NEVER persisted in window.localStorage; any legacy
+ *   plaintext localStorage entries are purged on access.
+ * - Persistent "Remember this device" credentials are encrypted via non-extractable
+ *   Web Crypto AES-GCM keys stored in IndexedDB (`offline_vault.ts`).
+ * - Active session re-auth convenience stays scoped to in-tab `sessionStorage` when enabled.
  */
+import {
+  clearEncryptedAccountData,
+  deleteVaultCredentials,
+  readVaultCredentials,
+  writeLastOfflineStudentId,
+  writeVaultCredentials,
+} from './offline_vault_core.mjs';
+
 export type SavedCredentials = {
   studentId: string;
   password: string;
@@ -11,6 +23,7 @@ export type SavedCredentials = {
 
 export const SAVED_CREDENTIALS_KEY = 'attendly.savedCredentials.v1';
 export const REMEMBERED_ID_KEY = 'attendly.rememberedStudentId.v1';
+export const REMEMBER_DEVICE_KEY = 'attendly.rememberDevice.v1';
 
 const STUDENT_ID_RE = /^[0-9]{5,24}$/;
 
@@ -36,6 +49,28 @@ function purgeLegacyLocalStoragePassword() {
   }
 }
 
+export function readRememberDevicePreference(storage?: Pick<Storage, 'getItem'>): boolean {
+  try {
+    const store = storage ?? window.localStorage;
+    return store.getItem(REMEMBER_DEVICE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeRememberDevicePreference(
+  remember: boolean,
+  storage?: Pick<Storage, 'setItem' | 'removeItem'>,
+): void {
+  try {
+    const store = storage ?? window.localStorage;
+    if (remember) store.setItem(REMEMBER_DEVICE_KEY, '1');
+    else store.removeItem(REMEMBER_DEVICE_KEY);
+  } catch {
+    /* Storage may be unavailable. */
+  }
+}
+
 export function readRememberedStudentId(storage?: Pick<Storage, 'getItem'>): string {
   try {
     const store = storage ?? window.localStorage;
@@ -50,8 +85,12 @@ export function saveRememberedStudentId(id: string, storage?: Pick<Storage, 'set
   try {
     const store = storage ?? window.localStorage;
     const trimmed = id.trim();
-    if (STUDENT_ID_RE.test(trimmed)) store.setItem(REMEMBERED_ID_KEY, trimmed);
-    else store.removeItem(REMEMBERED_ID_KEY);
+    if (STUDENT_ID_RE.test(trimmed)) {
+      store.setItem(REMEMBERED_ID_KEY, trimmed);
+      void writeLastOfflineStudentId(trimmed);
+    } else {
+      store.removeItem(REMEMBERED_ID_KEY);
+    }
   } catch {
     /* Storage may be unavailable. */
   }
@@ -102,8 +141,53 @@ export function clearSavedCredentials(
     if (!options.keepStudentId) {
       const idStore = storage ?? window.localStorage;
       idStore.removeItem(REMEMBERED_ID_KEY);
+      idStore.removeItem(REMEMBER_DEVICE_KEY);
     }
   } catch {
     /* Storage may be unavailable. */
+  }
+}
+
+export async function savePersistentCredentials(
+  studentId: string,
+  password: string,
+  rememberDevice: boolean,
+): Promise<SavedCredentials | null> {
+  const trimmedId = studentId.trim();
+  if (!isValidSavedCredentials({ studentId: trimmedId, password })) return null;
+  writeRememberDevicePreference(rememberDevice);
+  const saved = writeSavedCredentials(trimmedId, password);
+  if (rememberDevice) {
+    await writeVaultCredentials(trimmedId, password, true);
+  } else {
+    await deleteVaultCredentials(false);
+    await writeLastOfflineStudentId(trimmedId);
+  }
+  return saved;
+}
+
+export async function loadPersistentCredentials(): Promise<SavedCredentials | null> {
+  purgeLegacyLocalStoragePassword();
+  const inTab = readSavedCredentials();
+  if (inTab) return inTab;
+  const vault = await readVaultCredentials();
+  if (!vault || !vault.rememberDevice) return null;
+  if (!isValidSavedCredentials({ studentId: vault.studentId, password: vault.password })) {
+    return null;
+  }
+  writeRememberDevicePreference(true);
+  writeSavedCredentials(vault.studentId, vault.password);
+  return { studentId: vault.studentId, password: vault.password };
+}
+
+export async function clearPersistentCredentials(
+  options: { keepStudentId?: boolean; clearOfflineData?: boolean; studentId?: string } = {},
+): Promise<void> {
+  clearSavedCredentials({ keepStudentId: options.keepStudentId });
+  await deleteVaultCredentials(!options.keepStudentId);
+  if (options.clearOfflineData) {
+    await clearEncryptedAccountData(options.studentId, {
+      rotateDeviceKey: !options.keepStudentId,
+    });
   }
 }

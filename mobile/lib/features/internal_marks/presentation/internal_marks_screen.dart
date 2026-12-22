@@ -97,33 +97,6 @@ class _InternalMarksScreenState extends ConsumerState<InternalMarksScreen>
                       onRefresh: () => ctrl.load(forceRefresh: true),
                     ),
                   ),
-                AttendlyCard(
-                  color: c.warningSoft,
-                  borderColor: c.warning.withValues(alpha: 0.45),
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      StatusPill(
-                        label: 'BETA',
-                        backgroundColor: c.warning,
-                        foregroundColor: Colors.white,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Evaluation components are available. Live numerical marks integration is currently under development.',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: c.textPrimary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
                 if (state.terms != null)
                   AttendlyCard(
                     padding: const EdgeInsets.all(12),

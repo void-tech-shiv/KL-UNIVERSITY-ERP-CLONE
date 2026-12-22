@@ -36,7 +36,6 @@ const List<WorkspaceTabMeta> kWorkspaceTabs = [
     id: 'internals',
     label: 'Internal Marks',
     group: WorkspaceGroup.main,
-    badge: 'BETA',
   ),
   WorkspaceTabMeta(id: 'handouts', label: 'Course Handouts', group: WorkspaceGroup.main),
   WorkspaceTabMeta(id: 'cgpa', label: 'CGPA', group: WorkspaceGroup.main),

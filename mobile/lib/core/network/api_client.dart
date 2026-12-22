@@ -146,15 +146,20 @@ class AttendlyApiClient {
   Future<Map<String, dynamic>> getJson(
     String path, {
     Map<String, dynamic>? queryParameters,
+    Map<String, String>? headers,
     CancelToken? cancelToken,
     int maxRetries = AppConfig.maxNetworkRetries,
   }) async {
+    final mergedHeaders = {
+      ..._csrfHeaderMap(),
+      ...?headers,
+    };
     final response = await _requestWithRetry(
       () => _dio.get<dynamic>(
         path,
         queryParameters: queryParameters,
         cancelToken: cancelToken,
-        options: Options(headers: _csrfHeaderMap()),
+        options: Options(headers: mergedHeaders),
       ),
       cancelToken: cancelToken,
       maxRetries: maxRetries,

@@ -83,7 +83,6 @@ const NAV_METADATA: Record<
     hint: 'Course internals & components',
     group: 'MAIN',
     icon: ClipboardList,
-    badge: 'BETA',
   },
   handouts: {
     label: 'Course Handouts',

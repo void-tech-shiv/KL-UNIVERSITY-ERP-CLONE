@@ -64,33 +64,29 @@ class CachedErpLoader {
       }
     }
 
-    // 2. If explicitly in Offline Mode, read eligible Drift snapshot only (never financial).
-    if (session.isOfflineMode) {
-      if (!module.persistable) {
-        throw const ApiException(
-          kind: ApiErrorKind.networkDnsOrOffline,
-          code: 'OFFLINE_FINANCIAL_RESTRICTED',
-          message:
-              'Financial and session-only modules require an active connection for security.',
-        );
+    // 2. Offline or session-paused mode: serve encrypted Drift cache immediately without redirecting.
+    if (session.isOfflineMode || session.isReauthRequired) {
+      if (module.persistable && prefs.offlineModeEnabled) {
+        final stored = await db.readAcademicRecord(studentId, cacheKey);
+        if (stored != null) {
+          final parsed = parse(stored.payload);
+          cache.put<T>(studentId, cacheKey, parsed,
+              fromOfflineCache: true, syncedAtMs: stored.syncedAtMs);
+          return SyncedData<T>(
+            value: parsed,
+            syncedAtMs: stored.syncedAtMs,
+            isFromOfflineCache: true,
+            isStale: true,
+          );
+        }
       }
-      final stored = await db.readAcademicRecord(studentId, cacheKey);
-      if (stored == null) {
+      if (session.isOfflineMode) {
         throw const ApiException(
           kind: ApiErrorKind.networkDnsOrOffline,
           code: 'NO_OFFLINE_SNAPSHOT',
-          message: 'No offline snapshot saved for this section yet. Sync online once first.',
+          message: 'No cached snapshot saved for this section yet. Sync online once first.',
         );
       }
-      final parsed = parse(stored.payload);
-      cache.put<T>(studentId, cacheKey, parsed,
-          fromOfflineCache: true, syncedAtMs: stored.syncedAtMs);
-      return SyncedData<T>(
-        value: parsed,
-        syncedAtMs: stored.syncedAtMs,
-        isFromOfflineCache: true,
-        isStale: true,
-      );
     }
 
     // 3. Deduplicated live network fetch (bypass prior in-flight if explicitly force-refreshing)
@@ -124,11 +120,26 @@ class CachedErpLoader {
       }, bypassExisting: forceRefresh);
     } on ApiException catch (e) {
       if (e.triggersLogout) {
-        await _ref.read(authControllerProvider.notifier).handleSessionExpired(e.message);
+        // Trigger single Quick Verification flow while still preserving valid cached snapshot if available.
+        unawaited(_ref.read(authControllerProvider.notifier).handleSessionExpired(e.message));
+        if (module.persistable && prefs.offlineModeEnabled) {
+          final stored = await db.readAcademicRecord(studentId, cacheKey);
+          if (stored != null) {
+            final parsed = parse(stored.payload);
+            cache.put<T>(studentId, cacheKey, parsed,
+                fromOfflineCache: true, syncedAtMs: stored.syncedAtMs);
+            return SyncedData<T>(
+              value: parsed,
+              syncedAtMs: stored.syncedAtMs,
+              isFromOfflineCache: true,
+              isStale: true,
+            );
+          }
+        }
         rethrow;
       }
-      // Graceful offline fallback on connectivity/timeout/5xx for eligible non-financial records
-      if (module.persistable && prefs.offlineModeEnabled && (e.isConnectivityIssue || (e.statusCode ?? 0) >= 500)) {
+      // Graceful offline fallback on connectivity/timeout/5xx for eligible cached records
+      if (module.persistable && prefs.offlineModeEnabled && (e.isConnectivityIssue || (e.statusCode ?? 0) >= 500 || e.kind == ApiErrorKind.rateLimited)) {
         final stored = await db.readAcademicRecord(studentId, cacheKey);
         if (stored != null) {
           final parsed = parse(stored.payload);

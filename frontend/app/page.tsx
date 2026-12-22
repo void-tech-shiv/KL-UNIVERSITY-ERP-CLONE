@@ -9,10 +9,23 @@ import {
 import { useTheme } from '../components/ThemeProvider';
 import { onSessionExpiry } from '../lib/client/sessionExpiry';
 import { clearProfileSessionMemory } from '../lib/client/profile_api';
-import { setErpMemoryCacheOwner } from '../lib/client/erp_memory_cache';
+import { clearErpMemoryCache, setErpMemoryCacheOwner } from '../lib/client/erp_memory_cache';
 import {
-  clearSavedCredentials, readRememberedStudentId, readSavedCredentials,
-  saveRememberedStudentId, writeSavedCredentials, type SavedCredentials,
+  clearEncryptedAccountData,
+  countEncryptedModules,
+  readLastOfflineStudentId,
+} from '../lib/client/offline_vault';
+import {
+  clearPersistentCredentials,
+  clearSavedCredentials,
+  loadPersistentCredentials,
+  readRememberDevicePreference,
+  readRememberedStudentId,
+  readSavedCredentials,
+  savePersistentCredentials,
+  saveRememberedStudentId,
+  writeSavedCredentials,
+  type SavedCredentials,
 } from '../lib/client/saved_credentials';
 
 const AttendanceWorkspace = dynamic(() => import('../screens/AttendanceWorkspace'), {
@@ -26,7 +39,14 @@ const AttendanceWorkspace = dynamic(() => import('../screens/AttendanceWorkspace
   ),
 });
 
-type Stage = 'checking' | 'unavailable' | 'initial' | 'challenge' | 'authenticated';
+type Stage =
+  | 'checking'
+  | 'unavailable'
+  | 'initial'
+  | 'challenge'
+  | 'authenticated'
+  | 'cached_offline'
+  | 'cached_reauth';
 
 type ApiErrorDetails = {
   code?: string;
@@ -115,7 +135,7 @@ export default function Home() {
   const [studentId, setStudentId] = useState('');
   const [savedCreds, setSavedCreds] = useState<SavedCredentials | null>(null);
   const [forceCredentialForm, setForceCredentialForm] = useState(false);
-  const [rememberDevice, setRememberDevice] = useState(true);
+  const [rememberDevice, setRememberDevice] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [captcha, setCaptcha] = useState('');
   const [captchaImage, setCaptchaImage] = useState('');
@@ -136,38 +156,73 @@ export default function Home() {
     );
     const creds = readSavedCredentials();
     const savedId = creds?.studentId || readRememberedStudentId();
+    const rememberPref = readRememberDevicePreference();
     if (creds) {
       setSavedCreds(creds);
       setStudentId(creds.studentId);
       setRememberDevice(true);
     } else if (savedId) {
       setStudentId(savedId);
-      setRememberDevice(true);
+      setRememberDevice(rememberPref);
     }
-    void api<SessionResult>('/api/erp/session')
-      .then((session) => {
+
+    async function bootstrapSession() {
+      const vaultCreds = await loadPersistentCredentials().catch(() => null);
+      if (!active) return;
+      const effectiveCreds = vaultCreds || creds;
+      if (effectiveCreds) {
+        setSavedCreds(effectiveCreds);
+        setStudentId(effectiveCreds.studentId);
+        setRememberDevice(true);
+      }
+
+      const lastVaultId = await readLastOfflineStudentId().catch(() => '');
+      const candidateId = effectiveCreds?.studentId || lastVaultId || savedId;
+      const cachedModuleCount = candidateId
+        ? await countEncryptedModules(candidateId).catch(() => 0)
+        : 0;
+      const { readERP } = await import('../lib/client/erp_cache');
+      const legacyAttendance = candidateId ? await readERP(candidateId).catch(() => null) : null;
+      const hasOfflineData = cachedModuleCount > 0 || legacyAttendance !== null;
+      const isBrowserOffline =
+        typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' && !navigator.onLine;
+
+      try {
+        const session = await api<SessionResult>('/api/erp/session');
         if (!active) return;
         if (session.active && session.studentId && session.csrfToken) {
           setErpMemoryCacheOwner(session.studentId);
           setStudentId(session.studentId);
           setCsrf(session.csrfToken);
           setStage('authenticated');
-        } else if (creds || savedId) {
+        } else if (candidateId && hasOfflineData) {
+          setErpMemoryCacheOwner(candidateId);
+          setStudentId(candidateId);
+          setStage(isBrowserOffline ? 'cached_offline' : 'cached_reauth');
+        } else if (effectiveCreds || savedId) {
           void import('../screens/AttendanceWorkspace');
           void startChallenge();
         } else {
           setStage('initial');
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         if (!active) return;
         const isPrivatePreviewGate =
           err instanceof ApiError &&
           err.status === 503 &&
           err.message === 'Private ERP testing is unavailable';
+        if (!isPrivatePreviewGate && candidateId && hasOfflineData) {
+          setErpMemoryCacheOwner(candidateId);
+          setStudentId(candidateId);
+          setStage('cached_offline');
+          return;
+        }
         setStage(isPrivatePreviewGate ? 'unavailable' : 'initial');
         setError(err instanceof Error ? err.message : 'Could not check your session.');
-      });
+      }
+    }
+
+    void bootstrapSession();
     return () => {
       active = false;
     };
@@ -316,9 +371,10 @@ export default function Home() {
         setSavedCreds(savedCreds);
       } else if (rememberDevice) {
         const stored = writeSavedCredentials(result.studentId, password);
+        await savePersistentCredentials(result.studentId, password, true);
         setSavedCreds(stored);
       } else {
-        clearSavedCredentials();
+        await clearPersistentCredentials({ keepStudentId: true, studentId: result.studentId });
         setSavedCreds(null);
       }
       setForceCredentialForm(false);
@@ -343,6 +399,7 @@ export default function Home() {
       }
       if (err instanceof ApiError && err.code === 'CREDENTIALS_REJECTED') {
         clearSavedCredentials({ keepStudentId: Boolean(submittedId) });
+        await clearPersistentCredentials({ keepStudentId: Boolean(submittedId), studentId: submittedId });
         setSavedCreds(null);
         setStudentId(submittedId);
         setRememberDevice(true);
@@ -378,33 +435,43 @@ export default function Home() {
     setErrorCode('');
   }
 
-  async function logout() {
+  async function logout(isSwitchAccount = false) {
     setBusy(true);
     setError('');
+    const currentId = studentId;
     try {
-      await api('/api/erp/logout', {
-        method: 'POST',
-        headers: { 'X-Attendly-CSRF': csrf },
-      });
-      // Import only after successful logout to avoid storing any ERP tokens in the browser.
+      if (csrf) {
+        await api('/api/erp/logout', {
+          method: 'POST',
+          headers: { 'X-Attendly-CSRF': csrf },
+        }).catch(() => {});
+      }
       const { clearERP } = await import('../lib/client/erp_cache');
       await clearERP().catch(() => {});
+      await clearEncryptedAccountData(currentId, { rotateDeviceKey: true }).catch(() => {});
+      await clearPersistentCredentials({
+        keepStudentId: false,
+        clearOfflineData: true,
+        studentId: currentId,
+      }).catch(() => {});
+      clearErpMemoryCache();
       const { clearAccountNotificationState } = await import('../lib/client/use_notifications');
-      clearAccountNotificationState(studentId);
+      clearAccountNotificationState(currentId);
       clearProfileSessionMemory();
       (window as unknown as { __attendlyNativeHost?: { onSessionCleared?: () => void } })
         .__attendlyNativeHost?.onSessionCleared?.();
-      const creds = readSavedCredentials();
-      const savedId = creds?.studentId || readRememberedStudentId();
-      setSavedCreds(creds);
-      setStudentId(creds ? creds.studentId : savedId);
-      setRememberDevice(Boolean(creds || savedId || true));
+      setSavedCreds(null);
+      setStudentId('');
+      setRememberDevice(false);
       setForceCredentialForm(false);
       setCaptcha('');
       setCaptchaImage('');
       setCsrf('');
       setStage('initial');
       setConsent(false);
+      if (isSwitchAccount) {
+        setError('');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not sign out. Please retry.');
     } finally {
@@ -412,9 +479,36 @@ export default function Home() {
     }
   }
 
-  if (stage === 'authenticated' && csrf && studentId) {
-    return <AttendanceWorkspace studentId={studentId} csrfToken={csrf}
-      onLogout={() => void logout()} loggingOut={busy} logoutError={error}/>;
+  if (
+    (stage === 'authenticated' && csrf && studentId) ||
+    ((stage === 'cached_offline' || stage === 'cached_reauth') && studentId)
+  ) {
+    const initialConnectivity =
+      stage === 'cached_offline'
+        ? 'offline'
+        : stage === 'cached_reauth'
+          ? 'reauth'
+          : 'online';
+    return (
+      <AttendanceWorkspace
+        studentId={studentId}
+        csrfToken={csrf}
+        initialConnectivity={initialConnectivity}
+        hasSavedPassword={Boolean(savedCreds && savedCreds.studentId === studentId)}
+        onSessionRecovered={({ studentId: nextId, csrfToken: nextCsrf }) => {
+          setStudentId(nextId);
+          setCsrf(nextCsrf);
+          setStage('authenticated');
+          void loadPersistentCredentials().then((creds) => {
+            if (creds) setSavedCreds(creds);
+          });
+        }}
+        onLogout={() => void logout(false)}
+        onSwitchAccount={() => void logout(true)}
+        loggingOut={busy}
+        logoutError={error}
+      />
+    );
   }
 
   return (
@@ -744,8 +838,8 @@ export default function Home() {
                       }}
                     />
                     <span>
-                      Keep my Student ID and password in localStorage on this device so future
-                      logins only prompt for CAPTCHA.
+                      Remember this device (store credentials encrypted in this browser for
+                      CAPTCHA-only renewal).
                     </span>
                   </label>
                   <label className="at-consent">
@@ -802,8 +896,8 @@ export default function Home() {
               <div className="at-login-security">
                 <ShieldCheck size={16} />
                 <span>
-                  When enabled, credentials stay only in this browser&apos;s localStorage until
-                  rejected or forgotten.
+                  When opted in, credentials stay encrypted locally via Web Crypto and clear on
+                  logout or rejection.
                 </span>
               </div>
             </div>

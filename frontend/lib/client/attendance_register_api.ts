@@ -1,6 +1,11 @@
 'use client';
 
 import type { Part } from '../calculator';
+import {
+  hasWebVaultSupport,
+  readEncryptedModule,
+  writeEncryptedModule,
+} from './offline_vault_core.mjs';
 import { dashboardFetch } from './sessionExpiry';
 
 export type RegisterRecordStatus = 'present' | 'absent' | 'unknown';
@@ -112,7 +117,25 @@ export async function fetchAttendanceRegisterDetail(input: {
     }
   }
 
+  const vaultKey = `reg:${key}`;
+  const vaultEnabled = Boolean(input.studentId.trim() && hasWebVaultSupport());
+
   const reqPromise = (async () => {
+    if (!input.forceRefresh && vaultEnabled) {
+      const persisted = await readEncryptedModule<AttendanceRegisterDetail>(
+        input.studentId,
+        vaultKey,
+      );
+      if (persisted?.payload) {
+        pruneCache();
+        clientCache.set(key, {
+          data: persisted.payload,
+          expiresAt: Date.now() + CACHE_TTL_MS,
+        });
+        return persisted.payload;
+      }
+    }
+
     let res: Response;
     try {
       res = await dashboardFetch(
@@ -140,6 +163,13 @@ export async function fetchAttendanceRegisterDetail(input: {
       );
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') throw err;
+      if (vaultEnabled) {
+        const persisted = await readEncryptedModule<AttendanceRegisterDetail>(
+          input.studentId,
+          vaultKey,
+        );
+        if (persisted?.payload) return persisted.payload;
+      }
       throw new AttendanceRegisterClientError(
         'Network error while fetching detailed attendance register.',
         0,
@@ -152,6 +182,13 @@ export async function fetchAttendanceRegisterDetail(input: {
       | null;
 
     if (!res.ok || !json?.success || !json.data) {
+      if (vaultEnabled) {
+        const persisted = await readEncryptedModule<AttendanceRegisterDetail>(
+          input.studentId,
+          vaultKey,
+        );
+        if (persisted?.payload) return persisted.payload;
+      }
       throw new AttendanceRegisterClientError(
         json?.error || 'Could not load detailed attendance register.',
         res.status,
@@ -164,6 +201,9 @@ export async function fetchAttendanceRegisterDetail(input: {
       data: json.data,
       expiresAt: Date.now() + CACHE_TTL_MS,
     });
+    if (vaultEnabled) {
+      void writeEncryptedModule(input.studentId, vaultKey, json.data);
+    }
     return json.data;
   })();
 

@@ -15,9 +15,9 @@ test('new homepage contains real ERP login, not a demo or sample data', () => {
   assert.match(home,/result\.verified !== true/);
   assert.doesNotMatch(home,/DEMO|DEMO MODE|startDemo|mock records|sample subjects/i);
 });
-test('authenticated attendance UI is accessible only after verified ERP session', () => {
+test('authenticated attendance UI is accessible only after verified ERP session or saved device cache', () => {
   assert.match(home,/stage === 'authenticated' && csrf && studentId/);
-  assert.match(home,/<AttendanceWorkspace studentId=\{studentId\} csrfToken=\{csrf\}/);
+  assert.match(home,/<AttendanceWorkspace[\s\S]{0,120}studentId=\{studentId\}[\s\S]{0,120}csrfToken=\{csrf\}/);
   assert.doesNotMatch(home,/api\/erp\/terms|api\/erp\/attendance/);
 });
 test('login route retains its strict authenticated dashboard verification', () => {

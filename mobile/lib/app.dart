@@ -20,7 +20,10 @@ class _KLAttendlyAppState extends ConsumerState<KLAttendlyApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    Future.microtask(() => ref.read(authControllerProvider.notifier).initialize());
+    Future.microtask(() {
+      ref.read(authControllerProvider.notifier).initialize();
+      ref.read(updateControllerProvider.notifier).checkOnStartupOnce();
+    });
   }
 
   @override
@@ -33,9 +36,7 @@ class _KLAttendlyAppState extends ConsumerState<KLAttendlyApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.read(academicSessionProvider.notifier).recalculate();
-      if (ref.read(authControllerProvider).isAuthenticated) {
-        ref.read(updateControllerProvider.notifier).checkOnStartupOnce();
-      }
+      ref.read(updateControllerProvider.notifier).checkOnStartupOnce();
     }
   }
 

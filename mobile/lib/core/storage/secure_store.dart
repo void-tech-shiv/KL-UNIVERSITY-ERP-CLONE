@@ -149,6 +149,9 @@ class SecureStore {
 
   static const _rememberedIdKey = 'attendly.rememberedStudentId.v1';
   static const _rememberLoginKey = 'attendly.rememberLogin.v1';
+  static const _rememberDeviceKey = 'attendly.rememberDevice.v1';
+  static const _savedPasswordPrefix = 'attendly.savedPassword.v1.';
+  static const _dismissedUpdateVersionKey = 'attendly.dismissedUpdateVersion.v1';
   static const _lastOfflineIdKey = 'attendly.lastOfflineStudentId.v1';
   static const _offlineCipherKeyKey = 'attendly.offlineCipherKey.v1';
   static const _prefsPrefix = 'attendly.prefs.v2.';
@@ -327,6 +330,76 @@ class SecureStore {
     await _backend.delete(_lastOfflineIdKey);
     if (studentId.isNotEmpty) {
       await _backend.delete('$_cloudVersionPrefix$studentId');
+      await _backend.delete('$_savedPasswordPrefix$studentId');
     }
+  }
+
+  Future<bool> readRememberDevice() async {
+    try {
+      final raw = (await _backend.read(_rememberDeviceKey) ?? '').trim().toLowerCase();
+      if (raw == 'true' || raw == '1') return true;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> saveRememberDevice(bool enabled) async {
+    await _backend.write(_rememberDeviceKey, enabled ? 'true' : 'false');
+    if (!enabled) {
+      final remembered = await readRememberedStudentId();
+      if (remembered.isNotEmpty) {
+        await deleteSavedPassword(remembered);
+      }
+    }
+  }
+
+  Future<void> saveSavedPassword(String studentId, String password) async {
+    final trimmedId = studentId.trim();
+    if (!_studentIdRe.hasMatch(trimmedId) || password.isEmpty || password.length > 256) {
+      return;
+    }
+    await _backend.write('$_savedPasswordPrefix$trimmedId', password);
+  }
+
+  Future<String?> readSavedPassword(String studentId) async {
+    final trimmedId = studentId.trim();
+    if (!_studentIdRe.hasMatch(trimmedId)) return null;
+    try {
+      final raw = await _backend.read('$_savedPasswordPrefix$trimmedId');
+      if (raw == null || raw.isEmpty) return null;
+      return raw;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> deleteSavedPassword(String studentId) async {
+    final trimmedId = studentId.trim();
+    if (trimmedId.isEmpty) return;
+    await _backend.delete('$_savedPasswordPrefix$trimmedId');
+  }
+
+  Future<bool> hasSavedCredentials(String studentId) async {
+    final pwd = await readSavedPassword(studentId);
+    return pwd != null && pwd.isNotEmpty;
+  }
+
+  Future<int?> readDismissedUpdateVersionCode() async {
+    try {
+      final raw = (await _backend.read(_dismissedUpdateVersionKey) ?? '').trim();
+      final parsed = int.tryParse(raw);
+      return parsed != null && parsed > 0 ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveDismissedUpdateVersionCode(int? versionCode) async {
+    if (versionCode == null || versionCode <= 0) {
+      await _backend.delete(_dismissedUpdateVersionKey);
+      return;
+    }
+    await _backend.write(_dismissedUpdateVersionKey, '$versionCode');
   }
 }

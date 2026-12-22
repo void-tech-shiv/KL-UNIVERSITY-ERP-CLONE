@@ -1,15 +1,96 @@
 // Subscribe for the lifetime of the authenticated dashboard only.
 let current: (() => void) | undefined;
 
+export type ReauthResult =
+  | { ok: true; csrfToken: string }
+  | { ok: false; dismissed?: boolean; switchAccount?: boolean; reason?: string };
+
+export type ReauthRequestContext = {
+  path: string;
+  method: string;
+  code?: string;
+};
+
+export type ReauthHandler = (context: ReauthRequestContext) => Promise<ReauthResult>;
+
+let activeReauthHandler: ReauthHandler | undefined;
+let inFlightReauth: Promise<ReauthResult> | null = null;
+let lastReauthDismissedAt = 0;
+const REAUTH_DISMISS_COOLDOWN_MS = 90_000;
+
 export function onSessionExpiry(callback: () => void) {
   current = callback;
-  return () => { if (current === callback) current = undefined; };
+  return () => {
+    if (current === callback) current = undefined;
+  };
+}
+
+export function registerReauthHandler(handler: ReauthHandler) {
+  activeReauthHandler = handler;
+  return () => {
+    if (activeReauthHandler === handler) {
+      activeReauthHandler = undefined;
+    }
+  };
+}
+
+export function resetReauthCooldown() {
+  lastReauthDismissedAt = 0;
+}
+
+export function isNonReplayableWritePath(path: string, method = 'GET'): boolean {
+  const upperMethod = method.toUpperCase();
+  if (upperMethod === 'GET' || upperMethod === 'HEAD' || upperMethod === 'OPTIONS') {
+    return false;
+  }
+  const lowerPath = path.toLowerCase();
+  return (
+    lowerPath.includes('/api/erp/payments') ||
+    lowerPath.includes('/api/erp/outpass') ||
+    lowerPath.includes('/api/admin') ||
+    lowerPath.includes('submit') ||
+    lowerPath.includes('payment') ||
+    lowerPath.includes('receipt') ||
+    lowerPath.includes('order')
+  );
+}
+
+export async function requestSharedReauth(
+  context: ReauthRequestContext,
+  options: { forceModal?: boolean } = {},
+): Promise<ReauthResult> {
+  if (!activeReauthHandler) {
+    return { ok: false, reason: 'no_reauth_handler' };
+  }
+  if (
+    !options.forceModal &&
+    lastReauthDismissedAt > 0 &&
+    Date.now() - lastReauthDismissedAt < REAUTH_DISMISS_COOLDOWN_MS
+  ) {
+    return { ok: false, dismissed: true, reason: 'dismiss_cooldown' };
+  }
+  if (!inFlightReauth) {
+    inFlightReauth = (async () => {
+      try {
+        const result = await activeReauthHandler!(context);
+        if (result.ok) {
+          lastReauthDismissedAt = 0;
+        } else if (result.dismissed) {
+          lastReauthDismissedAt = Date.now();
+        }
+        return result;
+      } finally {
+        inFlightReauth = null;
+      }
+    })();
+  }
+  return inFlightReauth;
 }
 
 export type DashboardFetchOptions = {
   /**
-   * When true, verify against `/api/erp/session` before kicking the user back to login on HTTP 401.
-   * Prevents transient or feature-specific 401s (or network failures checking session) from logging out.
+   * When true, verify against `/api/erp/session` before requesting reauthentication on HTTP 401.
+   * Prevents transient or feature-specific 401s (or network failures checking session) from triggering reauth.
    */
   confirmSessionOn401?: boolean;
 };
@@ -28,21 +109,45 @@ async function isApplicationSessionConfirmedExpired(): Promise<boolean> {
   }
 }
 
+function withUpdatedCsrfHeader(init: RequestInit, csrfToken: string): RequestInit {
+  if (!csrfToken || !init.headers) return init;
+  const headers = new Headers(init.headers);
+  if (headers.has('X-Attendly-CSRF')) {
+    headers.set('X-Attendly-CSRF', csrfToken);
+  }
+  return { ...init, headers };
+}
+
 export async function dashboardFetch(
   path: string,
   init: RequestInit,
   options?: DashboardFetchOptions,
 ) {
   const owner = current;
+  const reauthHandler = activeReauthHandler;
   const response = await fetch(path, init);
-  if (response.status === 401 && owner && owner === current && !init.signal?.aborted) {
+  if (response.status === 401 && !init.signal?.aborted) {
     if (options?.confirmSessionOn401) {
       const confirmedExpired = await isApplicationSessionConfirmedExpired();
       if (!confirmedExpired) {
         return response;
       }
     }
-    if (owner === current && !init.signal?.aborted) {
+
+    if (reauthHandler && reauthHandler === activeReauthHandler) {
+      const method = (init.method || 'GET').toUpperCase();
+      const result = await requestSharedReauth({ path, method });
+      if (result.ok && !init.signal?.aborted) {
+        if (isNonReplayableWritePath(path, method)) {
+          // Never auto-replay payment or state-changing writes after session recovery.
+          return response;
+        }
+        return await fetch(path, withUpdatedCsrfHeader(init, result.csrfToken));
+      }
+      return response;
+    }
+
+    if (owner && owner === current && !init.signal?.aborted) {
       current = undefined;
       owner();
     }

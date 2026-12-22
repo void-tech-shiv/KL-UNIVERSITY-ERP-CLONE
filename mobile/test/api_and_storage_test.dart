@@ -3,18 +3,22 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:drift/drift.dart' show Variable;
+import 'package:drift/drift.dart' show Variable, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:klattendly/core/config/app_config.dart';
 import 'package:klattendly/core/domain/ist_clock.dart';
 import 'package:klattendly/core/network/api_client.dart';
 import 'package:klattendly/core/network/session_cache.dart';
+import 'package:klattendly/core/providers/core_providers.dart';
 import 'package:klattendly/core/storage/app_database.dart';
+import 'package:klattendly/core/storage/biometric_gate.dart';
 import 'package:klattendly/core/storage/encrypted_cookie_storage.dart';
 import 'package:klattendly/core/storage/offline_cipher.dart';
 import 'package:klattendly/core/storage/secure_store.dart';
 import 'package:klattendly/features/auth/domain/auth_models.dart';
+import 'package:klattendly/features/auth/presentation/auth_controller.dart';
 
 class _FakeHttpAdapter implements HttpClientAdapter {
   _FakeHttpAdapter(this.handler);
@@ -169,28 +173,29 @@ void main() {
       expect(readBack!.syncedAtMs, 123456);
       expect((readBack.payload['courses'] as List).first['name'], 'SecretCourseName');
 
-      // Financial records must NEVER persist to SQLite (even via prefixed/variant keys)
+      // Secret keys (receipts, CSRF, payment secrets) must NEVER persist to SQLite,
+      // while sanitized fee summaries ARE allowed offline without tokens
       await db.upsertAcademicRecord(
         studentId: '2400030199',
-        moduleKey: 'payments',
-        payload: {'amount': 50000},
+        moduleKey: 'payment_secret',
+        payload: {'secret': 'xyz'},
         syncedAtMs: 123456,
       );
       await db.upsertAcademicRecord(
         studentId: '2400030199',
-        moduleKey: 'payments:history',
-        payload: {'amount': 50000},
+        moduleKey: 'payments:receipt',
+        payload: {'receipt': 'xyz'},
         syncedAtMs: 123456,
       );
       await db.upsertAcademicRecord(
         studentId: '2400030199',
-        moduleKey: 'payments:fee-structure',
-        payload: {'due': 10000},
+        moduleKey: 'csrf_token',
+        payload: {'csrf': '123'},
         syncedAtMs: 123456,
       );
-      expect(await db.readAcademicRecord('2400030199', 'payments'), isNull);
-      expect(await db.readAcademicRecord('2400030199', 'payments:history'), isNull);
-      expect(await db.readAcademicRecord('2400030199', 'payments:fee-structure'), isNull);
+      expect(await db.readAcademicRecord('2400030199', 'payment_secret'), isNull);
+      expect(await db.readAcademicRecord('2400030199', 'payments:receipt'), isNull);
+      expect(await db.readAcademicRecord('2400030199', 'csrf_token'), isNull);
 
       await db.insertNotification(const StoredNotificationItem(
         id: 'n1',
@@ -374,5 +379,150 @@ void main() {
       expect(res['ok'], true);
       expect(attempts, 2);
     });
+
+    test('V9.3 SecureStore persists opt-in password & dismissed versionCode, and AppDatabase sanitizes tokens while persisting summaries', () async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final backend = InMemorySecureStorageBackend();
+      final store = SecureStore(backend: backend);
+      final cipher = OfflineCipher(store);
+      final db = AppDatabase(NativeDatabase.memory(), cipher);
+      addTearDown(() => db.close());
+
+      await store.saveRememberDevice(true);
+      await store.saveRememberedStudentId('2400030199');
+      await store.saveSavedPassword('2400030199', 'MyPass@99');
+      await store.saveDismissedUpdateVersionCode(2019);
+
+      expect(await store.readRememberDevice(), true);
+      expect(await store.hasSavedCredentials('2400030199'), true);
+      expect(await store.readSavedPassword('2400030199'), 'MyPass@99');
+      expect(await store.readSavedPassword('2400039999'), isNull);
+      expect(await store.readDismissedUpdateVersionCode(), 2019);
+
+      // Persist fee payment snapshot — tokens & URLs stripped, summary kept encrypted in DB
+      await db.upsertAcademicRecord(
+        studentId: '2400030199',
+        moduleKey: 'feePayments',
+        syncedAtMs: 1735000000000,
+        payload: {
+          'source': 'erp',
+          'csrfToken': 'secret-csrf',
+          'records': [
+            {
+              'orderNumber': 'ORD-42',
+              'amount': 50000,
+              'actions': {
+                'detailsToken': 'tok-det',
+                'statusToken': 'tok-stat',
+                'receiptToken': 'tok-rcpt',
+                'receiptHref': 'https://newerp.kluniversity.in/receipt',
+              },
+            },
+          ],
+        },
+      );
+      final snap = await db.readAcademicRecord('2400030199', 'feePayments');
+      expect(snap, isNotNull);
+      final parsed = snap!.payload;
+      expect(parsed.containsKey('csrfToken'), false);
+      final rec = (parsed['records'] as List).first as Map<String, dynamic>;
+      expect(rec['orderNumber'], 'ORD-42');
+      final actions = rec['actions'] as Map<String, dynamic>;
+      expect(actions.containsKey('detailsToken'), false);
+      expect(actions.containsKey('statusToken'), false);
+      expect(actions.containsKey('receiptToken'), false);
+      expect(actions.containsKey('receiptHref'), false);
+
+      await store.clearAccountSessionState('2400030199');
+      expect(await store.readSavedPassword('2400030199'), isNull);
+      expect(await store.hasSavedCredentials('2400030199'), false);
+    });
+
+    test('V9.3 AuthController opens cached workspace on expired session, coalesces Quick Verification, and clears all on logout', () async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final store = SecureStore(backend: InMemorySecureStorageBackend());
+      final cipher = OfflineCipher(store);
+      final db = AppDatabase(NativeDatabase.memory(), cipher);
+      addTearDown(() => db.close());
+
+      await store.saveRememberDevice(true);
+      await store.saveRememberedStudentId('2400030199');
+      await store.saveLastOfflineStudentId('2400030199');
+      await store.saveSavedPassword('2400030199', 'Saved@123');
+      await db.upsertAcademicRecord(
+        studentId: '2400030199',
+        moduleKey: 'overview',
+        syncedAtMs: 1735000000000,
+        payload: {'overallPercent': 84.2},
+      );
+
+      final adapter = _FakeHttpAdapter((opts) async {
+        if (opts.path == '/api/erp/session') {
+          return ResponseBody.fromString(
+            jsonEncode({'active': false}),
+            200,
+            headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+          );
+        }
+        if (opts.path == '/api/erp/login') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'ok': true,
+              'verified': true,
+              'stage': 'login-only',
+              'studentId': '2400030199',
+              'csrfToken': 'fresh-csrf-1',
+            }),
+            200,
+            headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+          );
+        }
+        return ResponseBody.fromString(jsonEncode({'ok': true}), 200);
+      });
+      final api = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: adapter);
+      final container = ProviderContainer(
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          appDatabaseProvider.overrideWithValue(db),
+          secureStoreProvider.overrideWithValue(store),
+          biometricGateProvider.overrideWithValue(_PassBiometricGate()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(authControllerProvider.notifier);
+      await controller.initialize();
+      var auth = container.read(authControllerProvider);
+      expect(auth.canEnterWorkspace, true);
+      expect(auth.isReauthRequired, true);
+      expect(auth.hasSavedPassword, true);
+
+      // Coalesce concurrent handleSessionExpired calls into one dialog sequence
+      final f1 = controller.handleSessionExpired('Expired 1');
+      final f2 = controller.handleSessionExpired('Expired 2');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      auth = container.read(authControllerProvider);
+      expect(auth.reauthModalSeq, 2);
+
+      // Complete Quick Verification with saved password (no password passed manually)
+      await controller.submitQuickVerification(
+        captcha: 'AB12',
+        challengeCsrf: 'ch-1',
+      );
+      expect(await f1, true);
+      expect(await f2, true);
+      expect(container.read(authControllerProvider).isAuthenticated, true);
+
+      // Manual logout wipes Keystore password + DB cache
+      await controller.logout();
+      expect(await store.readSavedPassword('2400030199'), isNull);
+      expect(await db.countCachedModules('2400030199'), 0);
+      expect(container.read(authControllerProvider).canEnterWorkspace, false);
+    });
   });
+}
+
+class _PassBiometricGate extends BiometricGate {
+  @override
+  Future<bool> authenticateForOfflineAccess() async => true;
 }

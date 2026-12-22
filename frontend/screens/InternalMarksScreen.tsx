@@ -11,7 +11,6 @@ import {
   Eye,
   EyeOff,
   FileUp,
-  Info,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
@@ -627,7 +626,6 @@ export default memo(function InternalMarksScreen({
           </div>
           <h1 className="at-marks-heading-row">
             Internal Marks
-            <span className="at-beta-badge">BETA</span>
           </h1>
           <p>
             Subject-wise evaluation components with verified Total Marks and Max Marks.
@@ -672,13 +670,6 @@ export default memo(function InternalMarksScreen({
             {busy ? 'Refreshing…' : 'Refresh marks'}
           </button>
         </div>
-      </div>
-
-      <div className="at-marks-beta-notice" role="note">
-        <Info size={16} aria-hidden="true" />
-        <span>
-          Evaluation components are available. Live numerical marks integration is currently under development.
-        </span>
       </div>
 
       <MarksFilters
