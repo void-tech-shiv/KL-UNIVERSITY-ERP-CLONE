@@ -31,7 +31,6 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
   final TextEditingController _searchCtrl = TextEditingController();
   final TextEditingController _hourlyReasonCtrl = TextEditingController();
   final TextEditingController _multiReasonCtrl = TextEditingController();
-  bool _launchingPortal = false;
   bool _showHourlyValidation = false;
   bool _showMultiValidation = false;
 
@@ -111,24 +110,6 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
   bool get _canConnect {
     final session = ref.watch(authControllerProvider);
     return session.isAuthenticated && !session.isOfflineMode && !session.isReauthRequired;
-  }
-
-  Future<void> _launchOfficialErp(String url) async {
-    if (_launchingPortal) return;
-    _launchingPortal = true;
-    try {
-      final ok = await ref.read(outpassRepositoryProvider).openOfficialErpUrl(url);
-      if (!mounted) return;
-      if (!ok) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open the official KL ERP portal.')),
-        );
-      }
-    } finally {
-      Future.delayed(const Duration(milliseconds: 900), () {
-        _launchingPortal = false;
-      });
-    }
   }
 
   Future<String?> _pickDateIso(String initialIso) async {
@@ -270,7 +251,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                 child: Text(
                   directSubmissionVerified
                       ? 'Submitting sends a permission request using your authenticated student session. Official approval remains with the hostel warden.'
-                      : 'Finish your request in KL ERP. Your draft has not been sent.',
+                      : 'Direct ERP submission could not be verified for this session. Please refresh eligibility or try again.',
                   style: TextStyle(fontSize: 12, color: c.textPrimary),
                 ),
               ),
@@ -293,18 +274,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
                             }
                           : null,
                       icon: const Icon(Icons.send_rounded, size: 17),
-                      label: const Text('Submit Outpass Request'),
-                    )
-                  else
-                    FilledButton.icon(
-                      onPressed: canContinue
-                          ? () {
-                              Navigator.of(ctx).pop();
-                              _launchOfficialErp(portalUrl);
-                            }
-                          : null,
-                      icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                      label: const Text('Continue to Official ERP'),
+                      label: const Text('Submit Request'),
                     ),
                 ],
               ),
@@ -835,24 +805,6 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
 
   Future<void> _confirmOuting(OutpassController ctrl, {required bool home}) async {
     final account = ref.read(authControllerProvider).activeStudentId;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dCtx) => AlertDialog(
-        title: const Text('Confirm Outpass Submission'),
-        content: const Text(OutpassEngine.confirmSubmissionPrompt),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dCtx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dCtx).pop(true),
-            child: const Text('Confirm & Submit'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || confirmed != true || !identical(ctrl, ref.read(outpassControllerProvider.notifier))) return;
     final session = ref.read(authControllerProvider);
     if (!session.isAuthenticated || session.activeStudentId != account) return;
     final ok = await ctrl.submitRequest(
@@ -862,14 +814,92 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
     if (ok && mounted) {
       if (home) {
         _multiReasonCtrl.clear();
-        _switchSubView(OutpassSubView.history);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text(OutpassEngine.submissionSuccessMessage)),
-        );
       } else {
         _hourlyReasonCtrl.clear();
       }
     }
+  }
+
+  List<Widget> _buildSubmissionSuccessCard(
+    BuildContext context,
+    OutpassState state,
+    OutpassController ctrl,
+  ) {
+    final c = context.colors;
+    final result = state.submissionSuccess!;
+    final approvalColors = _approvalColors(c, result.approvalStatus);
+    return [
+      AttendlyCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: c.success, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Outpass request submitted successfully.',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Your request has been sent for warden approval.',
+              style: TextStyle(fontSize: 13.5, color: c.textPrimary),
+            ),
+            const SizedBox(height: 12),
+            if (result.requestId != null && result.requestId!.isNotEmpty)
+              _DetailRow('Request ID', result.requestId!),
+            _DetailRow(
+              'Applied Date',
+              IstClock.formatAcademicDateFull(result.appliedDateIso),
+            ),
+            _DetailRow(
+              'Out Time -> In Time',
+              '${OutpassEngine.formatTime24h(result.outTime)} -> ${OutpassEngine.formatTime24h(result.inTime)}',
+            ),
+            Row(
+              children: [
+                Text(
+                  'Status: ',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.textSecondary,
+                  ),
+                ),
+                StatusPill(
+                  label: result.approvalLabel,
+                  backgroundColor: approvalColors.bg,
+                  foregroundColor: approvalColors.fg,
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: () {
+                ctrl.clearSubmissionFeedback();
+                _switchSubView(OutpassSubView.history);
+              },
+              icon: const Icon(Icons.history_rounded, size: 17),
+              label: const Text('View Request'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () {
+                ctrl.clearSubmissionFeedback();
+                _switchSubView(OutpassSubView.dashboard);
+              },
+              child: const Text('Back to Overview'),
+            ),
+          ],
+        ),
+      ),
+    ];
   }
 
   List<Widget> _buildHourlyForm(
@@ -880,80 +910,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
     final c = context.colors;
 
     if (state.submissionSuccess != null) {
-      final result = state.submissionSuccess!;
-      final approvalColors = _approvalColors(c, result.approvalStatus);
-      return [
-        AttendlyCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.check_circle_rounded, color: c.success, size: 22),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Outpass Request Submitted',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                OutpassEngine.submissionSuccessMessage,
-                style: TextStyle(fontSize: 13.5, color: c.textPrimary),
-              ),
-              const SizedBox(height: 12),
-              if (result.requestId != null && result.requestId!.isNotEmpty)
-                _DetailRow('Reference', result.requestId!),
-              _DetailRow(
-                'Applied Date',
-                IstClock.formatAcademicDateFull(result.appliedDateIso),
-              ),
-              _DetailRow(
-                'Out Time -> In Time',
-                '${OutpassEngine.formatTime24h(result.outTime)} -> ${OutpassEngine.formatTime24h(result.inTime)}',
-              ),
-              Row(
-                children: [
-                  Text(
-                    'Official Status: ',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: c.textSecondary,
-                    ),
-                  ),
-                  StatusPill(
-                    label: result.approvalLabel,
-                    backgroundColor: approvalColors.bg,
-                    foregroundColor: approvalColors.fg,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: () {
-                  ctrl.clearSubmissionFeedback();
-                  _switchSubView(OutpassSubView.history);
-                },
-                icon: const Icon(Icons.history_rounded, size: 17),
-                label: const Text('View Request History'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: () {
-                  ctrl.clearSubmissionFeedback();
-                  _switchSubView(OutpassSubView.dashboard);
-                },
-                child: const Text('Back to Overview'),
-              ),
-            ],
-          ),
-        ),
-      ];
+      return _buildSubmissionSuccessCard(context, state, ctrl);
     }
 
     final caps = state.eligibilityResp?.capabilities;
@@ -1163,6 +1120,9 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
     OutpassController ctrl,
   ) {
     final c = context.colors;
+    if (state.submissionSuccess != null) {
+      return _buildSubmissionSuccessCard(context, state, ctrl);
+    }
     final validation = OutpassEngine.validateMultiDayDraft(
       departureDateIso: state.multiDepDateIso,
       departureTime: state.multiDepTime,
@@ -1182,7 +1142,7 @@ class _OutpassScreenState extends ConsumerState<OutpassScreen>
         padding: const EdgeInsets.all(10),
         child: Text(
           state.directHomeVerified ? 'Home outings require warden approval.' :
-              'Review your dates here and finish the request on KL ERP.',
+              'Direct ERP submission could not be verified for this session.',
           style: TextStyle(fontSize: 12, color: c.skyInk),
         ),
       ),

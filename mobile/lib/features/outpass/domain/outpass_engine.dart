@@ -11,7 +11,7 @@ class OutpassEngine {
       'Submit this outpass request for warden approval?';
 
   static const String submissionSuccessMessage =
-      'Your outpass request has been submitted. Please wait for warden approval.';
+      'Outpass request submitted successfully. Your request has been sent for warden approval.';
 
   static String createSubmissionKey([int? nowMs]) {
     final ts = (nowMs ?? DateTime.now().microsecondsSinceEpoch).toRadixString(36);

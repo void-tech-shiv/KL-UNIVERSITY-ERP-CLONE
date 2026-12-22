@@ -678,6 +678,10 @@ void main() {
 
       final nextApproved = OutpassEngine.findNextUpcomingApproved(list, nowMs: nowMs);
       expect(nextApproved?.requestId, 'OP-1');
+      expect(
+        OutpassEngine.submissionSuccessMessage,
+        'Outpass request submitted successfully. Your request has been sent for warden approval.',
+      );
     });
   });
 }

@@ -5,6 +5,7 @@ import {
   buildOutpassPagePath,
   getOutpassCapabilities,
   OUTPASS_HOURLY_FORM_PATH,
+  OUTPASS_MULTIDAY_FORM_PATH,
   OutpassUpstreamError,
   parseOutpassHistoryPageHtml,
   parseOutpassHourlyFormHtml,
@@ -88,6 +89,21 @@ export async function GET(request: NextRequest) {
       upstreamMessage = parsedForm.upstreamMessage;
       if (upstreamFormAvailable && !ineligibleHostel && !upstreamMessage) {
         Object.assign(capabilities, readOutpassOptions(formHtml, state.studentId));
+        try {
+          const multidayRes = await upstream(OUTPASS_MULTIDAY_FORM_PATH, state);
+          if (multidayRes.ok) {
+            const multidayHtml = await multidayRes.text();
+            const parsedMulti = parseOutpassHourlyFormHtml(multidayHtml, state.studentId);
+            if (parsedMulti.upstreamFormAvailable && !parsedMulti.ineligibleHostel && !parsedMulti.upstreamMessage) {
+              const multiCaps = readOutpassOptions(multidayHtml, state.studentId);
+              if (multiCaps.directMultiDaySubmissionVerified) {
+                capabilities.directMultiDaySubmissionVerified = true;
+              }
+            }
+          }
+        } catch {
+          // Non-fatal: hourly eligibility remains valid even if multiday probe fails
+        }
       }
     } else {
       await setERPState(state);

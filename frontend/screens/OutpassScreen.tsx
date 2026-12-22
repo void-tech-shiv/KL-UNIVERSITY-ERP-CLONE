@@ -478,8 +478,10 @@ export default function OutpassScreen({
   const canSend = online && dailyEligibility.canApply && !submitting && !submitUncertain &&
     (isHome ? multiValidation.valid : hourlyValidation.valid && selectedSlotsValid);
 
-  const handleConfirmAndSubmit = async () => {
-    if (submittingRef.current || !confirmSubmitOpen || !reviewMode || !canSend || !directSubmissionVerified) return;
+  const handleConfirmAndSubmit = async (overrideKey?: string) => {
+    if (submittingRef.current || !reviewMode || !canSend || !directSubmissionVerified) return;
+    const activeKey = overrideKey || submissionKey || createOutpassSubmissionKey();
+    if (!submissionKey) setSubmissionKey(activeKey);
     const built = buildOutpassSubmissionPayload(isHome ? {
       category: 'multiday',
       appliedDateIso: multiDraft.departureDateIso,
@@ -487,8 +489,8 @@ export default function OutpassScreen({
       outTime: multiDraft.departureTime,
       inTime: multiDraft.returnTime,
       reason: multiDraft.reason,
-      submissionKey,
-    } : { ...hourlyDraft, submissionKey }, Date.now());
+      submissionKey: activeKey,
+    } : { ...hourlyDraft, submissionKey: activeKey }, Date.now());
     if (!built.ok) {
       setShowErrors(true);
       setConfirmSubmitOpen(false);
@@ -518,7 +520,6 @@ export default function OutpassScreen({
       setSubmissionSuccess(result);
       if (isHome) {
         setMultiDraft(prev => ({ ...prev, reason: '' }));
-        setSubView('history');
       } else {
         setHourlyDraft(prev => ({ ...prev, outTime: '', inTime: '', reason: '' }));
       }
@@ -552,41 +553,26 @@ export default function OutpassScreen({
         <>
           <p className="at-outpass-muted">
             {directSubmissionVerified
-              ? 'Your warden must approve the request before you leave.'
-              : 'Finish the application on KL ERP. Your draft has not been sent.'}
+              ? 'Your request will be sent to KL ERP for warden approval.'
+              : 'Direct ERP submission could not be verified for this session. Please refresh eligibility or try again.'}
           </p>
           <div className="at-outpass-cta-row">
             <button type="button" className="at-btn at-btn-ghost" disabled={submitting}
               onClick={() => { setSubmitError(''); setReviewMode(null); setConfirmSubmitOpen(false); }}>
-              Edit request
+              Edit Request
             </button>
-            {directSubmissionVerified ? !confirmSubmitOpen && (
+            {directSubmissionVerified && (
               <button type="button" className="at-btn at-btn-primary" disabled={!canSend}
                 onClick={() => {
-                  setSubmissionKey(createOutpassSubmissionKey());
+                  const key = createOutpassSubmissionKey();
+                  setSubmissionKey(key);
                   setSubmitError('');
-                  setConfirmSubmitOpen(true);
-                }}>Submit request</button>
-            ) : (
-              <button type="button" className="at-btn at-btn-primary" disabled={!canSend}
-                onClick={() => openOfficialErpPortal(isHome ? ERP_OUTPASS_LIST_URL : ERP_OUTPASS_HOURLY_URL)}>
-                Continue to KL ERP <ExternalLink size={15} />
+                  void handleConfirmAndSubmit(key);
+                }}>
+                {submitting ? 'Submitting request...' : 'Submit Request'}
               </button>
             )}
           </div>
-          {confirmSubmitOpen && directSubmissionVerified && (
-            <div className="at-outpass-review-box" role="group" aria-label="Confirm outpass submission">
-              <h4>{OUTPASS_SUBMIT_CONFIRM_PROMPT}</h4>
-              <div className="at-outpass-cta-row">
-                <button type="button" className="at-btn at-btn-ghost" disabled={submitting}
-                  onClick={() => setConfirmSubmitOpen(false)}>Cancel</button>
-                <button type="button" className="at-btn at-btn-primary" disabled={!canSend}
-                  onClick={() => void handleConfirmAndSubmit()}>
-                  {submitting ? 'Submitting…' : 'Confirm & submit'}
-                </button>
-              </div>
-            </div>
-          )}
         </>
       )}
     </>
@@ -978,13 +964,13 @@ export default function OutpassScreen({
             <div className="at-outpass-review-box" role="status">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                 <CheckCircle2 size={20} />
-                <h3 style={{ margin: 0 }}>Outpass Request Submitted</h3>
+                <h3 style={{ margin: 0 }}>Outpass request submitted successfully.</h3>
               </div>
-              <p style={{ marginTop: 0 }}>{OUTPASS_SUBMIT_SUCCESS_MESSAGE}</p>
+              <p style={{ marginTop: 0 }}>Your request has been sent for warden approval.</p>
               <dl className="at-outpass-review-dl">
                 {submissionSuccess.requestId && (
                   <div>
-                    <dt>Reference</dt>
+                    <dt>Request ID</dt>
                     <dd>{submissionSuccess.requestId}</dd>
                   </div>
                 )}
@@ -1000,7 +986,7 @@ export default function OutpassScreen({
                   </dd>
                 </div>
                 <div>
-                  <dt>Official Approval Status</dt>
+                  <dt>Status</dt>
                   <dd>
                     <span className={approvalPillClass(submissionSuccess.approvalStatus)}>
                       {submissionSuccess.approvalLabel}
@@ -1013,7 +999,7 @@ export default function OutpassScreen({
                   type="button"
                   className="at-btn at-btn-primary"
                   onClick={() => navigateSubView('history')}>
-                  <History size={15} /> View Request History
+                  <History size={15} /> View Request
                 </button>
                 <button
                   type="button"
@@ -1242,7 +1228,56 @@ export default function OutpassScreen({
 
           {renderEligibilityBanner()}
 
-          {reviewMode === 'multiday' ? (
+          {submissionSuccess ? (
+            <div className="at-outpass-review-box" role="status">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                <CheckCircle2 size={20} />
+                <h3 style={{ margin: 0 }}>Outpass request submitted successfully.</h3>
+              </div>
+              <p style={{ marginTop: 0 }}>Your request has been sent for warden approval.</p>
+              <dl className="at-outpass-review-dl">
+                {submissionSuccess.requestId && (
+                  <div>
+                    <dt>Request ID</dt>
+                    <dd>{submissionSuccess.requestId}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>Applied Date</dt>
+                  <dd>{formatOutpassDateDisplay(submissionSuccess.appliedDateIso)}</dd>
+                </div>
+                <div>
+                  <dt>Out Time → In Time</dt>
+                  <dd>
+                    {formatOutpassTime24h(submissionSuccess.outTime)} →{' '}
+                    {formatOutpassTime24h(submissionSuccess.inTime)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    <span className={approvalPillClass(submissionSuccess.approvalStatus)}>
+                      {submissionSuccess.approvalLabel}
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+              <div className="at-outpass-cta-row">
+                <button
+                  type="button"
+                  className="at-btn at-btn-primary"
+                  onClick={() => navigateSubView('history')}>
+                  <History size={15} /> View Request
+                </button>
+                <button
+                  type="button"
+                  className="at-btn at-btn-ghost"
+                  onClick={() => navigateSubView('dashboard')}>
+                  Back to Overview
+                </button>
+              </div>
+            </div>
+          ) : reviewMode === 'multiday' ? (
             <div className="at-outpass-review-box">
               <h3>Review Multi-Day Outpass Draft</h3>
               <dl className="at-outpass-review-dl">
