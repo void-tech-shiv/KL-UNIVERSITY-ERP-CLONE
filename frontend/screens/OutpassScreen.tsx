@@ -543,9 +543,20 @@ export default function OutpassScreen({
   const reviewActions = (
     <>
       {slotChanged && <p role="alert">Choose updated times before you continue.</p>}
-      {submitError && <div className="at-message at-message-error" role="alert">{submitError}</div>}
+      {submitError && (submitUncertain ? (
+        <div className="at-cache-notice" role="status"><Clock3 size={16} /> {submitError}</div>
+      ) : (
+        <div className="at-message at-message-error" role="alert">{submitError}</div>
+      ))}
       {submitUncertain ? (
         <button type="button" className="at-btn at-btn-outline" onClick={() => {
+          // A previous history filter could hide the request the student is checking.
+          setStatusFilter('all');
+          setCategoryFilter('all');
+          setSearchQuery('');
+          setDateFrom('');
+          setDateTo('');
+          setSortBy('newest');
           navigateSubView('history');
           void syncPageOneAndEligibility({ force: true });
         }}>Check request history</button>
@@ -569,7 +580,7 @@ export default function OutpassScreen({
                   setSubmitError('');
                   void handleConfirmAndSubmit(key);
                 }}>
-                {submitting ? 'Submitting request...' : 'Submit Request'}
+                {submitting ? 'Submitting and checking with ERP…' : 'Submit Request'}
               </button>
             )}
           </div>
@@ -579,6 +590,8 @@ export default function OutpassScreen({
   );
 
   const renderEligibilityBanner = () => {
+    // A confirmed request itself makes the next application ineligible.
+    if (submissionSuccess) return null;
     if (eligibilityLoading) {
       return (
         <div className="at-cache-notice" role="status">
