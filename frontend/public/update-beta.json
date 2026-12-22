@@ -1,36 +1,36 @@
 {
   "status": "available",
-  "versionName": "1.1.0",
-  "versionCode": 2015,
-  "buildNumber": 15,
+  "versionName": "1.4.0",
+  "versionCode": 2018,
+  "buildNumber": 18,
   "minimumSupportedVersionCode": 11,
   "downloadUrl": "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk",
-  "sizeBytes": 23967295,
-  "releaseDate": "2026-12-19",
-  "publishedAt": "2026-12-19T15:45:53.067Z",
+  "sizeBytes": 24295923,
+  "releaseDate": "2026-12-22",
+  "publishedAt": "2026-12-22T15:01:48.470Z",
   "releaseChannel": "beta",
   "mandatory": false,
   "releaseNotes": [
-    "KLAttendly Flutter 1.1.0 (build 15) — Beta",
-    "V7 Hostel Outpass & updated Android features",
-    "Verified public download and SHA-256 package signature verification"
+    "KLAttendly Flutter 1.4.0 (build 18) — Beta",
+    "Permanent Keystore login, Quick Verification renewal & offline-first caching",
+    "Verified ABI-matched public download and SHA-256 package signature check"
   ],
-  "sha256": "06553f514e96db828f4b48171fbbca55d788d442cc0d60cb7802c980df00197a",
+  "sha256": "2da186b7ce722bd9df7688e29fb1a132e23a0cacd66a7862dffb96caca1d7b6f",
   "signingIdentity": "SHA-256: 4a72eaa7c82cd74c5041cd02b937e0d5d21430ff9b759d679410a0e50f0184e5",
   "artifacts": [
     {
       "abi": "arm64-v8a",
-      "versionCode": 2015,
+      "versionCode": 2018,
       "downloadUrl": "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk",
-      "sizeBytes": 23967295,
-      "sha256": "06553f514e96db828f4b48171fbbca55d788d442cc0d60cb7802c980df00197a"
+      "sizeBytes": 24295923,
+      "sha256": "2da186b7ce722bd9df7688e29fb1a132e23a0cacd66a7862dffb96caca1d7b6f"
     },
     {
       "abi": "armeabi-v7a",
-      "versionCode": 1015,
+      "versionCode": 1018,
       "downloadUrl": "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-armeabi-v7a-beta.apk",
-      "sizeBytes": 21909631,
-      "sha256": "5c1d782b31785485a10f7c339e991367a7243b92e0c1f8ddf784de9bb6a1622f"
+      "sizeBytes": 22221871,
+      "sha256": "b206e6aa174f1dc67cd8a6b054a1034db425f8d7bec73d5ca6946e1ff65efd89"
     }
   ]
 }
