@@ -1,36 +1,36 @@
 {
   "status": "available",
-  "versionName": "1.5.2",
-  "versionCode": 2021,
-  "buildNumber": 21,
+  "versionName": "1.5.3",
+  "versionCode": 2022,
+  "buildNumber": 22,
   "minimumSupportedVersionCode": 11,
   "downloadUrl": "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk",
-  "sizeBytes": 24558463,
+  "sizeBytes": 24558571,
   "releaseDate": "2026-12-22",
-  "publishedAt": "2026-12-22T17:54:41.662Z",
+  "publishedAt": "2026-12-22T18:21:07.788Z",
   "releaseChannel": "beta",
   "mandatory": false,
   "releaseNotes": [
-    "KLAttendly Flutter 1.5.2 (build 21) — Beta",
+    "KLAttendly Flutter 1.5.3 (build 22) — Beta",
     "Permanent Keystore login, Quick Verification renewal & offline-first caching",
     "Verified ABI-matched public download and SHA-256 package signature check"
   ],
-  "sha256": "afbf08be4c68a06466014059e47d6d0fd5773eae1cc788d072b95fe0488cba67",
+  "sha256": "27d17b18612fb1e0166fe5e5392aafc3c4d9e37eb8bdaba9cd2e5c5f0eeb0bbe",
   "signingIdentity": "SHA-256: 4a72eaa7c82cd74c5041cd02b937e0d5d21430ff9b759d679410a0e50f0184e5",
   "artifacts": [
     {
       "abi": "arm64-v8a",
-      "versionCode": 2021,
+      "versionCode": 2022,
       "downloadUrl": "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk",
-      "sizeBytes": 24558463,
-      "sha256": "afbf08be4c68a06466014059e47d6d0fd5773eae1cc788d072b95fe0488cba67"
+      "sizeBytes": 24558571,
+      "sha256": "27d17b18612fb1e0166fe5e5392aafc3c4d9e37eb8bdaba9cd2e5c5f0eeb0bbe"
     },
     {
       "abi": "armeabi-v7a",
-      "versionCode": 1021,
+      "versionCode": 1022,
       "downloadUrl": "https://klattendly.codedev.co.in/downloads/beta/KLAttendly-armeabi-v7a-beta.apk",
-      "sizeBytes": 22500799,
-      "sha256": "931fa7dfc1e7ae1810742849f7c9404ce4c23e8d54d7ed665b81bd3c75e4f5db"
+      "sizeBytes": 22500907,
+      "sha256": "0f374407c5696ee25ad7344bf3ade69f361d5de730e8f929e54f33c993b3759d"
     }
   ]
 }
