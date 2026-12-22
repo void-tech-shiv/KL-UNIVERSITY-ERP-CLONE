@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useState } from 'react';
-import { ChevronDown, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ChevronDown, ChevronRight, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { fmt, PARTS, projection, totals, WEIGHTS, type Course, type Part } from '../lib/calculator';
 
 const PART_NAMES: Record<Part, string> = {
@@ -24,12 +24,19 @@ export const SubjectProgressCard = memo(function SubjectProgressCard({
   expandable = false,
   plannerPart = 'L',
   defaultExpanded = false,
+  onInspectComponent,
 }: {
   course: Course;
   target?: number;
   expandable?: boolean;
   plannerPart?: Part;
   defaultExpanded?: boolean;
+  onInspectComponent?: (
+    course: Course,
+    part: Part,
+    section?: string,
+    registerToken?: string,
+  ) => void;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const summary = totals(course);
@@ -124,8 +131,76 @@ export const SubjectProgressCard = memo(function SubjectProgressCard({
           <div className="at-component-grid">
             {activeParts.map((part) => {
               const c = course.components[part]!;
+              const sections = course.registerDetails?.[part];
+              if (onInspectComponent && sections && sections.length > 1) {
+                return sections.map((sec, sIdx) => {
+                  const sPct = sec.conducted > 0 ? (100 * sec.attended) / sec.conducted : null;
+                  const sTone = attendanceTone(sPct, target);
+                  return (
+                    <button
+                      key={`${part}-${sec.section || sIdx}`}
+                      type="button"
+                      className="at-comp-chip is-interactive"
+                      onClick={() =>
+                        onInspectComponent(course, part, sec.section || undefined, sec.registerToken)
+                      }
+                      aria-label={`View ${PART_NAMES[part]} (${sec.section}) detailed attendance register`}>
+                      <span className={'at-part-mark at-part-mark--' + part}>{part}</span>
+                      <div>
+                        <strong>
+                          {PART_NAMES[part]} ({Math.round(WEIGHTS[part] * 100)}%)
+                          {sec.section ? ` · ${sec.section}` : ''}
+                        </strong>
+                        <small>
+                          {sec.attended}/{sec.conducted} classes
+                        </small>
+                      </div>
+                      <span className="at-comp-chip-right">
+                        <strong className={'at-text-' + sTone}>{fmt(sPct)}</strong>
+                        <ChevronRight size={15} className="at-comp-chev" aria-hidden="true" />
+                      </span>
+                    </button>
+                  );
+                });
+              }
+
+              const singleSec = sections?.[0];
               const pct = c.conducted > 0 ? (100 * c.attended) / c.conducted : null;
               const pTone = attendanceTone(pct, target);
+
+              if (onInspectComponent) {
+                return (
+                  <button
+                    key={part}
+                    type="button"
+                    className="at-comp-chip is-interactive"
+                    onClick={() =>
+                      onInspectComponent(
+                        course,
+                        part,
+                        singleSec?.section || undefined,
+                        singleSec?.registerToken,
+                      )
+                    }
+                    aria-label={`View ${PART_NAMES[part]} detailed attendance register`}>
+                    <span className={'at-part-mark at-part-mark--' + part}>{part}</span>
+                    <div>
+                      <strong>
+                        {PART_NAMES[part]} ({Math.round(WEIGHTS[part] * 100)}%)
+                        {singleSec?.section ? ` · ${singleSec.section}` : ''}
+                      </strong>
+                      <small>
+                        {c.attended}/{c.conducted} classes
+                      </small>
+                    </div>
+                    <span className="at-comp-chip-right">
+                      <strong className={'at-text-' + pTone}>{fmt(pct)}</strong>
+                      <ChevronRight size={15} className="at-comp-chev" aria-hidden="true" />
+                    </span>
+                  </button>
+                );
+              }
+
               return (
                 <div key={part} className="at-comp-chip">
                   <span className={'at-part-mark at-part-mark--' + part}>{part}</span>

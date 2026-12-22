@@ -1,6 +1,18 @@
 export type Part = 'L' | 'T' | 'P' | 'S';
 export type Count = {attended: number; conducted: number};
-export type Course = {code:string; name:string; components:Partial<Record<Part,Count>>};
+export type ComponentRegisterMeta = {
+  section: string;
+  attended: number;
+  conducted: number;
+  hasRegister: boolean;
+  registerToken?: string;
+};
+export type Course = {
+  code:string;
+  name:string;
+  components:Partial<Record<Part,Count>>;
+  registerDetails?:Partial<Record<Part,ComponentRegisterMeta[]>>;
+};
 export const PARTS:Part[] = ['L','T','P','S'];
 export const WEIGHTS:Record<Part,number> = {L:1,T:.5,P:.5,S:.25};
 export const DEMO:Course[] = [
