@@ -6,9 +6,47 @@ export function LoadingSkeleton({
   label = 'Loading...',
 }: {
   rows?: number;
-  variant?: 'list' | 'cards' | 'table';
+  variant?: 'list' | 'cards' | 'table' | 'overview';
   label?: string;
 }) {
+  if (variant === 'overview') {
+    return (
+      <div className="at-skel-overview" role="status" aria-label={label}>
+        <div className="at-skel-card at-skel-card--hero">
+          <span className="at-skel-line at-skel-line--sm" />
+          <span className="at-skel-line at-skel-line--hero" />
+          <span className="at-skel-line at-skel-line--lg" />
+          <span className="at-skel-line at-skel-line--md" />
+        </div>
+        <div className="at-skel-card">
+          <span className="at-skel-line at-skel-line--sm" />
+          <span className="at-skel-line at-skel-line--lg" />
+          <span className="at-skel-line at-skel-line--md" />
+          <span className="at-skel-line at-skel-line--lg" />
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'table') {
+    return (
+      <div className="at-skel-table" role="status" aria-label={label}>
+        <div className="at-skel-table-head">
+          <span className="at-skel-line at-skel-line--sm" />
+          <span className="at-skel-line at-skel-line--md" />
+          <span className="at-skel-line at-skel-line--sm" />
+        </div>
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="at-skel-table-row">
+            <span className="at-skel-line at-skel-line--lg" />
+            <span className="at-skel-line at-skel-line--md" />
+            <span className="at-skel-line at-skel-line--sm" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   if (variant === 'cards') {
     return (
       <div className="at-skel-cards" role="status" aria-label={label}>

@@ -119,17 +119,11 @@ export default memo(function SettingsScreen({
 
   return (
     <div className="at-settings">
-      <div className="at-settings-intro">
-        <div>
-          <div className="at-section-label">
-            <span className="at-label-dot" /> PREFERENCES
-          </div>
+      <div className="at-v10-page-header">
+        <div className="at-v10-page-header-copy">
           <h1>Settings</h1>
-          <p>Personalize your student workspace. Your choices are saved on this device.</p>
+          <p>Personalize your student workspace, academic session, attendance target, and theme.</p>
         </div>
-        <span className="at-session-badge">
-          <ShieldCheck size={15} /> Private preferences
-        </span>
       </div>
 
       <form className="at-settings-form" onSubmit={submit}>
@@ -438,7 +432,7 @@ export default memo(function SettingsScreen({
                 className="at-btn at-btn-outline"
                 disabled={busy}
                 onClick={onRefreshTerms}>
-                <RefreshCw size={15} /> Reload ERP terms
+                <RefreshCw size={15} /> Reload sessions
               </button>
             )}
             <button type="submit" className="at-btn at-btn-primary" disabled={busy}>

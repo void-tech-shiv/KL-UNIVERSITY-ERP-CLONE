@@ -24,18 +24,18 @@ export function ProfileDisciplineTab({
 
   if (error) {
     return (
-      <section className="at-card at-discipline-error-card" role="alert" data-error-code={errorCode || undefined}>
-        <div className="at-discipline-status-icon is-error" aria-hidden="true">
-          <AlertCircle size={24} />
-        </div>
-        <div className="at-discipline-status-copy">
-          <h3>Unable to load disciplinary records.</h3>
-          <p>{error}</p>
-        </div>
-        <button type="button" className="at-btn at-btn-primary at-btn-sm" onClick={onRetry}>
-          <RefreshCw size={15} /> Retry
-        </button>
-      </section>
+      <div role="alert" data-error-code={errorCode || undefined}>
+        <EmptyState
+          icon={<AlertCircle size={22} />}
+          title="Unable to load disciplinary records."
+          description={error}
+          action={
+            <button type="button" className="at-btn at-btn-primary at-btn-sm" onClick={onRetry}>
+              <RefreshCw size={15} /> Retry
+            </button>
+          }
+        />
+      </div>
     );
   }
 

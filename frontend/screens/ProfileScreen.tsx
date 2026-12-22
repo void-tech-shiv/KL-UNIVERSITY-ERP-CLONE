@@ -291,22 +291,21 @@ export default memo(function ProfileScreen({
 
   return (
     <div className="at-profile-page">
-      <div className="at-page-intro">
-        <div>
-          <div className="at-section-label">
-            <span className="at-label-dot" /> STUDENT PROFILE
-          </div>
+      <div className="at-v10-page-header">
+        <div className="at-v10-page-header-copy">
           <h1>Student Profile</h1>
           <p>Personal details, disciplinary record status, and registered courses.</p>
         </div>
-        <button
-          type="button"
-          className="at-btn at-btn-primary at-btn-sm"
-          disabled={anyBusy}
-          onClick={handleRefreshActive}>
-          <RefreshCw size={15} className={anyBusy ? 'at-spin-icon' : ''} />
-          {anyBusy ? 'Refreshing...' : 'Refresh'}
-        </button>
+        <div className="at-v10-page-actions">
+          <button
+            type="button"
+            className="at-btn at-btn-primary at-btn-sm"
+            disabled={anyBusy}
+            onClick={handleRefreshActive}>
+            <RefreshCw size={15} className={anyBusy ? 'at-spin-icon' : ''} />
+            {anyBusy ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </div>
       </div>
 
       {activeNote && (

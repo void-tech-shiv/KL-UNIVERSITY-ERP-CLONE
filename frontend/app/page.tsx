@@ -539,57 +539,18 @@ export default function Home() {
 
       <main className="at-auth-main">
         <div className="at-auth-grid">
-          <aside className="at-auth-illustration" aria-label="Academic dashboard preview">
+          <aside className="at-auth-illustration" aria-label="Academic workspace overview">
             <div className="at-auth-illus-head">
-              <span>ACADEMIC ERP COMPANION</span>
-              <GraduationCap size={20} />
+              <span>KLATTENDLY</span>
+              <GraduationCap size={18} />
             </div>
 
             <div className="at-auth-illus-copy">
-              <h1>Your classes, grades and exams in one clean workspace.</h1>
+              <h1>A calmer workspace for your academic day.</h1>
               <p>
-                Connect your KL NewERP account with manual verification to track weighted LTPS
-                attendance, semester CGPA, exam seating and weekly schedules.
+                Track weighted LTPS attendance, today&apos;s timetable, internal marks, CGPA, and
+                exam seating in one focused, offline-ready workspace.
               </p>
-            </div>
-
-            <div className="at-auth-preview-grid">
-              <div className="at-auth-preview-card">
-                <div className="at-auth-preview-icon at-auth-preview-icon--mint">
-                  <BookOpen size={16} />
-                </div>
-                <div>
-                  <strong>LTPS Attendance</strong>
-                  <small>Weighted subject progress</small>
-                </div>
-              </div>
-              <div className="at-auth-preview-card">
-                <div className="at-auth-preview-icon at-auth-preview-icon--lavender">
-                  <GraduationCap size={16} />
-                </div>
-                <div>
-                  <strong>Semester CGPA</strong>
-                  <small>Privacy-masked results</small>
-                </div>
-              </div>
-              <div className="at-auth-preview-card">
-                <div className="at-auth-preview-icon at-auth-preview-icon--sky">
-                  <Clock3 size={16} />
-                </div>
-                <div>
-                  <strong>Class Timetable</strong>
-                  <small>Live daily schedule</small>
-                </div>
-              </div>
-              <div className="at-auth-preview-card">
-                <div className="at-auth-preview-icon at-auth-preview-icon--peach">
-                  <CalendarDays size={16} />
-                </div>
-                <div>
-                  <strong>Exam Seating</strong>
-                  <small>Room &amp; slot lookup</small>
-                </div>
-              </div>
             </div>
 
             <div className="at-auth-weights">

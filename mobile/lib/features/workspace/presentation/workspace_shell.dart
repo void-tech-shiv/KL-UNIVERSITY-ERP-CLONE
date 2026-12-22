@@ -661,64 +661,55 @@ class _AttendlyBottomBar extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 64),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-            child: IntrinsicHeight(
-              child: Row(
-                children: [
-                  for (var i = 0; i < _items.length; i++)
-                    Expanded(
-                      flex: i == selectedIndex ? 16 : 9,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => onSelect(i),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOutCubic,
-                          margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                          padding: EdgeInsets.symmetric(
-                            horizontal: i == selectedIndex ? 6 : 2,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: i == selectedIndex ? c.accentSoft : Colors.transparent,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                i == selectedIndex ? _items[i].activeIcon : _items[i].icon,
-                                size: 20,
-                                color: i == selectedIndex ? c.accentDark : c.textSecondary,
-                              ),
-                              const SizedBox(height: 2),
-                              Flexible(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    _items[i].label,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    style: TextStyle(
-                                      fontSize: i == selectedIndex ? 10.5 : 9.5,
-                                      fontWeight: i == selectedIndex
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                      color: i == selectedIndex
-                                          ? c.accentDark
-                                          : c.textSecondary,
-                                    ),
-                                  ),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Row(
+              children: [
+                for (var i = 0; i < _items.length; i++)
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => onSelect(i),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: i == selectedIndex ? c.accentSoft : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              i == selectedIndex ? _items[i].activeIcon : _items[i].icon,
+                              size: 20,
+                              color: i == selectedIndex ? c.accent : c.textSecondary,
+                            ),
+                            const SizedBox(height: 2),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                _items[i].label,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: i == selectedIndex
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: i == selectedIndex
+                                      ? c.accent
+                                      : c.textSecondary,
                                 ),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),

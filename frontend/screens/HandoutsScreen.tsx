@@ -184,23 +184,21 @@ export default memo(function HandoutsScreen({
 
   return (
     <div className="at-handouts-page">
-      <div className="at-page-intro">
-        <div>
-          <div className="at-section-label">
-            <span className="at-label-dot" /> ACADEMIC SYLLABUS &amp; PLAN
-          </div>
+      <div className="at-v10-page-header">
+        <div className="at-v10-page-header-copy">
           <h1>Course Handouts</h1>
-          <p>Official course overview, syllabus, COs, delivery plans, evaluation, and faculty.</p>
+          <p>Course overview, syllabus, outcomes, delivery plans, evaluation, and faculty.</p>
         </div>
-
-        <button
-          type="button"
-          className="at-btn at-btn-primary at-btn-sm"
-          disabled={loadingList}
-          onClick={() => setLoadNonce((n) => n + 1)}>
-          <RefreshCw size={15} className={loadingList ? 'at-spin-icon' : ''} />
-          {loadingList ? 'Syncing…' : 'Refresh handouts'}
-        </button>
+        <div className="at-v10-page-actions">
+          <button
+            type="button"
+            className="at-btn at-btn-primary at-btn-sm"
+            disabled={loadingList}
+            onClick={() => setLoadNonce((n) => n + 1)}>
+            <RefreshCw size={15} className={loadingList ? 'at-spin-icon' : ''} />
+            {loadingList ? 'Syncing…' : 'Refresh handouts'}
+          </button>
+        </div>
       </div>
 
       <section className="at-panel at-marks-controls">

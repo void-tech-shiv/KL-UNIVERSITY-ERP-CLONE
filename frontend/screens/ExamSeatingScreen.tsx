@@ -113,31 +113,33 @@ export default memo(function ExamSeatingScreen({
 
   return (
     <div className="at-seating">
-      <div className="at-seating-heading">
-        <div>
-          <div className="at-section-label">
-            <span className="at-label-dot" /> EXAM DETAILS
-          </div>
+      <div className="at-v10-page-header">
+        <div className="at-v10-page-header-copy">
           <h1>Exam Seating Plan</h1>
-          <p>Dates, exam slots and allotted rooms from your KL ERP account.</p>
+          <p>Dates, assigned exam slots, and room allocations.</p>
         </div>
-        <button
-          className="at-btn at-btn-primary"
-          type="button"
-          disabled={loading}
-          onClick={() => setRefresh((n) => n + 1)}>
-          <RefreshCw size={16} className={loading ? 'at-spin-icon' : ''} />
-          {loading ? 'Loading…' : 'Refresh seating'}
-        </button>
+        <div className="at-v10-page-actions">
+          <button
+            className="at-btn at-btn-primary at-btn-sm"
+            type="button"
+            disabled={loading}
+            onClick={() => setRefresh((n) => n + 1)}>
+            <RefreshCw size={15} className={loading ? 'at-spin-icon' : ''} />
+            {loading ? 'Loading…' : 'Refresh seating'}
+          </button>
+        </div>
       </div>
 
       {error && (
-        <div className="at-message at-message-error" role="alert">
-          {error}
+        <div className="at-message at-message-error" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <span>{error}</span>
+          <button type="button" className="at-btn at-btn-outline at-btn-sm" onClick={() => setRefresh((n) => n + 1)}>
+            Retry
+          </button>
         </div>
       )}
 
-      {loading && !records && <LoadingSkeleton variant="cards" rows={3} label="Loading seating plan" />}
+      {loading && !records && <LoadingSkeleton variant="table" rows={4} label="Loading seating plan" />}
 
       {records && (
         <>

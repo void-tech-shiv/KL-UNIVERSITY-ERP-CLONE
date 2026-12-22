@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/attendly_tokens.dart';
 
 class AttendlyCard extends StatelessWidget {
   const AttendlyCard({
@@ -9,7 +10,8 @@ class AttendlyCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(14),
     this.color,
     this.borderColor,
-    this.radius = 18,
+    this.radius = AttendlyRadii.card,
+    this.onTap,
   });
 
   final Widget child;
@@ -17,10 +19,15 @@ class AttendlyCard extends StatelessWidget {
   final Color? color;
   final Color? borderColor;
   final double radius;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final body = Padding(
+      padding: padding,
+      child: child,
+    );
     return Material(
       color: color ?? c.cardBg,
       shape: RoundedRectangleBorder(
@@ -28,10 +35,13 @@ class AttendlyCard extends StatelessWidget {
         side: BorderSide(color: borderColor ?? c.border, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: padding,
-        child: child,
-      ),
+      child: onTap != null
+          ? InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(radius),
+              child: body,
+            )
+          : body,
     );
   }
 }
@@ -50,13 +60,63 @@ class StatusPill extends StatelessWidget {
   final Color foregroundColor;
   final IconData? icon;
 
+  factory StatusPill.success(BuildContext context, String label, {IconData? icon}) {
+    final c = context.colors;
+    return StatusPill(
+      label: label,
+      backgroundColor: c.successSoft,
+      foregroundColor: c.success,
+      icon: icon,
+    );
+  }
+
+  factory StatusPill.warning(BuildContext context, String label, {IconData? icon}) {
+    final c = context.colors;
+    return StatusPill(
+      label: label,
+      backgroundColor: c.warningSoft,
+      foregroundColor: c.warning,
+      icon: icon,
+    );
+  }
+
+  factory StatusPill.danger(BuildContext context, String label, {IconData? icon}) {
+    final c = context.colors;
+    return StatusPill(
+      label: label,
+      backgroundColor: c.dangerSoft,
+      foregroundColor: c.danger,
+      icon: icon,
+    );
+  }
+
+  factory StatusPill.info(BuildContext context, String label, {IconData? icon}) {
+    final c = context.colors;
+    return StatusPill(
+      label: label,
+      backgroundColor: c.sky,
+      foregroundColor: c.skyInk,
+      icon: icon,
+    );
+  }
+
+  factory StatusPill.neutral(BuildContext context, String label, {IconData? icon}) {
+    final c = context.colors;
+    return StatusPill(
+      label: label,
+      backgroundColor: c.cardSubtle,
+      foregroundColor: c.textSecondary,
+      icon: icon,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
         color: backgroundColor,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AttendlyRadii.pill),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -71,8 +131,8 @@ class StatusPill extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
                 color: foregroundColor,
               ),
             ),

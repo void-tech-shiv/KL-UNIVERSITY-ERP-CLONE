@@ -5,9 +5,11 @@ import '../../../core/domain/ist_clock.dart';
 import '../../../core/domain/ltps_calculator.dart';
 import '../../../core/domain/scheduling_engine.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/attendly_tokens.dart';
 import '../../../core/widgets/attendly_avatar.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../../core/widgets/v10_primitives.dart';
 import '../../academic_session/presentation/academic_session_controller.dart';
 import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../../ads/presentation/sponsored_ad_card.dart';
@@ -43,8 +45,6 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
   }
 
   Future<void> _loadOverviewSequentially({bool forceRefresh = false}) async {
-    // Sequential startup sync avoids upstream ERP session/cookie rotation races
-    // and never eagerly fetches secondary sections like Fees, Courses, or CGPA.
     await ref.read(profileControllerProvider.notifier).loadOverview(
           forceRefresh: forceRefresh,
         );
@@ -66,8 +66,6 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
     final c = context.colors;
     final session = ref.watch(authControllerProvider);
     final nickname = ref.watch(settingsControllerProvider.select((s) => s.nickname)).trim();
-    final currentSemester =
-        ref.watch(settingsControllerProvider.select((s) => s.currentSemester));
     final academicSession = ref.watch(academicSessionProvider);
     final profile = ref.watch(profileControllerProvider.select((s) => s.profile));
     final attReport = ref.watch(attendanceControllerProvider.select((s) => s.report));
@@ -85,73 +83,42 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
         ? nickname
         : (fullName.isNotEmpty ? fullName : 'Student');
 
-    final maskedId = session.activeStudentId.length > 4
-        ? '••••${session.activeStudentId.substring(session.activeStudentId.length - 4)}'
-        : session.activeStudentId;
-
-    // Aggregate weighted attendance summary
     double? overallPct;
+    double sumAttended = 0;
+    double sumConducted = 0;
     int belowTargetCount = 0;
     final subjectNames = <String, String>{};
+    final sortedCourses = <({String name, String code, double? pct})>[];
+
     if (attReport != null && attReport.courses.isNotEmpty) {
-      var sumA = 0.0;
-      var sumT = 0.0;
       for (final course in attReport.courses) {
         subjectNames[course.code.trim().toUpperCase()] = course.name;
         final tot = course.weightedTotals;
-        sumA += tot.weightedAttended;
-        sumT += tot.weightedConducted;
+        sumAttended += tot.weightedAttended;
+        sumConducted += tot.weightedConducted;
+        sortedCourses.add((name: course.name, code: course.code, pct: tot.percentage));
         if (tot.percentage != null && tot.percentage! < targetPercent) {
           belowTargetCount++;
         }
       }
-      if (sumT > 0) overallPct = 100.0 * sumA / sumT;
+      if (sumConducted > 0) overallPct = 100.0 * sumAttended / sumConducted;
+      sortedCourses.sort((a, b) => (a.pct ?? 999).compareTo(b.pct ?? 999));
     }
 
-    // Today's classes summary in IST
+    final marginPct = overallPct != null ? (overallPct - targetPercent).abs().toStringAsFixed(2) : null;
+    final overallPlan = sumConducted > 0
+        ? LtpsCalculator.projection(
+            weightedAttended: sumAttended,
+            weightedConducted: sumConducted,
+            targetPercent: targetPercent,
+            part: LtpsPart.l,
+          )
+        : null;
+
     final todayShort = IstClock.parts().weekdayShort;
     final todaySessions = ttReport != null
         ? ClassSession.groupForDay(ttReport.classes, todayShort)
         : const <ClassSession>[];
-
-    ClassSession? activeOrNextClass;
-    ScheduleEventStatus activeStatus = ScheduleEventStatus.today;
-    for (final s in todaySessions) {
-      final st = SchedulingEngine.classifyTimedClass(
-        dayShort: s.day,
-        startPeriod: s.startPeriod,
-        endPeriod: s.endPeriod,
-        periodsInferred: ttReport?.periodsInferred ?? true,
-      );
-      if (st == ScheduleEventStatus.ongoing ||
-          st == ScheduleEventStatus.startingSoon ||
-          st == ScheduleEventStatus.today) {
-        activeOrNextClass = s;
-        activeStatus = st;
-        break;
-      }
-    }
-
-    // Distinguish loading, timetable failure, empty day, and completed day accurately
-    final String todayValue;
-    final String todaySubtitle;
-    if (ttLoading && ttReport == null) {
-      todayValue = '...';
-      todaySubtitle = 'Syncing schedule...';
-    } else if (ttError != null && ttReport == null) {
-      todayValue = 'Unavailable';
-      todaySubtitle = 'Schedule unavailable • Tap to fix';
-    } else if (todaySessions.isEmpty) {
-      todayValue = '0';
-      todaySubtitle = 'No classes scheduled today';
-    } else if (activeOrNextClass == null) {
-      todayValue = '${todaySessions.length}';
-      todaySubtitle = 'All ${todaySessions.length} completed today';
-    } else {
-      todayValue = '${todaySessions.length}';
-      todaySubtitle =
-          '${activeOrNextClass.courseCode ?? 'Class'} • ${activeStatus.label}';
-    }
 
     final seatingSummary = seatingReport != null
         ? SeatingController.summarize(seatingReport.records)
@@ -161,460 +128,385 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
         ? attSyncedAtMs
         : ttSyncedAtMs;
 
+    final isDanger = overallPct != null && overallPct < targetPercent;
+
     return RefreshIndicator(
       onRefresh: _refreshAll,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
         children: [
-          if (session.isOfflineMode)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: SyncStatusBanner(
-                syncedAtMs: latestSyncMs ?? 0,
-                isOfflineStale: true,
+          // Section A — Personalized Greeting & Session Switcher
+          Row(
+            children: [
+              AttendlyAvatar(
+                photoUrl: profile?.photoUrl,
+                displayName: fullName.isNotEmpty ? fullName : displayName,
+                size: 40,
               ),
-            )
-          else if (latestSyncMs != null && latestSyncMs > 0)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: SyncStatusBanner(
-                syncedAtMs: latestSyncMs,
-                isOfflineStale: false,
-                onRefresh: _refreshAll,
-              ),
-            ),
-          RepaintBoundary(
-            child: AttendlyCard(
-              color: c.sidebar,
-              borderColor: c.sidebarHover,
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  AttendlyAvatar(
-                    photoUrl: profile?.photoUrl,
-                    displayName: fullName.isNotEmpty ? fullName : displayName,
-                    size: 56,
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Welcome, $displayName',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'ID $maskedId${academicSession != null ? ' • ${academicSession.academicYear}' : (currentSemester.isNotEmpty ? ' • $currentSemester' : '')}',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: Colors.white.withValues(alpha: 0.8),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            StatusPill(
-                              label: session.isOfflineMode
-                                  ? 'Offline Snapshot'
-                                  : 'ERP Connected',
-                              backgroundColor: Colors.white.withValues(alpha: 0.16),
-                              foregroundColor: Colors.white,
-                              icon: session.isOfflineMode
-                                  ? Icons.offline_pin_outlined
-                                  : Icons.verified_user_outlined,
-                            ),
-                            StatusPill(
-                              label: IstClock.formatAcademicDateShort(
-                                IstClock.parts().dateIso,
-                              ),
-                              backgroundColor: Colors.white.withValues(alpha: 0.14),
-                              foregroundColor: Colors.white,
-                            ),
-                          ],
-                        ),
-                      ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Welcome, $displayName',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.headlineMedium,
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      '${IstClock.formatAcademicDateShort(IstClock.parts().dateIso)}${academicSession != null ? ' • ${academicSession.academicYear}' : ''}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
-            ),
+              IconButton(
+                tooltip: 'Refresh Overview',
+                onPressed: _refreshAll,
+                icon: const Icon(Icons.refresh_rounded, size: 20),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           const AcademicSessionPill(),
-          const SizedBox(height: 10),
-          const SponsoredAdCard(placement: 'mobile_dashboard'),
-          const SizedBox(height: 10),
-          RepaintBoundary(
-            child: GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio:
-                  MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 1.16 : 1.48,
-              children: [
-                _OverviewStatTile(
-                  title: 'Attendance',
-                  value: attLoading && attReport == null
-                      ? '...'
-                      : LtpsCalculator.formatPct(overallPct),
-                  subtitle: attReport == null
-                      ? 'Tap to sync'
-                      : (belowTargetCount > 0
-                          ? '$belowTargetCount below ${targetPercent.round()}%'
-                          : 'All above ${targetPercent.round()}%'),
-                  accentBg: c.mint,
-                  accentInk: c.mintInk,
-                  icon: Icons.check_circle_outline_rounded,
-                  onTap: () => widget.onNavigateTab('attendance'),
-                ),
-                _OverviewStatTile(
-                  title: "Today's Classes",
-                  value: todayValue,
-                  subtitle: todaySubtitle,
-                  accentBg: ttError != null && ttReport == null ? c.warningSoft : c.sky,
-                  accentInk: ttError != null && ttReport == null ? c.warning : c.skyInk,
-                  icon: ttError != null && ttReport == null
-                      ? Icons.warning_amber_rounded
-                      : Icons.schedule_rounded,
-                  onTap: () => widget.onNavigateTab('timetable'),
-                ),
-                _OverviewStatTile(
-                  title: 'Bunk Planner',
-                  value: attReport == null
-                      ? '—'
-                      : '${attReport.courses.length} courses',
-                  subtitle: 'Simulate future bunks',
-                  accentBg: c.lavender,
-                  accentInk: c.lavenderInk,
-                  icon: Icons.calculate_outlined,
-                  onTap: () => widget.onNavigateTab('bunk-planner'),
-                ),
-                _OverviewStatTile(
-                  title: 'Exam Seating',
-                  value: seatingSummary == null
-                      ? 'View Slots'
-                      : '${seatingSummary.today + seatingSummary.upcoming} active',
-                  subtitle: seatingSummary == null
-                      ? 'Dates & allotted rooms'
-                      : (seatingSummary.nearest != null
-                          ? 'Room ${seatingSummary.nearest!.roomNo} • ${seatingSummary.today} today'
-                          : '${seatingSummary.total} total exams'),
-                  accentBg: c.peach,
-                  accentInk: c.peachInk,
-                  icon: Icons.event_seat_outlined,
-                  onTap: () => widget.onNavigateTab('seating'),
-                ),
-              ],
+          if (session.isOfflineMode) ...[
+            const SizedBox(height: 10),
+            SyncStatusBanner(
+              syncedAtMs: latestSyncMs ?? 0,
+              isOfflineStale: true,
             ),
-          ),
+          ],
           const SizedBox(height: 12),
+          const SponsoredAdCard(placement: 'mobile_dashboard'),
+          const SizedBox(height: 12),
+
+          // Section B1 — Primary Attendance Hero Card
           RepaintBoundary(
             child: AttendlyCard(
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.bolt_rounded, color: c.accent, size: 19),
-                      const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Next / Current Class (IST)',
-                          style: Theme.of(context).textTheme.titleMedium,
+                          'Overall Attendance',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: c.textSecondary,
+                          ),
                         ),
                       ),
-                      TextButton(
-                        onPressed: () => widget.onNavigateTab('timetable'),
-                        child: const Text('Full Schedule'),
-                      ),
+                      if (overallPct != null)
+                        isDanger
+                            ? StatusPill.danger(context, 'Needs attention')
+                            : StatusPill.success(context, 'Above target'),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  if (ttLoading && ttReport == null)
-                    const LinearProgressIndicator(minHeight: 3)
-                  else if (ttError != null && ttReport == null)
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: c.warningSoft,
-                        borderRadius: BorderRadius.circular(14),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        attLoading && attReport == null
+                            ? '...'
+                            : LtpsCalculator.formatPct(overallPct),
+                        style: AttendlyType.stat(context, color: c.textPrimary),
                       ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.warning_amber_rounded, color: c.warning, size: 20),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Schedule unavailable for current session. Open Timetable to pick Academic Year & Semester or retry.',
-                              style: TextStyle(fontSize: 12.5, color: c.textPrimary),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => widget.onNavigateTab('timetable'),
-                            child: const Text('Open'),
-                          ),
-                        ],
+                      Text(
+                        'Target ${targetPercent.round()}%',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
-                    )
-                  else if (todaySessions.isEmpty)
-                    Text(
-                      'No classes scheduled for ${IstClock.weekdayFullNames[todayShort] ?? todayShort}.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    )
-                  else if (activeOrNextClass == null)
-                    Text(
-                      'All ${todaySessions.length} scheduled classes completed for ${IstClock.weekdayFullNames[todayShort] ?? todayShort}.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    )
-                  else
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: c.cardSubtle,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: c.borderSubtle),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.accentSoft,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              activeOrNextClass.slotLabel,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color: c.accentDark,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  subjectNames[(activeOrNextClass.courseCode ?? '').toUpperCase()] ??
-                                      '${activeOrNextClass.courseCode ?? 'Class'}${activeOrNextClass.component != null ? ' • ${activeOrNextClass.component!.fullName}' : ''}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  [
-                                    if (activeOrNextClass.courseCode != null)
-                                      '${activeOrNextClass.courseCode}${activeOrNextClass.component != null ? ' (${activeOrNextClass.component!.code})' : ''}',
-                                    if (activeOrNextClass.timeLabel(
-                                          ttReport?.periodsInferred ?? true,
-                                        ) !=
-                                        null)
-                                      activeOrNextClass.timeLabel(
-                                        ttReport?.periodsInferred ?? true,
-                                      )!,
-                                    if ((activeOrNextClass.room ?? '').isNotEmpty)
-                                      'Room ${activeOrNextClass.room}',
-                                  ].join(' • '),
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          StatusPill(
-                            label: activeStatus.label,
-                            backgroundColor: activeStatus == ScheduleEventStatus.ongoing
-                                ? c.successSoft
-                                : c.sky,
-                            foregroundColor: activeStatus == ScheduleEventStatus.ongoing
-                                ? c.success
-                                : c.skyInk,
-                          ),
-                        ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: ((overallPct ?? 0) / 100).clamp(0.0, 1.0),
+                      minHeight: 8,
+                      backgroundColor: c.borderSubtle,
+                      valueColor: AlwaysStoppedAnimation(
+                        isDanger ? c.danger : c.accent,
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  if (overallPct != null && marginPct != null) ...[
+                    Text(
+                      overallPct >= targetPercent
+                          ? 'Your attendance is $marginPct percentage points above ${targetPercent.round()}% target.'
+                          : 'Your attendance is $marginPct percentage points below ${targetPercent.round()}% target.',
+                      style: TextStyle(fontSize: 13, color: c.textSecondary),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      belowTargetCount > 0
+                          ? '$belowTargetCount ${belowTargetCount == 1 ? 'subject needs' : 'subjects need'} attention.'
+                          : (overallPlan != null && overallPlan.canMiss > 0
+                              ? 'You can miss up to ${overallPlan.canMiss} lecture classes overall.'
+                              : 'All subjects meet your target.'),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.textPrimary),
+                    ),
+                  ] else
+                    Text(
+                      attLoading ? 'Loading your attendance records...' : 'Pull down or sync to view attendance details.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => widget.onNavigateTab('bunk-planner'),
+                        icon: const Icon(Icons.calculate_outlined, size: 17),
+                        label: const Text('Bunk Planner'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => widget.onNavigateTab('attendance'),
+                        child: const Text('Details'),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 12),
-          AttendlyCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'All Academic & Financial Modules',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _QuickNavChip(
-                      label: 'Internal Marks (BETA)',
-                      icon: Icons.assignment_outlined,
-                      onTap: () => widget.onNavigateTab('internals'),
-                    ),
-                    _QuickNavChip(
-                      label: 'CGPA & Credits',
-                      icon: Icons.school_outlined,
-                      onTap: () => widget.onNavigateTab('cgpa'),
-                    ),
-                    _QuickNavChip(
-                      label: 'Fee Payments & Structure',
-                      icon: Icons.account_balance_wallet_outlined,
-                      onTap: () => widget.onNavigateTab('payments'),
-                    ),
-                    _QuickNavChip(
-                      label: 'Profile & Courses',
-                      icon: Icons.person_outline_rounded,
-                      onTap: () => widget.onNavigateTab('profile'),
-                    ),
-                    _QuickNavChip(
-                      label: 'Settings & Offline',
-                      icon: Icons.tune_rounded,
-                      onTap: () => widget.onNavigateTab('settings'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
-class _OverviewStatTile extends StatelessWidget {
-  const _OverviewStatTile({
-    required this.title,
-    required this.value,
-    required this.subtitle,
-    required this.accentBg,
-    required this.accentInk,
-    required this.icon,
-    required this.onTap,
-  });
-
-  final String title;
-  final String value;
-  final String subtitle;
-  final Color accentBg;
-  final Color accentInk;
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Stack(
-      children: [
-        AttendlyCard(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
+          // Section B2 — Today's Schedule Timeline
+          RepaintBoundary(
+            child: AttendlyCard(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: accentBg,
-                      borderRadius: BorderRadius.circular(9),
+                  AttendlySectionHeader(
+                    title: "Today's Schedule",
+                    subtitle: ttReport == null
+                        ? (ttError != null ? 'Unavailable' : 'Current session')
+                        : '${IstClock.weekdayFullNames[todayShort] ?? todayShort} • ${todaySessions.length} classes',
+                    trailing: TextButton(
+                      onPressed: () => widget.onNavigateTab('timetable'),
+                      child: const Text('Full Schedule'),
                     ),
-                    child: Icon(icon, size: 17, color: accentInk),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: c.textSecondary,
+                  const SizedBox(height: 8),
+                  if (ttLoading && ttReport == null)
+                    const LinearProgressIndicator(minHeight: 3)
+                  else if (ttError != null && ttReport == null)
+                    AttendlyInlineBanner(
+                      tone: AttendlyBannerTone.warning,
+                      message: 'Unavailable • Open Timetable to choose session or retry.',
+                      actionLabel: 'Open',
+                      onAction: () => widget.onNavigateTab('timetable'),
+                    )
+                  else if (todaySessions.isEmpty)
+                    Text(
+                      'No classes scheduled today.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    )
+                  else ...[
+                    for (final item in todaySessions.take(4)) ...[
+                      Builder(
+                        builder: (context) {
+                          final status = SchedulingEngine.classifyTimedClass(
+                            dayShort: item.day,
+                            startPeriod: item.startPeriod,
+                            endPeriod: item.endPeriod,
+                            periodsInferred: ttReport?.periodsInferred ?? true,
+                          );
+                          final name = subjectNames[(item.courseCode ?? '').toUpperCase()] ??
+                              item.courseCode ??
+                              'Class';
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: c.cardSubtle,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: c.accentSoft,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    item.slotLabel,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: AttendlyType.tabular,
+                                      color: c.accent,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                                      ),
+                                      Text(
+                                        [
+                                          if (item.timeLabel(ttReport?.periodsInferred ?? true) != null)
+                                            item.timeLabel(ttReport?.periodsInferred ?? true)!,
+                                          if ((item.room ?? '').isNotEmpty) 'Room ${item.room}',
+                                        ].join(' · '),
+                                        style: Theme.of(context).textTheme.bodySmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                status == ScheduleEventStatus.ongoing
+                                    ? StatusPill.success(context, status.label)
+                                    : StatusPill.info(context, status.label),
+                              ],
+                            ),
+                          );
+                        },
                       ),
-                    ),
-                  ),
+                    ],
+                  ],
                 ],
               ),
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  color: c.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Section C — Compact Academic Summary Row (intrinsic sizing)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: AttendlyStatTile(
+                  label: 'Exam Seating',
+                  value: seatingSummary == null
+                      ? 'View'
+                      : '${seatingSummary.today + seatingSummary.upcoming}',
+                  subtitle: seatingSummary == null
+                      ? 'Check exam rooms'
+                      : (seatingSummary.nearest != null
+                          ? 'Room ${seatingSummary.nearest!.roomNo}'
+                          : 'No upcoming exams'),
+                  icon: Icons.event_seat_outlined,
+                  onTap: () => widget.onNavigateTab('seating'),
                 ),
               ),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: c.textSecondary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: AttendlyStatTile(
+                  label: 'Modules',
+                  value: attReport == null ? '—' : '${attReport.courses.length}',
+                  subtitle: 'Courses synced',
+                  icon: Icons.school_outlined,
+                  onTap: () => widget.onNavigateTab('cgpa'),
+                ),
               ),
             ],
           ),
-        ),
-        Positioned.fill(
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(18),
-              onTap: onTap,
+          const SizedBox(height: 12),
+
+          // Section D — Subjects Requiring Attention
+          if (sortedCourses.isNotEmpty)
+            AttendlyCard(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AttendlySectionHeader(
+                    title: 'Subjects Requiring Attention',
+                    trailing: TextButton(
+                      onPressed: () => widget.onNavigateTab('attendance'),
+                      child: const Text('View All'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final row in sortedCourses.take(5))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  row.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                                ),
+                                Text(
+                                  row.code,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            LtpsCalculator.formatPct(row.pct),
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: AttendlyType.tabular,
+                              color: (row.pct ?? 100) < targetPercent ? c.danger : c.success,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
             ),
+
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ActionChip(
+                avatar: const Icon(Icons.assignment_outlined, size: 16),
+                label: const Text('Internal Marks'),
+                onPressed: () => widget.onNavigateTab('internals'),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.school_outlined, size: 16),
+                label: const Text('CGPA & Credits'),
+                onPressed: () => widget.onNavigateTab('cgpa'),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.account_balance_wallet_outlined, size: 16),
+                label: const Text('Fee Payments'),
+                onPressed: () => widget.onNavigateTab('payments'),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.person_outline_rounded, size: 16),
+                label: const Text('Profile'),
+                onPressed: () => widget.onNavigateTab('profile'),
+              ),
+            ],
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class _QuickNavChip extends StatelessWidget {
-  const _QuickNavChip({
-    required this.label,
-    required this.icon,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return ActionChip(
-      avatar: Icon(icon, size: 16),
-      label: Text(label, style: const TextStyle(fontSize: 12.5)),
-      onPressed: onTap,
+        ],
+      ),
     );
   }
 }

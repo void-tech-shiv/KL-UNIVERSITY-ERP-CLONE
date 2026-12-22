@@ -7,10 +7,12 @@ class SkeletonLoader extends StatefulWidget {
     super.key,
     this.itemCount = 4,
     this.height = 92,
+    this.shrinkWrap = false,
   });
 
   final int itemCount;
   final double height;
+  final bool shrinkWrap;
 
   @override
   State<SkeletonLoader> createState() => _SkeletonLoaderState();
@@ -43,14 +45,16 @@ class _SkeletonLoaderState extends State<SkeletonLoader>
       builder: (context, _) {
         final alpha = 0.35 + (_controller.value * 0.35);
         return ListView.separated(
-          padding: const EdgeInsets.all(14),
+          padding: widget.shrinkWrap ? EdgeInsets.zero : const EdgeInsets.all(14),
+          shrinkWrap: widget.shrinkWrap,
+          physics: widget.shrinkWrap ? const NeverScrollableScrollPhysics() : null,
           itemCount: widget.itemCount,
           separatorBuilder: (_, _) => const SizedBox(height: 12),
           itemBuilder: (_, _) => Container(
             height: widget.height,
             decoration: BoxDecoration(
               color: c.cardBg,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: c.border),
             ),
             padding: const EdgeInsets.all(14),

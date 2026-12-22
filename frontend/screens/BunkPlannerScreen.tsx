@@ -332,22 +332,18 @@ export default memo(function BunkPlannerScreen({
 
   return (
     <div className="at-planner">
-      <div className="at-planner-heading">
-        <div>
-          <div className="at-section-label">
-            <span className="at-label-dot" /> TIMETABLE SIMULATOR
-          </div>
+      <div className="at-v10-page-header">
+        <div className="at-v10-page-header-copy">
           <h1>Smart Bunk Planner</h1>
           <p>
-            Simulate multi-day attend/bunk choices against your verified LTPS attendance and weekly
-            ERP schedule without altering live records.
+            Simulate attend and miss choices against your weighted LTPS attendance and weekly schedule.
           </p>
         </div>
 
-        <div className="at-planner-head-actions">
+        <div className="at-v10-page-actions at-planner-head-actions">
           <button
             type="button"
-            className="at-btn at-btn-ghost"
+            className="at-btn at-btn-outline at-btn-sm"
             onClick={handleResetAll}
             disabled={
               Object.keys(selections).length === 0 &&
@@ -355,16 +351,16 @@ export default memo(function BunkPlannerScreen({
               recordedKeys.length === 0 &&
               Object.keys(unitOverrides).length === 0
             }>
-            <RotateCcw size={15} />
+            <RotateCcw size={14} />
             Reset All
           </button>
           <button
             type="button"
-            className="at-btn at-btn-primary"
+            className="at-btn at-btn-primary at-btn-sm"
             disabled={!canSyncSession || busyRefreshing}
             onClick={() => void handleRefreshErpData()}>
-            <RefreshCw size={15} className={busyRefreshing ? 'at-spin-icon' : ''} />
-            {busyRefreshing ? 'Syncing…' : 'Refresh ERP Data'}
+            <RefreshCw size={14} className={busyRefreshing ? 'at-spin-icon' : ''} />
+            {busyRefreshing ? 'Syncing…' : 'Refresh Data'}
           </button>
         </div>
       </div>
