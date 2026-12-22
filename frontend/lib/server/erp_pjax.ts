@@ -35,6 +35,14 @@ function matchesErpGetRoute(method: string, targetUrl: string, route: string): b
   }
 }
 
+export function usesAttendanceRegisterGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'studentattendance/studentdailyattendance/getindicregister',
+  );
+}
+
 export function usesTimetableDocumentGet(method:string,targetUrl:string):boolean {
   return matchesErpGetRoute(
     method,
@@ -87,20 +95,56 @@ export function usesInternalMarksSubRouteGet(method: string, targetUrl: string):
   try {
     const target = new URL(targetUrl);
     const route = target.searchParams.get('r') || '';
+    const isAllowedPrefix =
+      route.startsWith('studentinfo/') || route.startsWith('examsection/');
     return (
       method.toUpperCase() === 'GET' &&
       target.protocol === 'https:' &&
       target.hostname === 'newerp.kluniversity.in' &&
       target.pathname === '/index.php' &&
-      route.startsWith('studentinfo/') &&
+      isAllowedPrefix &&
       route !== 'studentinfo/studentendexamresult/getstudentinternalmarks' &&
       route !== 'studentinfo/studentprofileinfo/viewprofileindi' &&
       route !== 'studentinfo/studentdisciplineinfo/tab_index_personal' &&
-      route !== 'studentinfo/studentcoursemappingmasterinfoview/tab_index_personal'
+      route !== 'studentinfo/studentcoursemappingmasterinfoview/tab_index_personal' &&
+      route !== 'studentinfo/studentcoursemappingmasterinfoview/getstudentcourseshandouts' &&
+      route !== 'studentinfo/studentcoursemappingmasterinfoview/viewhandout'
     );
   } catch {
     return false;
   }
+}
+
+export function usesHandoutsDocumentGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'studentinfo/studentcoursemappingmasterinfoview/getstudentcourseshandouts',
+  );
+}
+
+export function usesHandoutsByIdPost(method: string, targetUrl: string): boolean {
+  try {
+    const target = new URL(targetUrl);
+    return (
+      method.toUpperCase() === 'POST' &&
+      target.protocol === 'https:' &&
+      target.hostname === 'newerp.kluniversity.in' &&
+      target.pathname === '/index.php' &&
+      target.searchParams.get('r') ===
+        'studentinfo/studentcoursemappingmasterinfoview/getstudentcourseshandoutsbyid'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function usesHandoutDetailGet(method: string, targetUrl: string): boolean {
+  return matchesErpGetRoute(
+    method,
+    targetUrl,
+    'studentinfo/studentcoursemappingmasterinfoview/viewhandout',
+  );
 }
 
 export function usesPaymentsSubRouteGet(method: string, targetUrl: string): boolean {
