@@ -1172,3 +1172,130 @@ test('Live KL ERP HostelStudentOutpassRequestsInfo forms bind Local & Home paylo
   assert.equal(homeBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_in_time]'), '2026-12-26 18:30:00');
   assert.equal(homeBody.get('HostelStudentOutpassRequestsInfo[hostotpiid_otpass_reason]'), 'Family function at hometown');
 });
+
+function submittedHistory(request = localRequest, totalItems = 1) {
+  const isHome = request.category === 'multiday';
+  const out = isHome ? request.appliedDateIso + ' ' + request.outTime : request.outTime;
+  const back = isHome ? request.returnDateIso + ' ' + request.inTime : request.inTime;
+  return buildOutpassHtmlPage({
+    totalItems,
+    rowsOverride: i => '<tr><td>OP-' + i + '</td><td>' + STUDENT_ID + '</td><td>' +
+      request.appliedDateIso + '</td><td>' + out + '</td><td>' + back + '</td><td>' +
+      request.reason + '</td><td>Hostel</td><td>-</td><td>-</td><td>Pending</td>' +
+      '<td>-</td><td>-</td><td>-</td><td>View</td></tr>',
+  });
+}
+
+test('redirects require a fresh authenticated history row and never replay the POST', async () => {
+  for (const [status, headers, request] of [
+    [302, { 'X-Redirect': OUTPASS_LIST_PATH }, localRequest],
+    [303, { Location: OUTPASS_LIST_PATH }, localRequest],
+    [302, { 'X-Pjax-Url': OUTPASS_LIST_PATH }, homeRequest],
+    [302, {}, localRequest],
+    [200, { 'X-Redirect': OUTPASS_HOURLY_FORM_PATH }, localRequest],
+    [307, { Location: 'https://example.invalid/view' }, homeRequest],
+    [308, { Location: '/unrecognized?return=login' }, localRequest],
+  ]) {
+    const reads = [];
+    const { apply, posts } = mockStudentSession({
+      post: () => new Response(null, { status, headers }),
+      history: (path, sent) => {
+        if (!sent) return buildOutpassHtmlPage({ totalItems: 0 });
+        reads.push(path);
+        return submittedHistory(request);
+      },
+    });
+    const result = await apply(request);
+    assert.equal(result.ok, true, JSON.stringify({ status, headers, result }));
+    assert.equal(result.result.requestId, 'OP-1');
+    assert.equal(result.result.approvalStatus, 'pending');
+    assert.equal(result.result.upstreamVerified, true);
+    assert.deepEqual(reads, [OUTPASS_LIST_PATH]);
+    assert.equal((await apply(request)).code, 'OUTPASS_DUPLICATE_SUBMISSION');
+    assert.equal(posts.length, 1);
+  }
+});
+
+test('delayed confirmation uses one extra GET and retains the actual ERP status', async () => {
+  let reads = 0;
+  const { apply, posts } = mockStudentSession({
+    post: () => new Response(null, { status: 302, headers: { 'X-Redirect': OUTPASS_LIST_PATH } }),
+    history: (_, sent) => sent && ++reads === 2
+      ? submittedHistory().replace('Pending', 'Rejected')
+      : buildOutpassHtmlPage({ totalItems: 0 }),
+  });
+  const result = await apply(localRequest);
+  assert.equal(result.ok, true);
+  assert.equal(result.result.approvalStatus, 'rejected');
+  assert.equal(reads, 2);
+  assert.equal(posts.length, 1);
+});
+
+test('redirects to sign-in expire the session without following the URL or resending', async () => {
+  for (const header of ['Location', 'X-Redirect', 'X-Pjax-Url']) {
+    let reads = 0;
+    const { apply, posts } = mockStudentSession({
+      post: () => new Response(null, { status: 302, headers: { [header]: '/index.php?r=site%2Flogin' } }),
+      history: (_, sent) => {
+        if (sent) reads++;
+        return buildOutpassHtmlPage({ totalItems: 0 });
+      },
+    });
+    const result = await apply(localRequest);
+    assert.equal(result.status, 401);
+    assert.equal(result.clearSession, true);
+    assert.equal(result.uncertain, true);
+    assert.equal(reads, 0);
+    assert.equal((await apply(localRequest)).code, 'OUTPASS_UNCERTAIN_SUBMISSION');
+    assert.equal(posts.length, 1);
+  }
+});
+
+test('ambiguous, old, unowned, synthetic and unrelated rows cannot verify a redirect', async () => {
+  const before = buildOutpassHtmlPage({ totalItems: 1 });
+  for (const after of [
+    submittedHistory(localRequest, 2),
+    submittedHistory().replace('OP-1', 'OP-1001'),
+    submittedHistory().replaceAll(STUDENT_ID, '1111122222'),
+    submittedHistory().replaceAll(STUDENT_ID, ''),
+    submittedHistory().replace('OP-1', '-'),
+    submittedHistory().replace('Hostotpild', 'Reference'),
+    submittedHistory().replace(localRequest.reason, 'Different reason'),
+    submittedHistory().replace('14:30', '15:00'),
+    '<p>History not available</p>',
+  ]) {
+    let reads = 0;
+    const { apply, posts } = mockStudentSession({
+      post: () => new Response(null, { status: 302, headers: { 'X-Redirect': OUTPASS_LIST_PATH } }),
+      history: (_, sent) => {
+        if (!sent) return before;
+        reads++;
+        return after;
+      },
+    });
+    const result = await apply(localRequest);
+    assert.equal(result.ok, false);
+    assert.equal(result.uncertain, true);
+    assert.ok(reads > 0 && reads <= 2);
+    assert.equal((await apply({ ...localRequest, submissionKey: 'op_try_another_key' })).code,
+      'OUTPASS_UNCERTAIN_SUBMISSION');
+    assert.equal(posts.length, 1);
+  }
+});
+
+test('missing confirmation never triggers more than two history checks or a second write', async () => {
+  let reads = 0;
+  const { apply, posts } = mockStudentSession({
+    post: () => new Response(null, { status: 302 }),
+    history: (_, sent) => {
+      if (sent) reads++;
+      return buildOutpassHtmlPage({ totalItems: 0 });
+    },
+  });
+  const result = await apply(localRequest);
+  assert.equal(result.code, 'OUTPASS_CONFIRMATION_MISSING');
+  assert.equal(result.uncertain, true);
+  assert.equal(reads, 2);
+  assert.equal((await apply(localRequest)).code, 'OUTPASS_UNCERTAIN_SUBMISSION');
+  assert.equal(posts.length, 1);
+});

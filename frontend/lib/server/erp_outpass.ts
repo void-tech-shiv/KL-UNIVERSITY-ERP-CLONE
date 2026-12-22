@@ -138,7 +138,7 @@ function checkStudentOutpassMarkers(
   $: ReturnType<typeof load>,
   html: string,
   authenticatedStudentId: string,
-): void {
+): boolean {
   if (!/^\d{5,24}$/.test(authenticatedStudentId)) {
     throw new OutpassUpstreamError(
       'Unable to load hostel outpass records. Please try again.',
@@ -211,6 +211,7 @@ function checkStudentOutpassMarkers(
       'ACCOUNT_MISMATCH',
     );
   }
+  return idMatch?.[1] === authenticatedStudentId || navUserElipse === authenticatedStudentId;
 }
 
 export type ParsedOutpassPage = {
@@ -359,6 +360,7 @@ export function parseOutpassHistoryPageHtml(
   html: string,
   authenticatedStudentId: string,
   expectedPage = 1,
+  requireIdentity = false,
 ): ParsedOutpassPage {
   if (!Number.isSafeInteger(expectedPage) || expectedPage < 1 || expectedPage > 200) {
     throw new OutpassUpstreamError(
@@ -370,7 +372,7 @@ export function parseOutpassHistoryPageHtml(
   }
 
   const $ = load(html || '');
-  checkStudentOutpassMarkers($, html, authenticatedStudentId);
+  const ownerVerified = checkStudentOutpassMarkers($, html, authenticatedStudentId);
 
   let matchedTable: Parameters<typeof $>[0] | null = null;
   let headers: string[] = [];
@@ -388,6 +390,7 @@ export function parseOutpassHistoryPageHtml(
 
     const hasId = candidates.some(
       (h) =>
+        h === 'hostotpiid' ||
         h === 'hostotpild' ||
         h === 'hostopild' ||
         h === 'hostel outpass id' ||
@@ -434,14 +437,16 @@ export function parseOutpassHistoryPageHtml(
     return -1;
   };
 
+  // The generic "id" must never match a student or warden ID by substring.
   const reqIdCol = colIndex([
+    'hostotpiid',
     'hostotpild',
     'hostopild',
     'hostel outpass id',
     'outpass id',
     'request id',
     'id',
-  ]);
+  ], false);
   const studentIdCol = colIndex(['student uni id', 'student university id', 'university id', 'student id']);
   const outingDateCol = colIndex(['outing date', 'applied date', 'out date', 'date']);
   const outTimeCol = colIndex(['out time', 'departure time', 'out datetime']);
@@ -526,6 +531,14 @@ export function parseOutpassHistoryPageHtml(
           'ACCOUNT_MISMATCH',
         );
       }
+    }
+
+    if (requireIdentity && !ownerVerified &&
+        (studentIdCol < 0 || cells[studentIdCol] !== authenticatedStudentId)) {
+      throw new OutpassUpstreamError(
+        'Could not confirm the account for this request.',
+        'UPSTREAM_UNVERIFIED', 'OUTPASS_OWNER_UNVERIFIED', 'ACCOUNT_MISMATCH',
+      );
     }
 
     const requestId =
@@ -791,6 +804,27 @@ export function extractOutpassFormCsrf(html: string): string | null {
   return token || null;
 }
 
+// A redirect is a hint to check our own history endpoint, never a URL to fetch.
+// Yii can use X-Redirect for AJAX and X-Pjax-Url for PJAX instead of Location.
+function outpassRedirect(response: Response): 'login' | 'verify' | null {
+  const httpRedirect = response.status >= 300 && response.status < 400;
+  if (!httpRedirect && !(response.ok && response.headers.has('x-redirect'))) return null;
+  const origin = new URL(ERP_OUTPASS_LIST_URL).origin;
+  for (const header of ['location', 'x-redirect', 'x-pjax-url']) {
+    const raw = response.headers.get(header);
+    if (!raw) continue;
+    try {
+      const url = new URL(raw, ERP_OUTPASS_LIST_URL);
+      if (url.origin !== origin) continue;
+      const route = url.pathname === '/index.php' ? url.searchParams.get('r') : url.pathname;
+      if (/^\/?(?:site\/)?login\/?$/i.test(route ?? '')) return 'login';
+    } catch {
+      // A missing or malformed redirect still leaves the POST outcome unknown.
+    }
+  }
+  return 'verify';
+}
+
 function matchesSubmittedOuting(row: OutpassRequest, submission: OutpassSubmissionRequest) {
   const end = submission.category === 'multiday' ? submission.returnDateIso : submission.appliedDateIso;
   return row.outTimestampMs === parseOutpassDateTimeMs(submission.appliedDateIso, submission.outTime) &&
@@ -986,12 +1020,7 @@ export async function submitHourlyOutpassRequest({
   try {
     // 1. Authoritative history & daily-limit check before POST
     const listRes = await fetchGet(buildOutpassPagePath(1));
-    if (
-      listRes.status === 401 ||
-      (listRes.status >= 300 &&
-        listRes.status < 400 &&
-        (listRes.headers.get('location') || '').toLowerCase().includes('login'))
-    ) {
+    if (listRes.status === 401 || outpassRedirect(listRes) === 'login') {
       return {
         ok: false,
         status: 401,
@@ -1045,12 +1074,7 @@ export async function submitHourlyOutpassRequest({
     const targetFormPath =
       submission.category === 'multiday' ? OUTPASS_MULTIDAY_FORM_PATH : OUTPASS_HOURLY_FORM_PATH;
     const formRes = await fetchGet(targetFormPath);
-    if (
-      formRes.status === 401 ||
-      (formRes.status >= 300 &&
-        formRes.status < 400 &&
-        (formRes.headers.get('location') || '').toLowerCase().includes('login'))
-    ) {
+    if (formRes.status === 401 || outpassRedirect(formRes) === 'login') {
       return {
         ok: false,
         status: 401,
@@ -1147,84 +1171,61 @@ export async function submitHourlyOutpassRequest({
       };
     }
 
-    if (postRes.status >= 300 && postRes.status < 400) {
-      const location = (postRes.headers.get('location') || '').toLowerCase();
-      if (location.includes('site/login') || location.includes('login')) {
-        releasePrePostKey = true;
-        return {
-          ok: false,
-          status: 401,
-          code: 'UPSTREAM_LOGIN',
-          error: 'Your ERP session has expired. Please sign in again.',
-          clearSession: true,
+    const sessionLostAfterPost = (): OutpassSubmitOutcome => {
+      submissionGuardMap.set(keySlot, { ...range, state: 'uncertain', updatedAtMs: nowMs });
+      return {
+        ok: false, status: 401, code: 'UPSTREAM_LOGIN', clearSession: true, uncertain: true,
+        error: 'Sign in again and check Request History before submitting another request.',
+      };
+    };
+
+    const redirect = outpassRedirect(postRes);
+    if (postRes.status === 401 || redirect === 'login') return sessionLostAfterPost();
+
+    if (redirect === 'verify') {
+      // Only read the student's canonical history. Allow one short delay for a new
+      // row to appear. In particular, never replay a POST after a 307 or 308.
+      const priorIds = new Set(prior.map(row => row.requestId));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt) await new Promise(resolve => setTimeout(resolve, 600));
+        const after = await fetchGet(buildOutpassPagePath(1));
+        const afterRedirect = outpassRedirect(after);
+        if (after.status === 401 || afterRedirect === 'login') return sessionLostAfterPost();
+        if (!after.ok || afterRedirect) break;
+        const page = parseOutpassHistoryPageHtml(await after.text(), authenticatedStudentId, 1, true);
+        const matches = page.records.filter(row =>
+          row.outingCategory === submission.category && matchesSubmittedOuting(row, submission));
+        if (!matches.length) continue;
+        const [created] = matches;
+        if (matches.length !== 1 || priorIds.has(created.requestId) ||
+            /^row-\d+-\d+$/.test(created.requestId) ||
+            (created.reason !== 'Not specified' &&
+              cleanOutpassText(created.reason) !== cleanOutpassText(submission.reason))) break;
+
+        const result: OutpassSubmissionResult = {
+          submitted: true,
+          source: 'erp',
+          upstreamVerified: true,
+          requestId: created.requestId,
+          approvalStatus: created.approvalStatus,
+          approvalLabel: created.approvalLabel,
+          message: OUTPASS_SUBMIT_SUCCESS_MESSAGE,
+          appliedDateIso: submission.appliedDateIso,
+          outTime: submission.outTime,
+          inTime: submission.inTime,
+          durationLabel: parsedPayload.durationLabel,
+          createdRequest: created,
         };
-      }
-      if (location.includes('my_outpass_list') || location.includes('view')) {
-        // ERP redirected cleanly to history list after creation; fetch updated page 1
-        const afterRes = await fetchGet(buildOutpassPagePath(1));
-        if (afterRes.ok) {
-          const afterHtml = await afterRes.text();
-          const parsedAfter = parseOutpassHistoryPageHtml(afterHtml, authenticatedStudentId, 1);
-          const created = parsedAfter.records.find(r => matchesSubmittedOuting(r, submission));
-          if (!created) {
-            submissionGuardMap.set(keySlot, { ...range, state: 'uncertain', updatedAtMs: nowMs });
-            return {
-              ok: false, status: 502, code: 'OUTPASS_CONFIRMATION_MISSING',
-              error: 'Check Request History before submitting again. The new request could not be confirmed.',
-              uncertain: true,
-            };
-          }
-          const result: OutpassSubmissionResult = {
-            submitted: true,
-            source: 'erp',
-            upstreamVerified: true,
-            requestId: created?.requestId || null,
-            approvalStatus: created?.approvalStatus ?? 'pending',
-            approvalLabel: created?.approvalLabel ?? 'Pending',
-            message: OUTPASS_SUBMIT_SUCCESS_MESSAGE,
-            appliedDateIso: submission.appliedDateIso,
-            outTime: submission.outTime,
-            inTime: submission.inTime,
-            durationLabel: parsedPayload.durationLabel,
-            createdRequest: created,
-          };
-          submissionGuardMap.set(keySlot, {
-            state: 'succeeded',
-            updatedAtMs: nowMs,
-            ...range,
-          });
-          return { ok: true, status: 200, result };
-        }
-        submissionGuardMap.set(keySlot, { ...range, state: 'uncertain', updatedAtMs: nowMs });
-        return {
-          ok: false,
-          status: 502,
-          code: 'OUTPASS_SUBMIT_CONFIRM_FAILED',
-          error:
-            'Outpass request was sent, but history confirmation could not be loaded. Check Request History before submitting again.',
-          uncertain: true,
-        };
+        submissionGuardMap.set(keySlot, { ...range, state: 'succeeded', updatedAtMs: nowMs });
+        return { ok: true, status: 200, result };
       }
       submissionGuardMap.set(keySlot, { ...range, state: 'uncertain', updatedAtMs: nowMs });
       return {
-        ok: false,
-        status: 502,
-        code: 'OUTPASS_SUBMIT_REDIRECT',
-        error: 'Unexpected ERP redirect after submission. Check Request History before trying again.',
-        uncertain: true,
+        ok: false, status: 502, code: 'OUTPASS_CONFIRMATION_MISSING', uncertain: true,
+        error: 'ERP has not confirmed this request yet. Check Request History before submitting again.',
       };
     }
 
-    if (postRes.status === 401) {
-      releasePrePostKey = true;
-      return {
-        ok: false,
-        status: 401,
-        code: 'UPSTREAM_LOGIN',
-        error: 'Your ERP session has expired. Please sign in again.',
-        clearSession: true,
-      };
-    }
     if (postRes.status === 403) {
       releasePrePostKey = true;
       return {
