@@ -3,8 +3,12 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEq
 import { cookies, headers } from 'next/headers';
 import { load } from 'cheerio/slim';
 import {
+  usesAttendanceRegisterGet,
   usesCoursesDocumentGet,
   usesDisciplineDocumentGet,
+  usesHandoutDetailGet,
+  usesHandoutsByIdPost,
+  usesHandoutsDocumentGet,
   usesInternalMarksDocumentGet,
   usesInternalMarksSubRouteGet,
   usesOutpassHourlyDocumentGet,
@@ -116,16 +120,20 @@ export async function upstream(
   state: ERPState | {upstream: Record<string,string>; csrf?: string},
   method = 'GET',
   body?: URLSearchParams | FormData,
-  options?: { actorKey?: string },
+  options?: { actorKey?: string; erpCsrfToken?: string },
 ) {
   const target=url(path);
   const timetableDocumentGet=usesTimetableDocumentGet(method,target);
+  const attendanceRegisterGet=usesAttendanceRegisterGet(method,target);
   const coursesDocumentGet=usesCoursesDocumentGet(method,target);
   const profileDocumentGet=usesProfileDocumentGet(method,target);
   const disciplineDocumentGet=usesDisciplineDocumentGet(method,target);
   const paymentsDocumentGet=usesPaymentsDocumentGet(method,target);
   const internalMarksDocumentGet=usesInternalMarksDocumentGet(method,target);
   const internalMarksSubRouteGet=usesInternalMarksSubRouteGet(method,target);
+  const handoutsDocumentGet=usesHandoutsDocumentGet(method,target);
+  const handoutsByIdPost=usesHandoutsByIdPost(method,target);
+  const handoutDetailGet=usesHandoutDetailGet(method,target);
   const outpassListDocumentGet=usesOutpassListDocumentGet(method,target);
   const outpassHourlyDocumentGet=usesOutpassHourlyDocumentGet(method,target);
   const paymentsSubRouteGet=usesPaymentsSubRouteGet(method,target);
@@ -153,37 +161,48 @@ export async function upstream(
             'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',
           }),
           'X-Requested-With':'XMLHttpRequest',
+          ...(options?.erpCsrfToken ? {'X-CSRF-Token': options.erpCsrfToken} : {}),
           // Official NewERP login is handled by Yii/PJAX. Use PJAX only
           // for the login submission; attendance requests remain unchanged.
           ...(officialLoginPost ? {'X-PJAX':'true'} : {}),
           'Origin':ROOT,
-          'Referer':ROOT+'/',
-          'Accept':'text/html, */*; q=0.01',
+          'Referer':handoutsByIdPost
+            ?ROOT+'/index.php?r=studentinfo%2Fstudentcoursemappingmasterinfoview%2Fgetstudentcourseshandouts'
+            :ROOT+'/',
+          'Accept':handoutsByIdPost?'text/plain, */*; q=0.01':'text/html, */*; q=0.01',
         } : {
           // The university timetable result is a browser-addressable GET page.
           // Do not send PJAX or XHR headers for it: they can change the HTML shape.
           // Leave all other GET routes (attendance, CGPA, seating, CAPTCHA) untouched.
-          'Referer':timetableDocumentGet
-            ?ROOT+'/index.php?r=timetables%2Funiversitymasteracademictimetableview%2Findexstudentindisearch'
-            :coursesDocumentGet||disciplineDocumentGet
-              ?ROOT+'/index.php?r=studentinfo%2Fstudentprofileinfo%2Fviewprofileindi'
-              :paymentsSubRouteGet
-                ?ROOT+'/index.php?r=feepayments%2Fstudentfeeorderdetailsinfo%2Fmy_fee_orders'
-                :internalMarksSubRouteGet
-                  ?ROOT+'/index.php?r=studentinfo%2Fstudentendexamresult%2Fgetstudentinternalmarks'
-                  :outpassHourlyDocumentGet
-                    ?ROOT+'/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fmy_outpass_list'
-                    :profileDocumentGet||paymentsDocumentGet||internalMarksDocumentGet||outpassListDocumentGet
-                      ?ROOT+'/index.php'
-                      :ROOT+'/',
-          ...(timetableDocumentGet?{
+          ...((attendanceRegisterGet || internalMarksSubRouteGet || handoutDetailGet) ? {
+            'X-Requested-With':'XMLHttpRequest',
+            ...(options?.erpCsrfToken ? {'X-CSRF-Token': options.erpCsrfToken} : {}),
+          } : {}),
+          'Referer':attendanceRegisterGet
+            ?ROOT+'/index.php?r=studentattendance%2Fstudentdailyattendance%2Fsearchgetinput'
+            :timetableDocumentGet
+              ?ROOT+'/index.php?r=timetables%2Funiversitymasteracademictimetableview%2Findexstudentindisearch'
+              :coursesDocumentGet||disciplineDocumentGet
+                ?ROOT+'/index.php?r=studentinfo%2Fstudentprofileinfo%2Fviewprofileindi'
+                :paymentsSubRouteGet
+                  ?ROOT+'/index.php?r=feepayments%2Fstudentfeeorderdetailsinfo%2Fmy_fee_orders'
+                  :internalMarksSubRouteGet
+                    ?ROOT+'/index.php?r=studentinfo%2Fstudentendexamresult%2Fgetstudentinternalmarks'
+                    :handoutDetailGet
+                      ?ROOT+'/index.php?r=studentinfo%2Fstudentcoursemappingmasterinfoview%2Fgetstudentcourseshandouts'
+                      :outpassHourlyDocumentGet
+                        ?ROOT+'/index.php?r=hostel%2Fhostel-student-outpass-requests-info%2Fmy_outpass_list'
+                        :profileDocumentGet||paymentsDocumentGet||internalMarksDocumentGet||handoutsDocumentGet||outpassListDocumentGet
+                          ?ROOT+'/index.php'
+                          :ROOT+'/',
+          ...((attendanceRegisterGet||internalMarksSubRouteGet||handoutDetailGet)?{
+            'Accept':'text/html, */*; q=0.01',
+          }:timetableDocumentGet?{
             'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          }:coursesDocumentGet||profileDocumentGet||disciplineDocumentGet||paymentsDocumentGet||internalMarksDocumentGet||outpassListDocumentGet||outpassHourlyDocumentGet?{
+          }:coursesDocumentGet||profileDocumentGet||disciplineDocumentGet||paymentsDocumentGet||internalMarksDocumentGet||handoutsDocumentGet||outpassListDocumentGet||outpassHourlyDocumentGet?{
             'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           }:paymentsSubRouteGet?{
             'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf,image/webp,*/*;q=0.8',
-          }:internalMarksSubRouteGet?{
-            'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           }:{})
         }),
       }, body,
