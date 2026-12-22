@@ -88,6 +88,9 @@ test('Wrangler configs use R2 only (D1 removed) and V8 MongoDB schema matches co
     assert.match(schemaPy, new RegExp(`"${col}"`));
   }
   assert.match(schemaPy, /\("hostel_outpass", False,/);
+  assert.match(schemaPy, /\("attendance_register", True,/);
+  assert.match(schemaPy, /\("internal_marks_beta", True,/);
+  assert.match(schemaPy, /\("course_handouts", True,/);
   assert.match(schemaPy, /\("advertisements", False,/);
 });
 
