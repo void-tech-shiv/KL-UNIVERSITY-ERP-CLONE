@@ -57,6 +57,12 @@ import type { ProfileResponse } from '../lib/profile_types';
 import type { OutpassSubView } from '../lib/outpass_types';
 import { AppSidebarFooter, AppSidebarHeader } from '../components/AppSidebar';
 import { AttendanceDonut } from '../components/AttendanceDonut';
+import { AttendanceRegisterModal } from '../components/AttendanceRegisterModal';
+import {
+  clearAttendanceRegisterClientCache,
+  fetchAttendanceRegisterDetail,
+  type AttendanceRegisterDetail,
+} from '../lib/client/attendance_register_api';
 import { EmptyState } from '../components/EmptyState';
 import type { ExamSeatItem } from '../components/ExamCard';
 import { FeatureErrorBoundary } from '../components/FeatureErrorBoundary';
@@ -82,6 +88,9 @@ const BunkPlannerScreen = dynamic(() => retryDynamicImport(() => import('./BunkP
 });
 const InternalMarksScreen = dynamic(() => retryDynamicImport(() => import('./InternalMarksScreen')), {
   loading: () => <LoadingSkeleton rows={4} label="Loading internal marks" />,
+});
+const HandoutsScreen = dynamic(() => retryDynamicImport(() => import('./HandoutsScreen')), {
+  loading: () => <LoadingSkeleton rows={4} label="Loading course handouts" />,
 });
 const ExamSeatingScreen = dynamic(() => retryDynamicImport(() => import('./ExamSeatingScreen')), {
   loading: () => <LoadingSkeleton rows={4} label="Loading exam seating" />,
@@ -285,6 +294,7 @@ export default function AttendanceWorkspace({
   const [view, setView] = useState<WorkspaceTab>('overview');
   const [outpassRouteSubView, setOutpassRouteSubView] = useState<OutpassSubView>('dashboard');
   const [internalMarksNonce, setInternalMarksNonce] = useState(0);
+  const [handoutsNonce, setHandoutsNonce] = useState(0);
   const [outpassNonce, setOutpassNonce] = useState(0);
   const [profileSubTab, setProfileSubTab] = useState<ProfileSubTabId>('overview');
   const [keptViewsOrder, setKeptViewsOrder] = useState<WorkspaceTab[]>(() => ['overview']);
@@ -328,6 +338,22 @@ export default function AttendanceWorkspace({
   const [paymentsErrorCode, setPaymentsErrorCode] = useState('');
   const [paymentsNonce, setPaymentsNonce] = useState(0);
   const paymentsLoadedKeyRef = useRef('');
+
+  const [registerModal, setRegisterModal] = useState<{
+    open: boolean;
+    academicYear: string;
+    semester: string;
+    courseCode: string;
+    courseName: string;
+    component: Part;
+    section: string;
+    registerToken?: string;
+    loading: boolean;
+    refreshing: boolean;
+    error: string;
+    data: AttendanceRegisterDetail | null;
+  } | null>(null);
+  const registerAbortRef = useRef<AbortController | null>(null);
 
   const activePreferences =
     preferencesForStudent === studentId ? preferences : DEFAULT_STUDENT_PREFERENCES;
@@ -381,6 +407,8 @@ export default function AttendanceWorkspace({
     return () => {
       clearErpMemoryCache();
       clearDecodedAvatarCache();
+      clearAttendanceRegisterClientCache();
+      registerAbortRef.current?.abort();
     };
   }, [studentId]);
 
@@ -498,11 +526,23 @@ export default function AttendanceWorkspace({
     [view, profileSubTab, maxKeepAliveViews, readCurrentScrollOffset, restoreScrollOffset],
   );
 
+  const hiddenWorkspaceTabs = useMemo<WorkspaceTab[]>(() => {
+    const hidden: WorkspaceTab[] = [];
+    if (!(HOSTEL_OUTPASS_ENABLED || cloudFlags.hostel_outpass)) hidden.push('outpass');
+    if (!cloudFlags.course_handouts) hidden.push('handouts');
+    if (!cloudFlags.internal_marks_beta) hidden.push('internals');
+    return hidden;
+  }, [cloudFlags.hostel_outpass, cloudFlags.course_handouts, cloudFlags.internal_marks_beta]);
+
+  const enabledWorkspaceTabs = useMemo(
+    () => MAIN_WORKSPACE_TABS.filter((id) => !hiddenWorkspaceTabs.includes(id)),
+    [hiddenWorkspaceTabs],
+  );
+
   const navigateTo = useCallback(
     (nextView: WorkspaceTab, nextSubTab?: ProfileSubTabId) => {
-      const outpassAllowed = HOSTEL_OUTPASS_ENABLED || cloudFlags.hostel_outpass;
       const resolvedView: WorkspaceTab =
-        !outpassAllowed && nextView === 'outpass' ? 'overview' : nextView;
+        hiddenWorkspaceTabs.includes(nextView) ? 'overview' : nextView;
       const targetSub =
         resolvedView === 'profile'
           ? nextSubTab || preservedSubTabsRef.current.profile || 'overview'
@@ -516,7 +556,7 @@ export default function AttendanceWorkspace({
       }
       applyViewTransition(resolvedView, targetSub);
     },
-    [applyViewTransition, view, profileSubTab, perfMode],
+    [applyViewTransition, hiddenWorkspaceTabs, view, profileSubTab, perfMode],
   );
 
   const handleAdjacentSwipe = useCallback(
@@ -525,14 +565,14 @@ export default function AttendanceWorkspace({
         currentView: view,
         currentSubTab: profileSubTab,
         direction,
-        enabledTabs: MAIN_WORKSPACE_TABS,
+        enabledTabs: enabledWorkspaceTabs,
         preservedSubTabs: preservedSubTabsRef.current,
       });
       if (!target) return false;
       navigateTo(target.view, target.subTab);
       return true;
     },
-    [view, profileSubTab, navigateTo],
+    [view, profileSubTab, enabledWorkspaceTabs, navigateTo],
   );
 
   const canSwipeDirection = useCallback(
@@ -542,7 +582,7 @@ export default function AttendanceWorkspace({
           currentView: view,
           currentSubTab: profileSubTab,
           direction,
-          enabledTabs: MAIN_WORKSPACE_TABS,
+          enabledTabs: enabledWorkspaceTabs,
           preservedSubTabs: preservedSubTabsRef.current,
         }),
       ),
@@ -1046,6 +1086,115 @@ export default function AttendanceWorkspace({
       .map((item) => item.course);
   }, [selectedDisplay, debouncedSubjectSearch, subjectFilter, subjectSort, target]);
 
+  const loadRegisterModalData = useCallback(
+    async (
+      targetParams: {
+        academicYear: string;
+        semester: string;
+        courseCode: string;
+        courseName: string;
+        component: Part;
+        section: string;
+        registerToken?: string;
+      },
+      forceRefresh = false,
+    ) => {
+      registerAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      registerAbortRef.current = ctrl;
+
+      setRegisterModal((prev) => ({
+        open: true,
+        academicYear: targetParams.academicYear,
+        semester: targetParams.semester,
+        courseCode: targetParams.courseCode,
+        courseName: targetParams.courseName,
+        component: targetParams.component,
+        section: targetParams.section,
+        registerToken: targetParams.registerToken,
+        loading: !forceRefresh && prev?.courseCode === targetParams.courseCode ? prev.loading : !forceRefresh,
+        refreshing: forceRefresh,
+        error: '',
+        data:
+          prev?.courseCode === targetParams.courseCode &&
+          prev.component === targetParams.component &&
+          prev.section === targetParams.section
+            ? prev.data
+            : null,
+      }));
+
+      try {
+        const detail = await fetchAttendanceRegisterDetail({
+          studentId,
+          csrfToken,
+          academicYear: targetParams.academicYear,
+          semester: targetParams.semester,
+          courseCode: targetParams.courseCode,
+          component: targetParams.component,
+          section: targetParams.section,
+          registerToken: targetParams.registerToken,
+          forceRefresh,
+          signal: ctrl.signal,
+        });
+        if (ctrl.signal.aborted) return;
+        setRegisterModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                refreshing: false,
+                error: '',
+                data: detail,
+              }
+            : prev,
+        );
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        setRegisterModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                refreshing: false,
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : 'Unable to retrieve detailed attendance register.',
+              }
+            : prev,
+        );
+      }
+    },
+    [studentId, csrfToken],
+  );
+
+  const handleInspectComponent = useCallback(
+    (course: Course, component: Part, section?: string, registerToken?: string) => {
+      if (!cloudFlags.attendance_register) return;
+      const targetYear = selectedDisplay?.academicYear || year;
+      const targetSem = selectedDisplay?.semester || semester;
+      if (!targetYear || !targetSem) return;
+      void loadRegisterModalData(
+        {
+          academicYear: targetYear,
+          semester: targetSem,
+          courseCode: course.code,
+          courseName: course.name,
+          component,
+          section: section || '',
+          registerToken,
+        },
+        false,
+      );
+    },
+    [cloudFlags.attendance_register, selectedDisplay, year, semester, loadRegisterModalData],
+  );
+
+  const handleCloseRegisterModal = useCallback(() => {
+    registerAbortRef.current?.abort();
+    setRegisterModal(null);
+  }, []);
+
   const filteredCourseListNode = !filteredCourses.length ? (
     <EmptyState
       compact
@@ -1066,6 +1215,7 @@ export default function AttendanceWorkspace({
           target={target}
           expandable
           plannerPart={plannerPart}
+          onInspectComponent={cloudFlags.attendance_register ? handleInspectComponent : undefined}
         />
       ))}
     </div>
@@ -1131,6 +1281,10 @@ export default function AttendanceWorkspace({
       setInternalMarksNonce((n) => n + 1);
       return;
     }
+    if (view === 'handouts') {
+      setHandoutsNonce((n) => n + 1);
+      return;
+    }
     if (view === 'payments') {
       refreshPayments();
       return;
@@ -1163,10 +1317,13 @@ export default function AttendanceWorkspace({
             termLabel={termBadge}
           />
           <nav className="at-side-nav" aria-label="Main navigation">
-            {WORKSPACE_NAV_GROUPS.map(({ group, items }) => (
+            {WORKSPACE_NAV_GROUPS.map(({ group, items }) => {
+              const visibleItems = items.filter((item) => !hiddenWorkspaceTabs.includes(item.id));
+              if (visibleItems.length === 0) return null;
+              return (
               <div key={group} className="at-nav-group">
                 {!sidebarCollapsed && <span className="at-nav-group-label">{group}</span>}
-                {items.map((item) => {
+                {visibleItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = view === item.id;
                   return (
@@ -1199,7 +1356,8 @@ export default function AttendanceWorkspace({
                   </a>
                 )}
               </div>
-            ))}
+              );
+            })}
             {!sidebarCollapsed && cloudFlags.advertisements && publicAds.length > 0 && (
               <div style={{ marginTop: 10 }}>
                 <SponsoredAdSlot ads={publicAds} placement="web_sidebar" compact />
@@ -1361,7 +1519,7 @@ export default function AttendanceWorkspace({
               </div>
             )}
 
-            {visitedViews.has('internals') && (
+            {cloudFlags.internal_marks_beta && visitedViews.has('internals') && (
               <div className="at-view-pane" hidden={view !== 'internals'} aria-hidden={view !== 'internals'}>
                 <FeatureErrorBoundary
                   featureName="Internal Marks"
@@ -1373,6 +1531,23 @@ export default function AttendanceWorkspace({
                     preferredYear={activePreferences.currentYear}
                     preferredSemester={activePreferences.currentSemester}
                     refreshTrigger={internalMarksNonce}
+                  />
+                </FeatureErrorBoundary>
+              </div>
+            )}
+
+            {cloudFlags.course_handouts && visitedViews.has('handouts') && (
+              <div className="at-view-pane" hidden={view !== 'handouts'} aria-hidden={view !== 'handouts'}>
+                <FeatureErrorBoundary
+                  featureName="Course Handouts"
+                  resetKey={`${studentId}:${handoutsNonce}`}
+                  onRetry={() => setHandoutsNonce((n) => n + 1)}>
+                  <HandoutsScreen
+                    key={studentId}
+                    studentId={studentId}
+                    preferredYear={activePreferences.currentYear}
+                    preferredSemester={activePreferences.currentSemester}
+                    refreshTrigger={handoutsNonce}
                   />
                 </FeatureErrorBoundary>
               </div>
@@ -1798,7 +1973,37 @@ export default function AttendanceWorkspace({
         </main>
       </div>
 
-      <MobileBottomNavigation active={view} onChange={navigateTo} />
+      <MobileBottomNavigation active={view} onChange={navigateTo} hiddenTabs={hiddenWorkspaceTabs} />
+
+      {registerModal && (
+        <AttendanceRegisterModal
+          open={registerModal.open}
+          courseCode={registerModal.courseCode}
+          courseName={registerModal.courseName}
+          component={registerModal.component}
+          section={registerModal.section}
+          target={target}
+          loading={registerModal.loading}
+          refreshing={registerModal.refreshing}
+          error={registerModal.error}
+          data={registerModal.data}
+          onClose={handleCloseRegisterModal}
+          onRefresh={() =>
+            void loadRegisterModalData(
+              {
+                academicYear: registerModal.academicYear,
+                semester: registerModal.semester,
+                courseCode: registerModal.courseCode,
+                courseName: registerModal.courseName,
+                component: registerModal.component,
+                section: registerModal.section,
+                registerToken: registerModal.registerToken,
+              },
+              true,
+            )
+          }
+        />
+      )}
     </div>
   );
 }

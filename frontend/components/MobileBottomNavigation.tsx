@@ -6,14 +6,16 @@ import { WORKSPACE_NAV_ITEMS, type MainWorkspaceTabId } from '../lib/client/mobi
 export const MobileBottomNavigation = memo(function MobileBottomNavigation({
   active,
   onChange,
+  hiddenTabs = [],
 }: {
   active: MainWorkspaceTabId;
   onChange: (next: MainWorkspaceTabId) => void;
+  hiddenTabs?: readonly MainWorkspaceTabId[];
 }) {
   return (
     <nav className="at-mobile-dock" aria-label="Mobile bottom navigation">
       <div className="at-mobile-dock-inner">
-        {WORKSPACE_NAV_ITEMS.map((item) => {
+        {WORKSPACE_NAV_ITEMS.filter((item) => !hiddenTabs.includes(item.id)).map((item) => {
           const Icon = item.icon;
           const isActive = active === item.id;
           return (

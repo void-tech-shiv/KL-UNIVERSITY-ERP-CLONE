@@ -14,6 +14,8 @@ export const CACHE_FRESHNESS_MS = {
   terms: 30 * 60_000,          // 30 minutes
   seating: 5 * 60_000,         // 5 minutes
   internalMarks: 10 * 60_000,  // 10 minutes
+  handouts: 30 * 60_000,       // 30 minutes
+  handoutDetail: 60 * 60_000,  // 60 minutes
   discipline: 5 * 60_000,      // 5 minutes (memory only)
   feePayments: 3 * 60_000,     // Session memory only
   feeStructure: 3 * 60_000,    // Session memory only
@@ -30,6 +32,8 @@ export const CACHE_RETENTION_MS = {
   terms: 60 * 60_000,
   seating: 20 * 60_000,
   internalMarks: 30 * 60_000,
+  handouts: 60 * 60_000,
+  handoutDetail: 120 * 60_000,
   discipline: 15 * 60_000,
   feePayments: 10 * 60_000,
   feeStructure: 10 * 60_000,

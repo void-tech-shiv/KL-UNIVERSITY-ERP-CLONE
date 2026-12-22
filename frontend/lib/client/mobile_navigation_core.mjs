@@ -6,6 +6,7 @@ export const ALL_MAIN_WORKSPACE_TABS = [
   'attendance',
   'bunk-planner',
   'internals',
+  'handouts',
   'cgpa',
   'seating',
   'payments',
