@@ -2976,6 +2976,142 @@ h1, h2, h3, h4 { font-family: var(--font-inter), 'Inter', system-ui, sans-serif;
   border-color: var(--success);
   background: linear-gradient(135deg, var(--card-bg) 0%, var(--card-subtle) 100%);
 }
+.at-stat-icon--danger { background: var(--danger-soft); color: var(--danger); }
+.at-stat-icon--slate { background: var(--card-subtle); color: var(--text-secondary); border: 1px solid var(--border); }
+
+.at-outpass-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+}
+.at-outpass-status-card.is-active {
+  border-color: var(--success);
+  background: var(--card-bg);
+}
+.at-outpass-status-card.is-upcoming {
+  border-color: var(--accent);
+}
+.at-outpass-status-card.is-pending {
+  border-color: var(--warning);
+}
+.at-outpass-status-card.is-unavailable {
+  border-color: var(--danger);
+}
+.at-outpass-status-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.at-outpass-status-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.at-outpass-status-title-group h2 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+.at-outpass-status-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.at-outpass-status-sub {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  margin: 0;
+}
+.at-outpass-elig-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.at-outpass-elig-chip.is-success { background: var(--success-soft); color: var(--success); }
+.at-outpass-elig-chip.is-warning { background: var(--warning-soft); color: var(--peach-ink); }
+.at-outpass-elig-chip.is-neutral { background: var(--card-subtle); color: var(--text-secondary); border: 1px solid var(--border); }
+[data-theme='dark'] .at-outpass-elig-chip.is-warning { color: #FBBF24; }
+
+.at-outpass-partial-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.at-outpass-recent-table-wrap {
+  overflow-x: auto;
+}
+.at-outpass-recent-row {
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.at-outpass-recent-row:hover {
+  background: var(--card-subtle);
+}
+.at-outpass-recent-reason {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.at-outpass-recent-cards {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+}
+.at-outpass-recent-card {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--card-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-primary);
+}
+.at-outpass-recent-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.at-outpass-recent-card-top strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.at-outpass-recent-card-times {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.at-outpass-recent-card p {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin: 2px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .at-outpass-recent-table-wrap { display: none; }
+  .at-outpass-recent-cards { display: flex; }
+}
 .at-outpass-active-head {
   display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;
 }

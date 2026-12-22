@@ -2,7 +2,7 @@
 
 import { memo, type ReactNode } from 'react';
 
-export type StatTone = 'mint' | 'lavender' | 'sky' | 'peach';
+export type StatTone = 'mint' | 'lavender' | 'sky' | 'peach' | 'danger' | 'slate';
 
 export const StatCard = memo(function StatCard({
   tone,

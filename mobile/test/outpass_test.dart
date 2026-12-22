@@ -658,5 +658,26 @@ void main() {
       expect(alerts.first.title, 'Outpass Rejected');
       expect(alerts.first.publicBody.contains('Family'), false);
     });
+
+    test('OutpassEngine recentRequests & findNextUpcomingApproved behave deterministically', () {
+      final nowMs = DateTime.utc(2026, 12, 20, 6, 0).millisecondsSinceEpoch;
+      final list = List.generate(
+        7,
+        (i) => _mkReq(
+          id: 'OP-$i',
+          outIso: '2026-12-20',
+          outMs: nowMs + (i + 1) * 3600000,
+          inMs: nowMs + (i + 2) * 3600000,
+          approval: i == 1 ? OutpassApprovalStatus.approved : OutpassApprovalStatus.pending,
+        ),
+      );
+      final recent = OutpassEngine.recentRequests(list, limit: 5);
+      expect(recent.length, 5);
+      expect(recent.first.requestId, 'OP-6');
+      expect(recent.last.requestId, 'OP-2');
+
+      final nextApproved = OutpassEngine.findNextUpcomingApproved(list, nowMs: nowMs);
+      expect(nextApproved?.requestId, 'OP-1');
+    });
   });
 }

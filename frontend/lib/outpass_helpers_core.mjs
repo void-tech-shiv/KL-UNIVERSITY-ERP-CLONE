@@ -812,3 +812,139 @@ export function buildOutpassSubmissionPayload(input, nowMs = Date.now()) {
     durationMinutes: check.durationMinutes,
   };
 }
+
+function formatRemainingDuration(diffMs) {
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
+  const totalMins = Math.max(1, Math.round(diffMs / 60000));
+  return formatDurationMinutes(totalMins);
+}
+
+/**
+ * Evaluates the compact Smart Outpass Status Card state using verified ERP history
+ * and daily eligibility in Asia/Kolkata without fabricating gate movement.
+ */
+export function evaluateOutpassOverviewStatus({
+  requests = [],
+  historyAvailable = true,
+  eligibility = null,
+  nowMs = Date.now(),
+} = {}) {
+  const list = Array.isArray(requests) ? requests : [];
+
+  const eligibilityBadge =
+    eligibility && eligibility.status === 'eligible'
+      ? { tone: 'success', label: 'Local outing eligible today' }
+      : eligibility && eligibility.status === 'blocked_existing'
+        ? { tone: 'warning', label: 'Daily limit reached today' }
+        : eligibility && eligibility.status === 'ineligible'
+          ? { tone: 'neutral', label: 'Hostel residents only' }
+          : null;
+
+  if (!historyAvailable) {
+    return {
+      kind: 'unavailable',
+      title: 'Status temporarily unavailable',
+      subtitle: 'Unable to verify outpass records right now.',
+      request: null,
+      timingSummary: null,
+      validityLabel: null,
+      eligibilityBadge,
+    };
+  }
+
+  const active = findCurrentlyValidApprovedOutpass(list, nowMs);
+  if (active) {
+    const inMs =
+      typeof active.inTimestampMs === 'number' && Number.isFinite(active.inTimestampMs)
+        ? active.inTimestampMs
+        : parseOutpassDateTimeMs(active.inDateTime || active.outingDate, active.inTime);
+    const remaining = inMs !== null ? formatRemainingDuration(inMs - nowMs) : null;
+    const typeLabel = active.outingCategory === 'multiday' ? 'Home outing' : 'Local outing';
+    const outLabel = active.outingCategory === 'multiday'
+      ? formatOutpassDateTime24h(active.outDateTime || active.outingDate)
+      : `${formatOutpassDateDisplay(active.outingDateIso || active.outingDate)} · ${formatOutpassTime24h(active.outTime) || '—'}`;
+    const inLabel = active.outingCategory === 'multiday'
+      ? formatOutpassDateTime24h(active.inDateTime || active.outingDate)
+      : formatOutpassTime24h(active.inTime) || '—';
+
+    return {
+      kind: 'active',
+      title: `Active ${typeLabel}`,
+      subtitle: active.reason || 'Approved by warden',
+      request: active,
+      timingSummary: `${outLabel} → ${inLabel}`,
+      validityLabel: remaining ? `${remaining} remaining` : 'Currently valid',
+      eligibilityBadge,
+    };
+  }
+
+  const upcomingApproved = list
+    .filter((req) => req?.approvalStatus === 'approved' && classifyOutpassSchedule(req, nowMs).status === 'upcoming')
+    .sort((a, b) => {
+      const aMs = typeof a.outTimestampMs === 'number' ? a.outTimestampMs : Number.MAX_SAFE_INTEGER;
+      const bMs = typeof b.outTimestampMs === 'number' ? b.outTimestampMs : Number.MAX_SAFE_INTEGER;
+      return aMs - bMs;
+    });
+
+  if (upcomingApproved.length > 0) {
+    const next = upcomingApproved[0];
+    const outMs =
+      typeof next.outTimestampMs === 'number' && Number.isFinite(next.outTimestampMs)
+        ? next.outTimestampMs
+        : parseOutpassDateTimeMs(next.outDateTime || next.outingDate, next.outTime);
+    const startsIn = outMs !== null ? formatRemainingDuration(outMs - nowMs) : null;
+    const typeLabel = next.outingCategory === 'multiday' ? 'Home outing' : 'Local outing';
+    const outLabel = next.outingCategory === 'multiday'
+      ? formatOutpassDateTime24h(next.outDateTime || next.outingDate)
+      : `${formatOutpassDateDisplay(next.outingDateIso || next.outingDate)} · ${formatOutpassTime24h(next.outTime) || '—'}`;
+    const inLabel = next.outingCategory === 'multiday'
+      ? formatOutpassDateTime24h(next.inDateTime || next.outingDate)
+      : formatOutpassTime24h(next.inTime) || '—';
+
+    return {
+      kind: 'upcoming',
+      title: `Upcoming ${typeLabel}`,
+      subtitle: next.reason || 'Approved for scheduled departure',
+      request: next,
+      timingSummary: `${outLabel} → ${inLabel}`,
+      validityLabel: startsIn ? `Starts in ${startsIn}` : 'Scheduled',
+      eligibilityBadge,
+    };
+  }
+
+  const pendingList = getRecentOutpassRequests(
+    list.filter((req) => req?.approvalStatus === 'pending'),
+    1,
+  );
+  if (pendingList.length > 0) {
+    const latestPending = pendingList[0];
+    const typeLabel = latestPending.outingCategory === 'multiday' ? 'Home outing' : 'Local outing';
+    return {
+      kind: 'pending',
+      title: 'Pending warden approval',
+      subtitle: `${typeLabel} · ${formatOutpassDateDisplay(latestPending.outingDateIso || latestPending.outingDate)}`,
+      request: latestPending,
+      timingSummary: latestPending.reason || null,
+      validityLabel: 'Awaiting review',
+      eligibilityBadge,
+    };
+  }
+
+  return {
+    kind: 'none',
+    title: 'No active outpass',
+    subtitle: 'You have no active or upcoming approved outing passes.',
+    request: null,
+    timingSummary: null,
+    validityLabel: null,
+    eligibilityBadge,
+  };
+}
+
+/**
+ * Returns the latest N outpass requests sorted by verified request timestamp descending.
+ */
+export function getRecentOutpassRequests(requests, limit = 5) {
+  const sorted = filterAndSortOutpassRequests(requests, { sortBy: 'newest' });
+  return sorted.slice(0, Math.max(0, limit));
+}

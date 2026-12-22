@@ -495,4 +495,28 @@ class OutpassEngine {
     });
     return filtered;
   }
+
+  static List<OutpassRequest> recentRequests(
+    List<OutpassRequest> requests, {
+    int limit = 5,
+  }) {
+    final sorted = filterAndSort(requests, newestFirst: true);
+    return sorted.take(limit < 0 ? 0 : limit).toList(growable: false);
+  }
+
+  static OutpassRequest? findNextUpcomingApproved(
+    List<OutpassRequest> requests, {
+    int? nowMs,
+  }) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final upcoming = requests
+        .where((r) =>
+            r.approvalStatus == OutpassApprovalStatus.approved &&
+            classifySchedule(r, nowMs: now) == OutpassScheduleStatus.upcoming)
+        .toList();
+    if (upcoming.isEmpty) return null;
+    upcoming.sort((a, b) =>
+        (a.outTimestampMs ?? 1 << 62).compareTo(b.outTimestampMs ?? 1 << 62));
+    return upcoming.first;
+  }
 }

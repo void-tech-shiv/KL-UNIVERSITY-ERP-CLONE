@@ -25,6 +25,7 @@ import { EmptyState } from '../components/EmptyState';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { StatCard } from '../components/StatCard';
 import {
+  fetchAllOutpassHistoryPages,
   fetchOutpassEligibility,
   fetchOutpassHistoryPage,
   OutpassApiError,
@@ -41,6 +42,7 @@ import {
   OUTPASS_SUBMIT_CONFIRM_PROMPT,
   OUTPASS_SUBMIT_SUCCESS_MESSAGE,
   evaluateDailyOutpassEligibility,
+  evaluateOutpassOverviewStatus,
   filterAndSortOutpassRequests,
   findCurrentlyValidApprovedOutpass,
   formatOutpassDateDisplay,
@@ -48,6 +50,7 @@ import {
   formatOutpassTime24h,
   getAvailableDepartureSlots,
   getAvailableReturnSlots,
+  getRecentOutpassRequests,
   mergeOutpassPages,
   validateHourlyOutpassDraft,
   validateMultiDayOutpassDraft,
@@ -122,6 +125,7 @@ export default function OutpassScreen({
   const [exceededMaxPages, setExceededMaxPages] = useState(false);
 
   const [loadingInitial, setLoadingInitial] = useState(false);
+  const [loadingAllPages, setLoadingAllPages] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const [partialPageError, setPartialPageError] = useState('');
@@ -204,13 +208,35 @@ export default function OutpassScreen({
       abortHistoryRef.current = ctrl;
 
       setLoadingInitial(true);
+      setLoadingAllPages(true);
       setHistoryError('');
       setPartialPageError('');
 
       try {
-        const res = await fetchOutpassHistoryPage(1, {
+        const res = await fetchAllOutpassHistoryPages({
           signal: ctrl.signal,
           forceRefresh: force,
+          onProgress: (progress) => {
+            if (ctrl.signal.aborted) return;
+            setRecords(progress.records);
+            setCurrentPage(progress.currentPage);
+            setTotalPages(progress.totalPages);
+            setTotalItems(progress.totalItems);
+            setHasNextPage(progress.currentPage < progress.totalPages && !progress.exceededMaxPages);
+            setNextPage(
+              progress.currentPage < progress.totalPages && !progress.exceededMaxPages
+                ? progress.currentPage + 1
+                : null,
+            );
+            setExceededMaxPages(progress.exceededMaxPages);
+            if (progress.partialError) {
+              setPartialPageError(progress.partialError);
+            }
+            setLoadingInitial(false);
+            if (progress.done) {
+              setLoadingAllPages(false);
+            }
+          },
         });
         if (ctrl.signal.aborted) return;
 
@@ -218,9 +244,12 @@ export default function OutpassScreen({
         setCurrentPage(res.currentPage);
         setTotalPages(res.totalPages);
         setTotalItems(res.totalItems);
-        setHasNextPage(res.hasNextPage);
-        setNextPage(res.nextPage);
+        setHasNextPage(false);
+        setNextPage(null);
         setExceededMaxPages(res.exceededMaxPages);
+        if (res.partialError) {
+          setPartialPageError(res.partialError);
+        }
 
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
@@ -237,7 +266,10 @@ export default function OutpassScreen({
             : 'Unable to load hostel outpass history.',
         );
       } finally {
-        if (!ctrl.signal.aborted) setLoadingInitial(false);
+        if (!ctrl.signal.aborted) {
+          setLoadingInitial(false);
+          setLoadingAllPages(false);
+        }
       }
 
       if (ctrl.signal.aborted) return;
@@ -382,6 +414,19 @@ export default function OutpassScreen({
     () => findCurrentlyValidApprovedOutpass(records, Date.now()),
     [records],
   );
+
+  const overviewStatus = useMemo(
+    () =>
+      evaluateOutpassOverviewStatus({
+        requests: records,
+        historyAvailable: !historyError || records.length > 0,
+        eligibility: eligibilityResp && !eligibilityError ? dailyEligibility : null,
+        nowMs,
+      }),
+    [records, historyError, eligibilityResp, eligibilityError, dailyEligibility, nowMs],
+  );
+
+  const recentRequests = useMemo(() => getRecentOutpassRequests(records, 5), [records]);
 
   const filteredHistory = useMemo(
     () =>
@@ -682,134 +727,237 @@ export default function OutpassScreen({
         <div className="at-outpass-stack">
           {renderEligibilityBanner()}
 
-          {activeValidPass ? (
-            <section className="at-panel at-outpass-active-card" aria-label="Currently valid outpass">
-              <div className="at-outpass-active-head">
-                <div>
-                  <span className="at-outpass-pill is-approved">Currently Valid Approved Pass</span>
-                  <h2>{activeValidPass.outingCategory === 'multiday' ? 'Multi-Day Outing' : 'Hourly Outing'}</h2>
-                </div>
-                <button
-                  type="button"
-                  className="at-btn at-btn-outline"
-                  onClick={() => navigateSubView('details', activeValidPass)}>
-                  <Eye size={14} /> View Details
-                </button>
-              </div>
-              <div className="at-outpass-active-meta">
-                <span>
-                  <CalendarDays size={14} /> {activeValidPass.outingDate}
-                </span>
-                <span>
-                  <Clock3 size={14} /> {formatOutpassTime24h(activeValidPass.outTime) || '—'} →{' '}
-                  {formatOutpassTime24h(activeValidPass.inTime) || '—'}
-                </span>
-                {activeValidPass.durationLabel && <span>Duration: {activeValidPass.durationLabel}</span>}
-                {activeValidPass.wardenName && <span>Warden: {activeValidPass.wardenName}</span>}
-              </div>
-              <p className="at-outpass-active-reason">{activeValidPass.reason}</p>
-            </section>
-          ) : (
-            !loadingInitial &&
-            !historyError && (
-              <div className="at-cache-notice">
-                <ShieldCheck size={16} /> No active approved outpass is valid at this exact time (Asia/Kolkata).
-              </div>
-            )
-          )}
-
+          {/* Smart Outpass Status Card */}
           {loadingInitial && !records.length ? (
-            <LoadingSkeleton rows={3} label="Loading outpass summary from ERP" />
+            <LoadingSkeleton rows={2} label="Checking outpass status" />
           ) : (
-            <>
-              {summary.isPartial && (
-                <div className="at-cache-notice">
-                  <Info size={16} />
-                  <span>
-                    Showing summary counters for <strong>{summary.totalLoaded}</strong> loaded of{' '}
-                    <strong>{summary.totalKnown}</strong> verified requests.
+            <section
+              className={`at-panel at-outpass-status-card is-${overviewStatus.kind}`}
+              aria-label="Current outpass status">
+              <div className="at-outpass-status-head">
+                <div className="at-outpass-status-title-group">
+                  <span
+                    className={`at-outpass-pill ${
+                      overviewStatus.kind === 'active' || overviewStatus.kind === 'upcoming'
+                        ? 'is-approved'
+                        : overviewStatus.kind === 'pending'
+                          ? 'is-pending'
+                          : overviewStatus.kind === 'unavailable'
+                            ? 'is-rejected'
+                            : 'is-cancelled'
+                    }`}>
+                    {overviewStatus.kind === 'active'
+                      ? 'Active Approved Pass'
+                      : overviewStatus.kind === 'upcoming'
+                        ? 'Upcoming Approved Pass'
+                        : overviewStatus.kind === 'pending'
+                          ? 'Pending Approval'
+                          : overviewStatus.kind === 'unavailable'
+                            ? 'Status Unavailable'
+                            : 'Inactive'}
                   </span>
-                  {hasNextPage && (
+                  <h2>{overviewStatus.title}</h2>
+                </div>
+                <div className="at-outpass-status-badges">
+                  {overviewStatus.validityLabel && (
+                    <span className="at-outpass-sched is-valid">
+                      {overviewStatus.validityLabel}
+                    </span>
+                  )}
+                  {overviewStatus.eligibilityBadge && (
+                    <span
+                      className={`at-outpass-elig-chip is-${overviewStatus.eligibilityBadge.tone}`}>
+                      {overviewStatus.eligibilityBadge.label}
+                    </span>
+                  )}
+                  {overviewStatus.request && (
                     <button
                       type="button"
-                      className="at-btn at-btn-ghost"
-                      disabled={loadingMore}
-                      onClick={() => void loadNextHistoryPage()}>
-                      {loadingMore ? 'Loading…' : `Load Page ${nextPage}`}
+                      className="at-btn at-btn-outline at-btn-sm"
+                      onClick={() => navigateSubView('details', overviewStatus.request)}>
+                      <Eye size={14} /> Details
                     </button>
                   )}
                 </div>
+              </div>
+              <p className="at-outpass-status-sub">{overviewStatus.subtitle}</p>
+              {overviewStatus.timingSummary && (
+                <div className="at-outpass-active-meta">
+                  <span>
+                    <Clock3 size={14} /> {overviewStatus.timingSummary}
+                  </span>
+                  {overviewStatus.request?.wardenName && (
+                    <span>Warden: {overviewStatus.request.wardenName}</span>
+                  )}
+                </div>
               )}
+            </section>
+          )}
 
-              <div className="at-outpass-summary-grid">
+          {/* 5 Summary Statistics Cards */}
+          {loadingInitial && !records.length ? (
+            <LoadingSkeleton rows={2} label="Loading outpass statistics" />
+          ) : historyError && !records.length ? null : (
+            <>
+              <div className="at-outpass-summary-grid" aria-busy={loadingAllPages}>
                 <StatCard
                   tone="sky"
                   icon={<DoorOpen size={20} />}
-                  value={summary.totalKnown}
+                  value={loadingAllPages ? '…' : summary.totalKnown}
                   label="Total Requests"
-                  meta={summary.isPartial ? `${summary.totalLoaded} loaded` : 'Verified history'}
+                  meta="All submitted requests"
                 />
                 <StatCard
                   tone="mint"
                   icon={<CheckCircle2 size={20} />}
-                  value={summary.approved}
+                  value={loadingAllPages ? '…' : summary.approved}
                   label="Approved"
-                  meta={summary.isPartial ? 'In loaded pages' : 'Authorized outings'}
+                  meta="Warden authorized"
                 />
                 <StatCard
                   tone="peach"
                   icon={<Clock3 size={20} />}
-                  value={summary.pending}
+                  value={loadingAllPages ? '…' : summary.pending}
                   label="Pending"
-                  meta="Awaiting warden review"
+                  meta="Awaiting review"
                 />
                 <StatCard
-                  tone="lavender"
+                  tone="danger"
                   icon={<XCircle size={20} />}
-                  value={summary.rejected}
+                  value={loadingAllPages ? '…' : summary.rejected}
                   label="Rejected"
                   meta="Declined requests"
                 />
                 <StatCard
-                  tone="sky"
+                  tone="slate"
                   icon={<History size={20} />}
-                  value={summary.cancelled}
+                  value={loadingAllPages ? '…' : summary.cancelled}
                   label="Cancelled"
                   meta="Cancelled outings"
                 />
               </div>
+              {partialPageError && (
+                <p className="at-outpass-partial-note" role="status">
+                  <Info size={13} /> Showing verified records from loaded pages; additional pages could not be refreshed.
+                </p>
+              )}
             </>
           )}
 
-          <section className="at-panel">
+          {/* Recent Outpass History (latest 5) */}
+          <section className="at-panel" aria-label="Recent Outpass History">
             <div className="at-panel-head">
               <div>
-                <h2>Outpass Actions</h2>
-                <p>Prepare your outing details in advance, then complete submission cleanly on KL ERP.</p>
+                <h2>Recent Outpass History</h2>
+                <p>Latest submitted outing requests and approval status.</p>
               </div>
-            </div>
-            <div className="at-outpass-cta-row">
               <button
                 type="button"
-                className="at-btn at-btn-primary"
-                disabled={eligibilityResp?.ineligibleHostel === true}
-                onClick={() => navigateSubView('apply-hours')}>
-                <Clock3 size={16} /> Local outing (hours)
-              </button>
-              <button
-                type="button"
-                className="at-btn at-btn-outline"
-                disabled={eligibilityResp?.ineligibleHostel === true}
-                onClick={() => navigateSubView('apply-days')}>
-                <CalendarDays size={16} /> Home outing (days)
-              </button>
-              <button
-                type="button"
-                className="at-btn at-btn-ghost"
+                className="at-text-button"
                 onClick={() => navigateSubView('history')}>
-                <History size={16} /> View Request History
+                View All →
               </button>
             </div>
+
+            {loadingInitial && !records.length ? (
+              <LoadingSkeleton rows={3} label="Loading recent outpass requests" />
+            ) : historyError && !records.length ? (
+              <EmptyState
+                compact
+                icon={<AlertTriangle size={18} />}
+                title="Unable to load recent requests"
+                description={historyError}
+                action={
+                  <button
+                    type="button"
+                    className="at-btn at-btn-outline at-btn-sm"
+                    onClick={() => void syncPageOneAndEligibility({ force: true })}>
+                    Retry
+                  </button>
+                }
+              />
+            ) : recentRequests.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<History size={18} />}
+                title="No outpass requests yet"
+                description="Submitted local and home outing requests will appear here."
+              />
+            ) : (
+              <>
+                <div className="at-outpass-recent-table-wrap">
+                  <table className="at-att-table at-outpass-recent-table">
+                    <thead>
+                      <tr>
+                        <th>Type</th>
+                        <th>Request Date</th>
+                        <th>Out</th>
+                        <th>Expected In</th>
+                        <th>Reason</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recentRequests.map((req) => (
+                        <tr
+                          key={req.requestId}
+                          className="at-outpass-recent-row"
+                          onClick={() => navigateSubView('details', req)}>
+                          <td>
+                            <strong>{req.outingCategory === 'multiday' ? 'Home' : 'Local'}</strong>
+                          </td>
+                          <td>{formatOutpassDateDisplay(req.outingDateIso || req.outingDate)}</td>
+                          <td className="at-v10-tabular">
+                            {req.outingCategory === 'multiday'
+                              ? formatOutpassDateTime24h(req.outDateTime || req.outingDate)
+                              : formatOutpassTime24h(req.outTime) || '—'}
+                          </td>
+                          <td className="at-v10-tabular">
+                            {req.outingCategory === 'multiday'
+                              ? formatOutpassDateTime24h(req.inDateTime || req.outingDate)
+                              : formatOutpassTime24h(req.inTime) || '—'}
+                          </td>
+                          <td className="at-outpass-recent-reason" title={req.reason}>
+                            {req.reason || '—'}
+                          </td>
+                          <td>
+                            <span className={approvalPillClass(req.approvalStatus)}>
+                              {req.approvalLabel}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="at-outpass-recent-cards">
+                  {recentRequests.map((req) => (
+                    <button
+                      key={req.requestId}
+                      type="button"
+                      className="at-outpass-recent-card"
+                      onClick={() => navigateSubView('details', req)}>
+                      <div className="at-outpass-recent-card-top">
+                        <strong>
+                          {req.outingCategory === 'multiday' ? 'Home Outing' : 'Local Outing'} ·{' '}
+                          {formatOutpassDateDisplay(req.outingDateIso || req.outingDate)}
+                        </strong>
+                        <span className={approvalPillClass(req.approvalStatus)}>
+                          {req.approvalLabel}
+                        </span>
+                      </div>
+                      <div className="at-outpass-recent-card-times">
+                        {req.outingCategory === 'multiday'
+                          ? `${formatOutpassDateTime24h(req.outDateTime || req.outingDate)} → ${formatOutpassDateTime24h(req.inDateTime || req.outingDate)}`
+                          : `${formatOutpassTime24h(req.outTime) || '—'} → ${formatOutpassTime24h(req.inTime) || '—'}`}
+                      </div>
+                      <p>{req.reason || 'No reason specified'}</p>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </section>
         </div>
       )}

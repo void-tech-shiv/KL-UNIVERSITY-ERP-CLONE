@@ -33,7 +33,11 @@ export {
   createOutpassSubmissionKey,
   buildHourlyOutpassSubmissionPayload,
   buildOutpassSubmissionPayload,
+  evaluateOutpassOverviewStatus,
+  getRecentOutpassRequests,
 } from './outpass_helpers_core.mjs';
+
+export type { OutpassOverviewStatus } from './outpass_helpers_core.mjs';
 
 export type {
   OutpassApprovalStatus,

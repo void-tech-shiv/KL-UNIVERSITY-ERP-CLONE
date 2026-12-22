@@ -118,5 +118,31 @@ export declare function buildHourlyOutpassSubmissionPayload(
 ):
   | { ok: true; payload: OutpassSubmissionRequest; durationMinutes: number; durationLabel: string | null }
   | { ok: false; message: string; errors: Record<string, string> };
+export declare function buildOutpassSubmissionPayload(
+  input: unknown,
+  nowMs?: number,
+):
+  | { ok: true; payload: OutpassSubmissionRequest; durationMinutes: number; durationLabel: string | null }
+  | { ok: false; message: string; errors: Record<string, string> };
 
-export declare const buildOutpassSubmissionPayload: typeof buildHourlyOutpassSubmissionPayload;
+export type OutpassOverviewStatus = {
+  kind: 'active' | 'upcoming' | 'pending' | 'none' | 'unavailable';
+  title: string;
+  subtitle: string;
+  request: OutpassRequest | null;
+  timingSummary: string | null;
+  validityLabel: string | null;
+  eligibilityBadge: { tone: 'success' | 'warning' | 'neutral'; label: string } | null;
+};
+
+export declare function evaluateOutpassOverviewStatus(input?: {
+  requests?: readonly OutpassRequest[];
+  historyAvailable?: boolean;
+  eligibility?: OutpassDailyEligibility | null;
+  nowMs?: number;
+}): OutpassOverviewStatus;
+
+export declare function getRecentOutpassRequests(
+  requests: readonly OutpassRequest[],
+  limit?: number,
+): OutpassRequest[];
