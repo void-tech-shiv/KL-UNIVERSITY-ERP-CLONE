@@ -13,15 +13,19 @@ type AdminUserRow = {
 
 function UsersContent({ session }: { session: AdminSessionClientState }) {
   const [users, setUsers] = useState<AdminUserRow[]>([]);
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
-    const res = await fetch('/api/admin/users', { credentials: 'same-origin', cache: 'no-store' });
-    const data = (await res.json()) as { users?: AdminUserRow[] };
-    setUsers(data.users || []);
-    setLoading(false);
+    setError('');
+    try {
+      const res = await fetch('/api/admin/users', { credentials: 'same-origin', cache: 'no-store' });
+      const data = (await res.json()) as { users?: AdminUserRow[]; configured?: boolean };
+      if (!res.ok || data.configured === false) throw new Error('MongoDB unavailable; users cannot be verified.');
+      setUsers(data.users || []);
+    } catch { setError('Unable to load users from MongoDB.'); } finally { setLoading(false); }
   }, []);
 
   useEffect(() => {
@@ -48,13 +52,15 @@ function UsersContent({ session }: { session: AdminSessionClientState }) {
   return (
     <div className="at-admin-grid">
       <div className="at-message" role="note">
-        University IDs, passwords, cookies, marks, and fee records are never stored in D1.
+        University IDs, passwords, cookies, marks, and fee records are never stored in MongoDB.
         Only HMAC-SHA256 opaque account references appear below.
       </div>
       {message && <div className="at-settings-success">{message}</div>}
       <section className="at-panel">
         {loading ? (
           <p>Loading users…</p>
+        ) : error ? (
+          <p role="alert">{error}</p>
         ) : users.length === 0 ? (
           <p>No cloud-synced users recorded yet.</p>
         ) : (

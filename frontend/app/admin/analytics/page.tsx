@@ -14,11 +14,14 @@ type AnalyticsRow = {
 function AnalyticsContent({ session }: { session: AdminSessionClientState }) {
   const [rows, setRows] = useState<AnalyticsRow[]>([]);
 
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+
   useEffect(() => {
+    setLoadState('loading');
     void fetch('/api/admin/analytics', { credentials: 'same-origin', cache: 'no-store' })
-      .then((r) => r.json())
-      .then((d: { analytics?: AnalyticsRow[] }) => setRows(d.analytics || []))
-      .catch(() => {});
+      .then((r) => { if (!r.ok) throw new Error('Request failed.'); return r.json(); })
+      .then((d: { analytics?: AnalyticsRow[]; configured?: boolean }) => { if (d.configured === false) throw new Error('MongoDB unavailable.'); setRows(d.analytics || []); setLoadState('ready'); })
+      .catch(() => setLoadState('error'));
   }, [session.adminId]);
 
   return (
@@ -29,7 +32,7 @@ function AnalyticsContent({ session }: { session: AdminSessionClientState }) {
       </div>
       <section className="at-panel">
         <h2>Daily Platform &amp; Ad Totals</h2>
-        {rows.length === 0 ? (
+        {loadState !== 'ready' ? (<p role="status">{loadState === 'loading' ? 'Loading…' : 'MongoDB unavailable; analytics cannot be verified.'}</p>) : rows.length === 0 ? (
           <p>No daily analytics recorded yet.</p>
         ) : (
           <div className="at-pay-table-wrap">

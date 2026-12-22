@@ -1,3 +1,17 @@
+# KLAttendly V8.2 — Direct MongoDB Atlas on Cloudflare Workers
+
+The Worker now prefers the MongoDB Node.js driver when `MONGODB_URI` is supplied. No external FastAPI hosting is needed in this mode. Existing snake_case collections and API contracts are retained. The subsequent V8.1 notes describe the legacy HTTP fallback and offline schema tools.
+
+- Configure `MONGODB_URI` as a Worker **secret** and `MONGODB_DATABASE` as the existing database name. Keep the existing `ERP_SESSION_SECRET` unchanged (opaque account IDs depend on it). Never expose the URI to browser code.
+- Ensure the deployed Worker has `nodejs_compat` and compatibility date >= 2025-03-20; see https://developers.cloudflare.com/workers/databases/third-party-integrations/mongodb/ .
+- Atlas must permit the Worker to connect using TLS and a least-privilege database user. Do not relax its network allowlist automatically. Confirm the team's approved ingress strategy before enabling connection.
+- The adapter creates the existing named indexes per collection before its first write; existing data and flags are not overwritten. Use the existing `backend/scripts/init_mongodb.py` offline to apply JSON Schema validators and additional provisioning from an authorized operator environment.
+- Clients are closed after each logical operation. No cross-request sockets are reused. Direct connections add latency and TLS overhead; observe Atlas connection count and Worker CPU before scaling. Durable Object pooling is a separate future optimization.
+- Before production: verify a staging Worker against a distinct staging Atlas database, run compatibility CI, check unauthenticated admin routes, and verify settings write/CAS, draft ads and notifications, audit records and public read paths. Do not test using real ERP credentials or send notifications to students.
+- Rollback: revert the deployment; the additive named indexes and existing MongoDB documents are retained. Do not delete collections or rotate the ERP session key.
+
+---
+
 # KLAttendly V8.1 — MongoDB Atlas, Admin Control Panel & Push Architecture
 
 ## 1. Architecture Overview

@@ -42,10 +42,15 @@ function AdsContent({ session }: { session: AdminSessionClientState }) {
   const [error, setError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
 
+  const [listError, setListError] = useState('');
   const load = useCallback(async () => {
+    setListError('');
+    try {
     const res = await fetch('/api/admin/ads', { credentials: 'same-origin', cache: 'no-store' });
-    const json = (await res.json()) as { ads?: AdRow[] };
+    const json = (await res.json()) as { ads?: AdRow[]; configured?: boolean };
+    if (!res.ok || json.configured === false) throw new Error('MongoDB unavailable.');
     setAds(json.ads || []);
+    } catch { setListError('MongoDB unavailable; records cannot be verified.'); }
   }, []);
 
   useEffect(() => {
@@ -232,7 +237,7 @@ function AdsContent({ session }: { session: AdminSessionClientState }) {
       <section className="at-panel">
         <h2>Configured Advertisements</h2>
         {ads.length === 0 ? (
-          <p>No advertisements created yet.</p>
+          <p role="status">{listError || 'No advertisements created yet.'}</p>
         ) : (
           <div className="at-pay-table-wrap">
             <table className="at-pay-table">
