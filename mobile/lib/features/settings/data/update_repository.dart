@@ -45,13 +45,13 @@ class MethodChannelUpdatePlatformBridge implements UpdatePlatformBridge {
   Future<({String versionName, int versionCode})> readInstalledPackage() async {
     try {
       final info = await PackageInfo.fromPlatform();
-      final code = int.tryParse(info.buildNumber) ?? 14;
+      final code = int.tryParse(info.buildNumber) ?? 18;
       return (
-        versionName: info.version.isNotEmpty ? info.version : '1.1.0',
+        versionName: info.version.isNotEmpty ? info.version : '1.4.0',
         versionCode: code,
       );
     } catch (_) {
-      return (versionName: '1.1.0', versionCode: 14);
+      return (versionName: '1.4.0', versionCode: 18);
     }
   }
 
@@ -170,6 +170,13 @@ class UpdateRepository {
     try {
       final json = await _api.getJson(
         AppConfig.updateManifestPath,
+        queryParameters: {
+          '_ts': DateTime.now().millisecondsSinceEpoch.toString(),
+        },
+        headers: const {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Pragma': 'no-cache',
+        },
         cancelToken: cancelToken,
         maxRetries: 1,
       );

@@ -72,7 +72,10 @@ export async function fetchPublicFeatureFlags(
         maintenanceMessage:
           typeof json.maintenanceMessage === 'string' ? json.maintenanceMessage : '',
         internalMarksBadge:
-          typeof json.internalMarksBadge === 'string' ? json.internalMarksBadge : 'BETA',
+          typeof json.internalMarksBadge === 'string' &&
+          json.internalMarksBadge.trim().toUpperCase() !== 'BETA'
+            ? json.internalMarksBadge
+            : '',
         configured: Boolean(json.configured),
       };
       flagsCache = { expiresAt: Date.now() + 30_000, data };
@@ -81,7 +84,7 @@ export async function fetchPublicFeatureFlags(
       return {
         flags: { ...DEFAULT_FEATURE_FLAGS },
         maintenanceMessage: '',
-        internalMarksBadge: 'BETA',
+        internalMarksBadge: '',
         configured: false,
       };
     } finally {
@@ -280,7 +283,7 @@ export async function registerWebDeviceSession(csrfToken: string): Promise<void>
       },
       body: JSON.stringify({
         platform: 'web',
-        appVersion: '1.2.0-beta',
+        appVersion: '1.4.0-beta',
         pushConsent: false,
       }),
     });

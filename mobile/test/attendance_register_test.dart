@@ -48,8 +48,12 @@ class _FixedAuthController extends StateNotifier<AuthSession>
         ));
 
   @override
-  Future<void> handleSessionExpired([String? message]) async {
+  Future<bool> handleSessionExpired([
+    String? message,
+    bool forceModal = false,
+  ]) async {
     state = AuthSession.unauthenticated(errorMessage: message);
+    return false;
   }
 
   @override
@@ -92,7 +96,7 @@ void main() {
 
     expect(course.registerDetails[LtpsPart.l]?.first.section, 'S-3-MA');
     expect(course.registerDetails[LtpsPart.l]?.first.registerToken, 'sealed-tok-l');
-    expect(CacheModule.attendanceRegister.persistable, isFalse);
+    expect(CacheModule.attendanceRegister.persistable, isTrue);
 
     final detail = AttendanceRegisterDetail.fromJson({
       'success': true,

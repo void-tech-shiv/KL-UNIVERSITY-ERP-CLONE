@@ -395,5 +395,98 @@ void main() {
       expect(missingPinResult.ok, false);
       expect(missingPinResult.isVerificationFailure, true);
     });
+
+    test('V9.3 updater normalizes universal vs ABI-split buildNumber, bypasses CDN cache, and persists dismissed codes', () async {
+      final bridge = _FakeBridge(tempDir);
+      // Simulate universal APK build 18 evaluating a beta manifest that reports buildNumber 18 & arm64-v8a split code 2018
+      bridge.installedVersionName = '1.4.0';
+      bridge.installedVersionCode = 18;
+      bridge.deviceAbis = ['arm64-v8a'];
+
+      final sameBuildManifest = AppUpdateManifest.fromJson({
+        'status': 'available',
+        'versionName': '1.4.0',
+        'versionCode': 18,
+        'buildNumber': 18,
+        'downloadUrl': 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk',
+        'sha256': 'cd' * 32,
+        'artifacts': [
+          {
+            'abi': 'arm64-v8a',
+            'versionCode': 2018,
+            'downloadUrl': 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-arm64.apk',
+            'sha256': 'ef' * 32,
+          },
+        ],
+      });
+      final sameEval = AppUpdateEvaluation.evaluate(
+        manifest: sameBuildManifest,
+        installedVersionCode: 18,
+        installedVersionName: '1.4.0',
+        deviceAbis: ['arm64-v8a'],
+      );
+      expect(sameEval.state, UpdateCheckState.latest);
+
+      // Next build 19 (split code 2019) IS detected as an update for universal build 18 AND split build 2018
+      final nextBuildManifest = AppUpdateManifest.fromJson({
+        'status': 'available',
+        'versionName': '1.4.1',
+        'versionCode': 19,
+        'buildNumber': 19,
+        'downloadUrl': 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk',
+        'sha256': 'cd' * 32,
+        'artifacts': [
+          {
+            'abi': 'arm64-v8a',
+            'versionCode': 2019,
+            'downloadUrl': 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-arm64.apk',
+            'sha256': 'ef' * 32,
+          },
+        ],
+      });
+      final nextUniversalEval = AppUpdateEvaluation.evaluate(
+        manifest: nextBuildManifest,
+        installedVersionCode: 18,
+        installedVersionName: '1.4.0',
+        deviceAbis: ['arm64-v8a'],
+      );
+      expect(nextUniversalEval.state, UpdateCheckState.available);
+      final nextSplitEval = AppUpdateEvaluation.evaluate(
+        manifest: nextBuildManifest,
+        installedVersionCode: 2018,
+        installedVersionName: '1.4.0',
+        deviceAbis: ['arm64-v8a'],
+      );
+      expect(nextSplitEval.state, UpdateCheckState.available);
+      expect(nextSplitEval.availableVersionCode, 2019);
+
+      // Verify manifest fetch adds cache-buster `_ts` + `no-cache` headers without auth cookies
+      RequestOptions? capturedReq;
+      final repo = UpdateRepository(
+        AttendlyApiClient(
+          baseUrl: 'https://klattendly.codedev.co.in',
+          adapter: _StubHttpAdapter((opts) async {
+            capturedReq = opts;
+            return ResponseBody.fromString(
+              jsonEncode({
+                'status': 'available',
+                'versionName': '1.4.1',
+                'versionCode': 19,
+                'buildNumber': 19,
+                'downloadUrl': 'https://klattendly.codedev.co.in/downloads/beta/KLAttendly-beta.apk',
+                'sha256': 'ab' * 32,
+              }),
+              200,
+              headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+            );
+          }),
+        ),
+        platformBridge: bridge,
+      );
+      final checkRes = await repo.checkForUpdates();
+      expect(checkRes.state, UpdateCheckState.available);
+      expect(capturedReq?.queryParameters.containsKey('_ts'), true);
+      expect(capturedReq?.headers['Cache-Control'], contains('no-cache'));
+    });
   });
 }

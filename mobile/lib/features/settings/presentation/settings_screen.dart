@@ -74,6 +74,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     final notifCtrl = ref.read(notificationsControllerProvider.notifier);
     final updateEval = ref.watch(updateControllerProvider);
     final rememberLogin = ref.watch(rememberLoginProvider).valueOrNull ?? true;
+    final rememberDevice = ref.watch(rememberDeviceProvider).valueOrNull ?? false;
     final cloudSyncStatus = ref.watch(cloudSyncStatusProvider);
     final cloudSyncVersion = ref.watch(cloudSettingsVersionProvider);
     final cloudConflictNotice = ref.watch(cloudConflictNoticeProvider);
@@ -194,6 +195,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 value: rememberLogin,
                 onChanged: (v) =>
                     ref.read(authControllerProvider.notifier).setRememberLogin(v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Remember This Device (Keystore)'),
+                subtitle: const Text(
+                  'Store credentials encrypted in Android Keystore so session renewal asks CAPTCHA only',
+                ),
+                value: rememberDevice,
+                onChanged: (v) =>
+                    ref.read(authControllerProvider.notifier).setRememberDevice(v),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

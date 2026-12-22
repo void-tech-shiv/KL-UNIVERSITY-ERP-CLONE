@@ -91,18 +91,67 @@ class AppDatabase extends GeneratedDatabase {
         },
       );
 
-  static const Set<String> forbiddenFinancialKeys = {
-    'payments',
-    'fee_payments',
-    'fee_structure',
+  static const Set<String> forbiddenSecretKeys = {
+    'payments:details',
+    'payments:status',
+    'payments:receipt',
+    'challenge',
+    'login',
   };
 
   static bool isFinancialKey(String moduleKey) {
     final lower = moduleKey.trim().toLowerCase();
-    return forbiddenFinancialKeys.contains(lower) ||
-        lower.startsWith('payments:') ||
-        lower.contains('fee_structure') ||
-        lower.contains('fee-structure');
+    return forbiddenSecretKeys.contains(lower) ||
+        lower.contains('receipt') ||
+        lower.contains('payment_secret') ||
+        lower.contains('csrf');
+  }
+
+  static dynamic _sanitizeNode(dynamic node) {
+    if (node is List) {
+      return node.map(_sanitizeNode).toList(growable: false);
+    }
+    if (node is Map) {
+      final out = <String, dynamic>{};
+      for (final entry in node.entries) {
+        final k = entry.key.toString();
+        final lower = k.toLowerCase();
+        if (lower == 'registertoken' ||
+            lower == 'detailtoken' ||
+            lower == 'detailstoken' ||
+            lower == 'statustoken' ||
+            lower == 'receipttoken' ||
+            lower == 'csrftoken' ||
+            lower == 'csrf' ||
+            lower == 'detailshref' ||
+            lower == 'livestatushref' ||
+            lower == 'receipthref' ||
+            lower == 'gatewayurl' ||
+            lower == 'paymenturl') {
+          continue;
+        }
+        if (k == 'actions' && entry.value is Map) {
+          out[k] = <String, dynamic>{
+            'hasDetailsLabel': false,
+            'hasStatusLabel': false,
+            'hasReceiptLabel': false,
+          };
+          continue;
+        }
+        out[k] = _sanitizeNode(entry.value);
+      }
+      return out;
+    }
+    return node;
+  }
+
+  static Map<String, dynamic> sanitizePayloadForPersistence(
+    String moduleKey,
+    Map<String, dynamic> payload,
+  ) {
+    final sanitized = _sanitizeNode(payload);
+    if (sanitized is Map<String, dynamic>) return sanitized;
+    return Map<String, dynamic>.from(sanitized as Map);
   }
 
   Future<void> upsertAcademicRecord({
@@ -114,8 +163,9 @@ class AppDatabase extends GeneratedDatabase {
     if (studentId.isEmpty || isFinancialKey(moduleKey)) {
       return;
     }
+    final safePayload = sanitizePayloadForPersistence(moduleKey, payload);
     final ciphertext = await _cipher.encryptString(
-      jsonEncode(payload),
+      jsonEncode(safePayload),
       aad: 'academic::$studentId::$moduleKey',
     );
     await customInsert(

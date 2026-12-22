@@ -280,6 +280,8 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
   Future<AppUpdateEvaluation>? _checkInFlight;
   CancelToken? _downloadCancelToken;
   int? _promptedVersionCode;
+  int? _dismissedVersionCode;
+  bool _dismissedLoaded = false;
 
   bool get isChecking => _checking;
 
@@ -289,13 +291,22 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
     super.dispose();
   }
 
+  Future<void> _ensureDismissedLoaded() async {
+    if (_dismissedLoaded) return;
+    _dismissedLoaded = true;
+    _dismissedVersionCode =
+        await _ref.read(secureStoreProvider).readDismissedUpdateVersionCode();
+  }
+
   Future<AppUpdateEvaluation?> checkOnStartupOnce() async {
+    await _ensureDismissedLoaded();
     final prefs = _ref.read(settingsControllerProvider);
     if (!prefs.autoCheckUpdates) return state;
     final last = _lastCheckedAt;
     if (last != null &&
         DateTime.now().difference(last) < const Duration(hours: 6) &&
-        state != null) {
+        state != null &&
+        state!.state != UpdateCheckState.error) {
       return state;
     }
     return check();
@@ -303,11 +314,14 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
 
   bool shouldPresentPromptFor(AppUpdateEvaluation eval) {
     if (!eval.updateAvailable || eval.availableVersionCode == null) return false;
-    return _promptedVersionCode != eval.availableVersionCode;
+    final code = eval.availableVersionCode!;
+    return _promptedVersionCode != code && _dismissedVersionCode != code;
   }
 
   void markPromptDismissed(int? versionCode) {
     _promptedVersionCode = versionCode;
+    _dismissedVersionCode = versionCode;
+    unawaited(_ref.read(secureStoreProvider).saveDismissedUpdateVersionCode(versionCode));
   }
 
   Future<AppUpdateEvaluation> check() {
@@ -345,9 +359,17 @@ class UpdateController extends StateNotifier<AppUpdateEvaluation?> {
       installedVersionName: pkg.versionName,
       installedVersionCode: pkg.versionCode,
     );
+    await _ensureDismissedLoaded();
     final result = await repo.checkForUpdates();
     if (!mounted) return result;
     _lastCheckedAt = DateTime.now();
+    if (result.state == UpdateCheckState.available &&
+        result.availableVersionCode != null &&
+        _dismissedVersionCode != null &&
+        result.availableVersionCode! > _dismissedVersionCode!) {
+      _dismissedVersionCode = null;
+      unawaited(_ref.read(secureStoreProvider).saveDismissedUpdateVersionCode(null));
+    }
     state = result;
     return result;
   }

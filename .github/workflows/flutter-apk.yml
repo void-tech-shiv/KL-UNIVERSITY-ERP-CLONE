@@ -173,7 +173,7 @@ jobs:
   publish-beta-release:
     name: Publish Flutter Beta Pre-release & Public /update-beta.json (keeps stable 0.7.2 intact)
     needs: build-flutter-apk
-    if: github.event_name == 'workflow_dispatch' && inputs.release_channel == 'beta'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.release_channel == 'beta')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -260,8 +260,8 @@ jobs:
               mandatory: false,
               releaseNotes: [
                 `KLAttendly Flutter ${process.env.VERSION_NAME} (build ${process.env.BUILD_NUMBER}) — Beta`,
-                "V7 Hostel Outpass & updated Android features",
-                "Verified public download and SHA-256 package signature verification",
+                "Permanent Keystore login, Quick Verification renewal & offline-first caching",
+                "Verified ABI-matched public download and SHA-256 package signature check",
               ],
               sha256: process.env.SHA_ARM64,
               signingIdentity: `SHA-256: ${process.env.SIGNER_SHA256}`,

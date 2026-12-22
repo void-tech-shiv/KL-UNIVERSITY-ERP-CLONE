@@ -7,15 +7,17 @@ enum CacheModule {
   timetableTerms(Duration(minutes: 30), persistable: true),
   cgpa(Duration(minutes: 15), persistable: true),
   attendance(Duration(minutes: 5), persistable: true),
-  attendanceRegister(Duration(minutes: 2), persistable: false),
+  attendanceRegister(Duration(minutes: 2), persistable: true),
   terms(Duration(minutes: 30), persistable: true),
   seating(Duration(minutes: 5), persistable: true),
   internalMarks(Duration(minutes: 10), persistable: true),
+  internalMarksDetail(Duration(minutes: 20), persistable: true),
   handouts(Duration(minutes: 30), persistable: true),
   handoutDetail(Duration(minutes: 60), persistable: true),
-  discipline(Duration(minutes: 5), persistable: false),
-  feePayments(Duration(minutes: 3), persistable: false),
-  feeStructure(Duration(minutes: 3), persistable: false),
+  discipline(Duration(minutes: 5), persistable: true),
+  feePayments(Duration(minutes: 3), persistable: true),
+  feeStructure(Duration(minutes: 3), persistable: true),
+  notifications(Duration(minutes: 5), persistable: true),
   outpass(Duration(minutes: 3), persistable: false);
 
   const CacheModule(this.freshness, {required this.persistable});

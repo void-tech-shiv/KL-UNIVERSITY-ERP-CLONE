@@ -27,6 +27,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _submitting = false;
   bool _consent = true;
   bool _rememberId = true;
+  bool _rememberDevice = false;
   bool _obscurePassword = true;
   String? _errorText;
   bool _idSeeded = false;
@@ -40,8 +41,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _loadInitial() async {
     final session = ref.read(authControllerProvider);
     final remember = await ref.read(secureStoreProvider).readRememberLogin();
+    final remDevice = await ref.read(secureStoreProvider).readRememberDevice();
     if (!mounted) return;
-    setState(() => _rememberId = remember);
+    setState(() {
+      _rememberId = remember;
+      _rememberDevice = remDevice;
+    });
     if (!_idSeeded && session.rememberedStudentId.isNotEmpty) {
       _idSeeded = true;
       _studentIdCtrl.text = session.rememberedStudentId;
@@ -108,6 +113,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             challengeCsrf: _challenge!.csrfToken,
             consent: _consent,
             rememberStudentId: _rememberId,
+            rememberDevice: _rememberDevice,
           );
       _passwordCtrl.clear();
       _captchaCtrl.clear();
@@ -226,7 +232,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Connect securely to your KL NewERP session. Passwords are never saved to device storage.',
+                            'Connect securely to your KL NewERP session. Optionally remember this device using Android Keystore encryption.',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                           const SizedBox(height: 14),
@@ -374,6 +380,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             title: const Text(
                               'Remember University ID on this device',
                               style: TextStyle(fontSize: 13),
+                            ),
+                          ),
+                          CheckboxListTile(
+                            value: _rememberDevice,
+                            onChanged: (v) => setState(() => _rememberDevice = v ?? false),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: const Text(
+                              'Remember this device (CAPTCHA-only renewal)',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                            subtitle: const Text(
+                              'Protects credentials in Android Keystore until logout',
+                              style: TextStyle(fontSize: 11.5),
                             ),
                           ),
                           CheckboxListTile(

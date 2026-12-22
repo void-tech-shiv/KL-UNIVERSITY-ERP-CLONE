@@ -55,9 +55,13 @@ class _FixedAuthController extends StateNotifier<AuthSession>
   int sessionExpiredCalls = 0;
 
   @override
-  Future<void> handleSessionExpired([String? message]) async {
+  Future<bool> handleSessionExpired([
+    String? message,
+    bool forceModal = false,
+  ]) async {
     sessionExpiredCalls++;
     state = AuthSession.unauthenticated(errorMessage: message);
+    return false;
   }
 
   @override

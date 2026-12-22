@@ -11,7 +11,9 @@ import '../../../core/widgets/attendly_avatar.dart';
 import '../../../core/widgets/attendly_card.dart';
 import '../../academic_session/presentation/academic_session_sheet.dart';
 import '../../attendance/presentation/attendance_screen.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../auth/presentation/auth_controller.dart';
+import '../../auth/presentation/quick_verification_dialog.dart';
 import '../../bunk_planner/presentation/bunk_planner_screen.dart';
 import '../../cgpa/presentation/cgpa_screen.dart';
 import '../../cloud_sync/presentation/cloud_v8_providers.dart';
@@ -58,6 +60,35 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   int _outpassSubTab = 0;
   bool _suppressPagePush = false;
   int _navEpoch = 0;
+  int _shownReauthSeq = 0;
+  bool _quickVerifyDialogOpen = false;
+  bool _updateSheetOpen = false;
+
+  Future<void> _maybeOpenQuickVerification(AuthSession session) async {
+    if (!mounted || !session.isReauthRequired || _quickVerifyDialogOpen) return;
+    if (session.reauthModalSeq <= _shownReauthSeq) return;
+    _shownReauthSeq = session.reauthModalSeq;
+    _quickVerifyDialogOpen = true;
+    try {
+      await showQuickVerificationDialog(context);
+    } finally {
+      _quickVerifyDialogOpen = false;
+    }
+  }
+
+  Future<void> _maybeShowUpdateSheet(AppUpdateEvaluation? eval) async {
+    if (!mounted || eval == null || _updateSheetOpen) return;
+    final updateCtrl = ref.read(updateControllerProvider.notifier);
+    if (eval.state == UpdateCheckState.available &&
+        updateCtrl.shouldPresentPromptFor(eval)) {
+      _updateSheetOpen = true;
+      try {
+        await showUpdateAvailableBottomSheet(context);
+      } finally {
+        _updateSheetOpen = false;
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -80,30 +111,33 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
           );
       if (!mounted) return;
       final session = ref.read(authControllerProvider);
-      if (session.isAuthenticated) {
+      if (session.isReauthRequired) {
+        await _maybeOpenQuickVerification(session);
+      }
+      if (!mounted) return;
+      final latestSession = ref.read(authControllerProvider);
+      if (latestSession.isAuthenticated) {
+        final pkg = await ref.read(updateRepositoryProvider).readInstalledPackage();
         final consent = await ref.read(secureStoreProvider).readPushConsent();
         await Future.wait([
           ref.read(settingsControllerProvider.notifier).syncFromCloud(),
           ref.read(notificationsControllerProvider.notifier).syncCloudAnnouncements(),
           ref.read(pushTokenServiceProvider)
               .syncDeviceRegistration(
-                studentId: session.activeStudentId,
+                studentId: latestSession.activeStudentId,
                 pushConsent: consent,
-                appVersion: '1.3.0-beta',
+                appVersion: pkg.versionName,
               )
               .then((st) {
             if (mounted) ref.read(pushStatusProvider.notifier).state = st;
           }),
         ]);
-        if (!mounted) return;
-        final updateCtrl = ref.read(updateControllerProvider.notifier);
-        final eval = await updateCtrl.checkOnStartupOnce();
-        if (mounted &&
-            eval != null &&
-            eval.state == UpdateCheckState.available &&
-            updateCtrl.shouldPresentPromptFor(eval)) {
-          await showUpdateAvailableBottomSheet(context);
-        }
+      }
+      if (!mounted) return;
+      final updateCtrl = ref.read(updateControllerProvider.notifier);
+      final eval = await updateCtrl.checkOnStartupOnce();
+      if (mounted) {
+        await _maybeShowUpdateSheet(eval);
       }
     });
   }
@@ -262,8 +296,7 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                 _MoreTile(
                   icon: Icons.assignment_outlined,
                   title: 'Internal Marks',
-                  subtitle: 'Subject components & score import',
-                  badge: 'BETA',
+                  subtitle: 'Subject components, assessments & scores',
                   onTap: () {
                     Navigator.of(ctx).pop();
                     _navigateToTab('internals');
@@ -345,6 +378,23 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    ref.listen<AuthSession>(authControllerProvider, (prev, next) {
+      if (next.isReauthRequired && next.reauthModalSeq > _shownReauthSeq) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _maybeOpenQuickVerification(next);
+        });
+      } else if (prev != null && !prev.isAuthenticated && next.isAuthenticated) {
+        ref.read(settingsControllerProvider.notifier).syncFromCloud();
+        ref.read(notificationsControllerProvider.notifier).syncCloudAnnouncements();
+      }
+    });
+    ref.listen<AppUpdateEvaluation?>(updateControllerProvider, (_, next) {
+      if (next != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _maybeShowUpdateSheet(next);
+        });
+      }
+    });
     final currentTab = kWorkspaceTabs[_currentIndex];
     final session = ref.watch(authControllerProvider);
     final prefs = ref.watch(settingsControllerProvider);
@@ -456,6 +506,51 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         ),
         body: Column(
           children: [
+            if (session.isOfflineMode || session.isReauthRequired)
+              Material(
+                color: session.isOfflineMode ? c.accentSoft : c.warningSoft,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        session.isOfflineMode
+                            ? Icons.cloud_off_rounded
+                            : Icons.verified_user_outlined,
+                        size: 16,
+                        color: session.isOfflineMode ? c.accentDark : c.warning,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          session.isOfflineMode
+                              ? 'Offline · Showing saved device cache'
+                              : 'Session expired · Complete Quick Verification to refresh',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                        ),
+                        onPressed: () {
+                          if (session.isOfflineMode) {
+                            ref.read(authControllerProvider.notifier).requestManualQuickVerification();
+                          } else {
+                            ref.read(authControllerProvider.notifier).requestManualQuickVerification();
+                          }
+                        },
+                        child: Text(session.isOfflineMode ? 'Verify Online' : 'Verify'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (ref.watch(remoteFeatureFlagsProvider).maintenanceMode &&
                 ref.watch(remoteFeatureFlagsProvider).maintenanceMessage.isNotEmpty)
               Container(
@@ -638,14 +733,12 @@ class _MoreTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
-    this.badge,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
-  final String? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -673,14 +766,6 @@ class _MoreTile extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
             ),
           ),
-          if (badge != null) ...[
-            const SizedBox(width: 8),
-            StatusPill(
-              label: badge!,
-              backgroundColor: c.warningSoft,
-              foregroundColor: c.warning,
-            ),
-          ],
         ],
       ),
       subtitle: Text(subtitle, style: Theme.of(context).textTheme.bodySmall),

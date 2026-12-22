@@ -27,6 +27,7 @@ class AppUpdateManifest {
     required this.status,
     this.versionName,
     this.versionCode,
+    this.buildNumber,
     this.minimumSupportedVersionCode,
     this.downloadUrl,
     this.sizeBytes,
@@ -43,6 +44,7 @@ class AppUpdateManifest {
   final String status;
   final String? versionName;
   final int? versionCode;
+  final int? buildNumber;
   final int? minimumSupportedVersionCode;
   final String? downloadUrl;
   final int? sizeBytes;
@@ -79,6 +81,7 @@ class AppUpdateManifest {
       status: json['status']?.toString() ?? 'no_release',
       versionName: json['versionName']?.toString(),
       versionCode: (json['versionCode'] as num?)?.toInt(),
+      buildNumber: (json['buildNumber'] as num?)?.toInt(),
       minimumSupportedVersionCode:
           (json['minimumSupportedVersionCode'] as num?)?.toInt(),
       downloadUrl: json['downloadUrl']?.toString(),
@@ -406,7 +409,11 @@ class AppUpdateEvaluation {
       );
     }
 
-    final isNewer = availableCode! > installedVersionCode;
+    final logicalAvailableBuild = manifest.buildNumber ??
+        (availableCode! >= 1000 ? availableCode % 1000 : availableCode);
+    final isNewer = (installedVersionCode < 1000 && availableCode! >= 1000)
+        ? logicalAvailableBuild > installedVersionCode
+        : availableCode! > installedVersionCode;
     return AppUpdateEvaluation(
       state: isNewer ? UpdateCheckState.available : UpdateCheckState.latest,
       statusText: isNewer ? 'Update available' : 'You are using the latest version.',

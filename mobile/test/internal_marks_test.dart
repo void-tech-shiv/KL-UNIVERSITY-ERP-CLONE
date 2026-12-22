@@ -475,4 +475,63 @@ void main() {
     expect(find.textContaining('28 /'), findsNothing);
     expect(find.text('Awaiting Update'), findsOneWidget);
   });
+
+  testWidgets('V9.3 removes BETA badge and under-development notice from InternalMarksScreen', (tester) async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    final store = SecureStore(backend: InMemorySecureStorageBackend());
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() => db.close());
+
+    final adapter = _MockAdapter((opts) async {
+      if (opts.path == '/api/erp/internal-marks/terms') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'source': 'erp',
+            'upstreamVerified': true,
+            'years': [
+              {'value': '29', 'label': '2026-2027'}
+            ],
+            'semesters': [
+              {'value': '1', 'label': 'Odd Sem'}
+            ],
+          }),
+          200,
+          headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+        );
+      }
+      return ResponseBody.fromString(
+        jsonEncode({
+          'source': 'erp',
+          'upstreamVerified': true,
+          'reportState': 'empty',
+          'courses': [],
+        }),
+        200,
+        headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+      );
+    });
+
+    final api = AttendlyApiClient(baseUrl: 'https://klattendly.codedev.co.in', adapter: adapter)
+      ..setCsrfToken('csrf-im');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          appDatabaseProvider.overrideWithValue(db),
+          secureStoreProvider.overrideWithValue(store),
+          authControllerProvider.overrideWith((_) => _FixedAuthController()),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(body: InternalMarksScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('BETA'), findsNothing);
+    expect(find.textContaining('currently under development'), findsNothing);
+  });
 }

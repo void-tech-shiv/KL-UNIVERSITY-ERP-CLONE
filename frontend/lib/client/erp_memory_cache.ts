@@ -1,7 +1,12 @@
 /**
- * Bounded, strictly in-memory per-account session cache & in-flight request deduplicator.
- * Never persists sensitive ERP data (grades, payments, discipline, profile) to disk or Web Storage.
+ * Bounded per-account session cache, in-flight request deduplicator, and encrypted
+ * persistent device vault bridge (via offline_vault.ts).
  */
+import {
+  hasWebVaultSupport,
+  readEncryptedModule,
+  writeEncryptedModule,
+} from './offline_vault_core.mjs';
 
 type CacheRecord = {
   value: unknown;
@@ -136,7 +141,6 @@ export function getCachedMemoryValue<T>(key: string, staleTimeMs = 120_000): {
   if (!entry) return null;
   const age = Date.now() - entry.cachedAt;
   if (age > entry.maxAgeMs) {
-    cacheStore.delete(key);
     return null;
   }
   // Refresh LRU order.
@@ -149,7 +153,24 @@ export function getCachedMemoryValue<T>(key: string, staleTimeMs = 120_000): {
   };
 }
 
-export function setCachedMemoryValue<T>(key: string, value: T, maxAgeMs = 10 * 60_000): void {
+function getStaleAnyMemoryValue<T>(key: string): {
+  data: T;
+  cachedAt: number;
+} | null {
+  const entry = cacheStore.get(key);
+  if (!entry) return null;
+  return {
+    data: entry.value as T,
+    cachedAt: entry.cachedAt,
+  };
+}
+
+export function setCachedMemoryValue<T>(
+  key: string,
+  value: T,
+  maxAgeMs = 10 * 60_000,
+  cachedAt = Date.now(),
+): void {
   if (!activeOwnerId) return;
   if (cacheStore.has(key)) {
     cacheStore.delete(key);
@@ -159,7 +180,7 @@ export function setCachedMemoryValue<T>(key: string, value: T, maxAgeMs = 10 * 6
   }
   cacheStore.set(key, {
     value,
-    cachedAt: Date.now(),
+    cachedAt,
     maxAgeMs,
   });
 }
@@ -196,6 +217,8 @@ export async function fetchWithErpCache<T>(
     staleTimeMs?: number;
     maxAgeMs?: number;
     signal?: AbortSignal;
+    persist?: boolean;
+    allowStaleOnError?: boolean;
   } = {},
 ): Promise<T> {
   const {
@@ -203,21 +226,34 @@ export async function fetchWithErpCache<T>(
     staleTimeMs = 120_000,
     maxAgeMs = 10 * 60_000,
     signal,
+    persist = true,
+    allowStaleOnError = true,
   } = options;
 
   if (signal?.aborted) {
     throw createAbortError();
   }
 
+  const ownerAtStart = activeOwnerId;
+  const vaultEnabled = Boolean(persist && ownerAtStart && hasWebVaultSupport());
+  const isOffline =
+    typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' && !navigator.onLine;
+
   if (!forceRefresh) {
     const hit = getCachedMemoryValue<T>(key, staleTimeMs);
-    if (hit && !hit.isStale) {
+    if (hit && (!hit.isStale || isOffline)) {
       hitCount += 1;
       pendingTelemetryHits += 1;
       scheduleTelemetryFlush();
       return hit.data;
     }
   }
+
+  if (isOffline) {
+    const fallbackMem = getStaleAnyMemoryValue<T>(key);
+    if (fallbackMem) return fallbackMem.data;
+  }
+
   missCount += 1;
   pendingTelemetryMisses += 1;
   scheduleTelemetryFlush();
@@ -229,11 +265,50 @@ export async function fetchWithErpCache<T>(
     const controller = new AbortController();
     const promise = (async () => {
       try {
+        let persistedFallback: { payload: T; syncedAt: number } | null = null;
+        if (!forceRefresh && vaultEnabled) {
+          persistedFallback = await readEncryptedModule<T>(ownerAtStart, key);
+          if (controller.signal.aborted || cacheGeneration !== startGen) {
+            throw createAbortError();
+          }
+          if (persistedFallback) {
+            setCachedMemoryValue(
+              key,
+              persistedFallback.payload,
+              maxAgeMs,
+              persistedFallback.syncedAt,
+            );
+            const age = Date.now() - persistedFallback.syncedAt;
+            if (age < staleTimeMs || isOffline) {
+              return persistedFallback.payload;
+            }
+          }
+        }
+
         const result = await fetcher(controller.signal);
         if (cacheGeneration === startGen && !controller.signal.aborted) {
-          setCachedMemoryValue(key, result, maxAgeMs);
+          const syncedAt = Date.now();
+          setCachedMemoryValue(key, result, maxAgeMs, syncedAt);
+          if (vaultEnabled && activeOwnerId === ownerAtStart) {
+            void writeEncryptedModule(ownerAtStart, key, result, syncedAt);
+          }
         }
         return result;
+      } catch (err) {
+        if (allowStaleOnError && cacheGeneration === startGen && !controller.signal.aborted) {
+          const fallbackMem = getStaleAnyMemoryValue<T>(key);
+          if (fallbackMem) {
+            return fallbackMem.data;
+          }
+          if (vaultEnabled && activeOwnerId === ownerAtStart) {
+            const persisted = await readEncryptedModule<T>(ownerAtStart, key);
+            if (persisted) {
+              setCachedMemoryValue(key, persisted.payload, maxAgeMs, persisted.syncedAt);
+              return persisted.payload;
+            }
+          }
+        }
+        throw err;
       } finally {
         const current = inflightStore.get(key);
         if (current?.controller === controller) {

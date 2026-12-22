@@ -274,10 +274,12 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
       while (mounted && queue.isNotEmpty) {
         final comp = queue.removeAt(0);
         final tok = comp.detailToken!;
+        final stableCacheKey =
+            '${state.selectedYear}:${state.selectedSemester}:${course.courseCode}:${comp.componentName}';
         try {
           AssessmentDetail detail;
           try {
-            detail = await repo.fetchComponentDetail(tok);
+            detail = await repo.fetchComponentDetail(tok, cacheKey: stableCacheKey);
           } on ApiException catch (e) {
             if (e.triggersLogout) rethrow;
             final retryable = e.code != 'IM_DETAIL_MISSING' &&
@@ -294,7 +296,7 @@ class InternalMarksController extends StateNotifier<InternalMarksState> {
                 .firstOrNull;
             final freshTok = freshComp?.detailToken;
             if (freshTok == null || freshTok.isEmpty) rethrow;
-            detail = await repo.fetchComponentDetail(freshTok);
+            detail = await repo.fetchComponentDetail(freshTok, cacheKey: stableCacheKey);
             if (!mounted) return;
             final nextDetails = Map<String, AssessmentDetail>.from(state.detailsByToken)
               ..[tok] = detail

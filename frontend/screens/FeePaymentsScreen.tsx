@@ -303,7 +303,10 @@ export default memo(function FeePaymentsScreen({
     filters.sortBy !== 'newest';
 
   async function handleViewDetails(tx: PaymentTransaction) {
-    if (!tx.actions.detailsToken) return;
+    if (!tx.actions.detailsToken) {
+      setActionBanner('Live transaction details require an online verified session. Click Verify or Refresh to load them.');
+      return;
+    }
     const ctrl = startActionAbort();
     setBusyOrderId(tx.id);
     setActionBanner('');
@@ -334,7 +337,10 @@ export default memo(function FeePaymentsScreen({
   }
 
   async function handleCheckStatus(tx: PaymentTransaction) {
-    if (!tx.actions.statusToken) return;
+    if (!tx.actions.statusToken) {
+      setActionBanner('Live payment status requires an online verified session. Click Verify or Refresh to check status.');
+      return;
+    }
     const ctrl = startActionAbort();
     setBusyOrderId(tx.id);
     setActionBanner('');
@@ -365,7 +371,10 @@ export default memo(function FeePaymentsScreen({
   }
 
   async function handleViewReceipt(tx: PaymentTransaction) {
-    if (!tx.actions.receiptToken) return;
+    if (!tx.actions.receiptToken) {
+      setActionBanner('Official receipts are fetched live for your security. Verify online to open receipts.');
+      return;
+    }
     const ctrl = startActionAbort();
     setBusyOrderId(tx.id);
     setActionBanner('');

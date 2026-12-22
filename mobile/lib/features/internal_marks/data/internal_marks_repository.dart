@@ -52,8 +52,24 @@ class InternalMarksRepository {
 
   Future<AssessmentDetail> fetchComponentDetail(
     String detailToken, {
+    String? cacheKey,
     CancelToken? cancelToken,
   }) async {
+    if (cacheKey != null && cacheKey.isNotEmpty) {
+      final res = await _loader.load<AssessmentDetail>(
+        module: CacheModule.internalMarksDetail,
+        cacheKey: 'im_detail:$cacheKey',
+        cancelToken: cancelToken,
+        fetchRemoteJson: (token) => _api.getJson(
+          '/api/erp/internal-marks/detail',
+          queryParameters: {'token': detailToken},
+          cancelToken: token,
+          maxRetries: 1,
+        ),
+        parse: AssessmentDetail.fromJson,
+      );
+      return res.value;
+    }
     final json = await _api.getJson(
       '/api/erp/internal-marks/detail',
       queryParameters: {'token': detailToken},

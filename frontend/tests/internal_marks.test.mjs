@@ -522,12 +522,12 @@ test('V1.2 distinguishes unpublished marks vs unavailable detail structures and 
   assert.doesNotMatch(cardSrc, /Unable to retrieve marks|HelpCircle/);
   assert.doesNotMatch(cardSrc, /QuestionBreakdownTable|courseOutcome|at-marks-co-badge|at-marks-weight-badge|at-marks-remarks-box|at-marks-detail-drawer/);
   assert.doesNotMatch(screenSrc, /numerical internal marks have not yet been published/);
-  assert.match(screenSrc, /Evaluation components are available\. Live numerical marks integration is currently under development\./);
-  assert.match(screenSrc, /at-beta-badge/);
+  assert.doesNotMatch(screenSrc, /Evaluation components are available\. Live numerical marks integration is currently under development\./);
+  assert.doesNotMatch(screenSrc, /at-beta-badge/);
   const navSrc = readFileSync(new URL('../lib/client/mobile_navigation.ts', import.meta.url), 'utf8');
   const workspaceSrc2 = readFileSync(new URL('../screens/AttendanceWorkspace.tsx', import.meta.url), 'utf8');
-  assert.match(navSrc, /badge:\s*'BETA'/);
-  assert.match(workspaceSrc2, /at-beta-badge/);
+  assert.doesNotMatch(navSrc, /label:\s*'Internal Marks'[\s\S]{0,120}badge:\s*'BETA'/);
+  assert.match(workspaceSrc2, /data-attendly-download="beta"[\s\S]*at-beta-badge/);
 });
 
 test('sanitized assessment-detail reports map Total Marks -> obtainedMarks and Max Marks -> maximumMarks accurately', () => {
